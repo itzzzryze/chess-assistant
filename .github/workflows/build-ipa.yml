@@ -77,6 +77,9 @@ jobs:
           echo "Final arm64 executable links Chess.dylib $count time(s)"
           test "$count" -eq 1
           unzip -tq "$OUT"
+          unzip -p "$OUT" "${APP_EXEC%/*}/Frameworks/Chess.dylib" > final-assistant.dylib
+          strings final-assistant.dylib > assistant-strings.txt
+          grep -F 'iOS fork maintainer and tester: @itzzzryze' assistant-strings.txt
 
       - uses: actions/upload-artifact@v4
         if: inputs.test_build
@@ -92,4 +95,10 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload "$RELEASE_TAG" "$OUT" --repo "$GITHUB_REPOSITORY" --clobber
+          if [ "$RELEASE_TAG" = latest ]; then
+            gh release upload "$RELEASE_TAG" "$OUT" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            package="com.chess.assistant_$(awk '/^Version:/ {print $2}' control)_iphoneos-arm64.deb"
+            mv chess-assistant.deb "$package"
+            gh release upload "$RELEASE_TAG" "$OUT" "$package" --repo "$GITHUB_REPOSITORY" --clobber
+          fi
