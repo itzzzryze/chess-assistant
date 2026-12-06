@@ -805,7 +805,7 @@ static void showDebugLog(void) {
 static void showCredits(void) {
     UIAlertController *ac = [UIAlertController
         alertControllerWithTitle:@"Chess Assistant"
-        message:@"Made by @epicccccc\n\nYouTube: @epicccccc\nDiscord: itzzace.\n\nSF18 + Auto Play by Yousseif\nGitHub: usif-x"
+        message:@"Made by @epicccccc\n\nYouTube: @epicccccc\nDiscord: itzzace.\n\nSF18 + Auto Play by Yousseif\nGitHub: usif-x\n\niOS fork maintainer and tester: @itzzzryze"
         preferredStyle:UIAlertControllerStyleAlert];
     [ac addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault
         handler:^(UIAlertAction *_) { hideMenu(); }]];
@@ -3822,7 +3822,7 @@ static void installBoardHooks(void) {
     gLoadTime = [NSDate date];
     gOrigLayouts = [NSMutableDictionary dictionary];
     loadPrefs();
-    dbg(@"loaded v2.5.2 (SF18 + Maia3)");
+    dbg(@"loaded v2.5.3 (SF18 + Maia3)");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         installBoardHooks();

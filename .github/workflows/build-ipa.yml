@@ -11,6 +11,10 @@ on:
         description: "Save as a test artifact instead of publishing a release"
         type: boolean
         default: false
+      release_tag:
+        description: "Existing release to receive the IPA"
+        default: "latest"
+        type: string
       label:
         description: "Label for the output filename (e.g. ios16, ios17)"
         required: true
@@ -40,8 +44,8 @@ jobs:
           EXEC="$(plutil -extract CFBundleExecutable raw -o - "$PLIST")"
           echo "APP_EXEC=${APP_DIR#_ver/}/$EXEC" >> "$GITHUB_ENV"
           echo "CHESS_VER=$VER" >> "$GITHUB_ENV"
-          echo "OUT=ChessAssistant_v2.5.2_Chess${VER}_${{ inputs.label }}.ipa" >> "$GITHUB_ENV"
-          echo "output: ChessAssistant_v2.5.2_Chess${VER}_${{ inputs.label }}.ipa"
+          echo "OUT=ChessAssistant_v2.5.3_Chess${VER}_${{ inputs.label }}.ipa" >> "$GITHUB_ENV"
+          echo "output: ChessAssistant_v2.5.3_Chess${VER}_${{ inputs.label }}.ipa"
 
       - name: Download Chess Assistant .deb
         env:
@@ -85,7 +89,7 @@ jobs:
       - name: Publish IPA to release
         if: ${{ !inputs.test_build }}
         env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload latest "$OUT" --repo "$GITHUB_REPOSITORY" --clobber
-          gh release upload v2.5.2 "$OUT" --repo "$GITHUB_REPOSITORY" --clobber || true
+          gh release upload "$RELEASE_TAG" "$OUT" --repo "$GITHUB_REPOSITORY" --clobber

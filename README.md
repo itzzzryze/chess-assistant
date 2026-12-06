@@ -4,6 +4,14 @@ On-device chess move assistant for the Chess.com iOS app. It draws suggestions a
 
 Everything runs locally on the device. No network requests, and no move data leaves your phone.
 
+## Changes in v2.5.3
+
+- With Move Analysis enabled, the settings panel updates your accuracy and move grade as soon as the engine finishes evaluating your move.
+- Resuming from the menu or floating button immediately analyzes the current position. You can pause on your turn and get a new arrow before you move.
+- The IPA links the assistant library once, fixing the immediate launch crash reported on iOS 27.2.1. The engines now load on demand.
+
+The fork maintainer tested these fixes on iOS 27.2.1 with Chess.com 4.10.22.
+
 ## Features
 
 Two engines to pick from. Stockfish 18 is statically linked with its NNUE nets embedded, and always goes for the strongest move. Maia 3 runs as a CoreML model and instead plays what a human around 1300 to 1900 ELO would play.
@@ -24,19 +32,13 @@ Works in online games, bot games and puzzles.
 
 ## Install
 
+### iPhone IPA
+
+Download the `.ipa` asset from this fork’s release. Sign it with your developer certificate and install it using your usual sideloading tool. The IPA includes Chess.com 4.10.22 and the assistant. [Download v2.5.3](https://github.com/itzzzryze/chess-assistant/releases/tag/v2.5.3)
+
 ### Jailbroken (rootless)
 
-Add the repo in Sileo or Zebra and install:
-
-```
-https://itzzace.github.io/chess-assistant/
-```
-
-Respring after installing, then open Chess.com.
-
-### TrollStore (no jailbreak)
-
-Download the iOS 16 or 17 IPA from the [releases page](https://github.com/itzzace/chess-assistant/releases) and sideload it with TrollStore.
+Install the arm64 `.deb` from the same release with Sileo or Zebra, then respring and open Chess.com.
 
 ## Usage
 
@@ -75,7 +77,7 @@ cd ../..
 make package FINALPACKAGE=1
 ```
 
-CI does all of this automatically. See [.github/workflows/build.yml](.github/workflows/build.yml). The Maia 3 CoreML model (`maia3_5m.mlpackage`) is downloaded from the repo's `maia-model` release during packaging and installed to `/var/jb/Library/Application Support/Chess/`.
+CI does all of this automatically. See [.github/workflows/build.yml](.github/workflows/build.yml). The Maia 3 CoreML model (`maia3_5m.mlpackage`) is downloaded from the upstream project's `maia-model` release during packaging and installed to `/var/jb/Library/Application Support/Chess/`.
 
 ## Project layout
 
@@ -90,6 +92,7 @@ CI does all of this automatically. See [.github/workflows/build.yml](.github/wor
 
 ## Credits
 
+- @itzzzryze maintains this fork and tested the iOS fixes. [GitHub](https://github.com/itzzzryze)
 - Made by @epicccccc ([YouTube](https://youtube.com/@epicccccc), Discord: `itzzace.`)
 - Yousseif ([usif-x](https://github.com/usif-x)) upgraded the engine to Stockfish 18 and added Auto Play with human-like timing and puzzle solving, quick pause, opening detection, Copy FEN, auto stats reset and other tweak updates
 - [Stockfish](https://stockfishchess.org), the GPL v3 chess engine
