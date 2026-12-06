@@ -3823,26 +3823,6 @@ static void installBoardHooks(void) {
     gOrigLayouts = [NSMutableDictionary dictionary];
     loadPrefs();
     dbg(@"loaded v2.5.2 (SF18 + Maia3)");
-    EngineStart();
-
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        NSArray *candidates = maiaCandidatePaths();
-        __block BOOL found = NO;
-        for (NSString *c in candidates) {
-            if ([[NSFileManager defaultManager] fileExistsAtPath:c]) {
-                found = YES;
-                BOOL ok = MaiaLoad([c UTF8String]);
-                dbg([NSString stringWithFormat:@"maia load %@: %@", ok ? @"OK" : @"FAIL", c]);
-                break;
-            }
-        }
-        if (!found) {
-            dbg(@"maia: model not on disk — using embedded copy");
-            BOOL ok = MaiaLoadEmbedded();
-            dbg([NSString stringWithFormat:@"maia embedded load: %@", ok ? @"OK" : @"FAIL"]);
-        }
-    });
-
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         installBoardHooks();

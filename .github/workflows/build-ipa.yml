@@ -36,7 +36,9 @@ jobs:
           unzip -qq chess.ipa -d _ver
           PLIST="$(find _ver/Payload -maxdepth 2 -name Info.plist | head -1)"
           VER="$(plutil -extract CFBundleShortVersionString raw -o - "$PLIST" 2>/dev/null || echo unknown)"
-          rm -rf _ver
+          APP_DIR="${PLIST%/Info.plist}"
+          EXEC="$(plutil -extract CFBundleExecutable raw -o - "$PLIST")"
+          echo "APP_EXEC=${APP_DIR#_ver/}/$EXEC" >> "$GITHUB_ENV"
           echo "CHESS_VER=$VER" >> "$GITHUB_ENV"
           echo "OUT=ChessAssistant_v2.5.2_Chess${VER}_${{ inputs.label }}.ipa" >> "$GITHUB_ENV"
           echo "output: ChessAssistant_v2.5.2_Chess${VER}_${{ inputs.label }}.ipa"
@@ -58,7 +60,19 @@ jobs:
         run: |
           cyan -i chess.ipa -o "$OUT" \
                -uwef chess-assistant.deb -n "Chess" -b com.chess.iphone
-          ls -la "$OUT"
+          # A previously patched base already has the required load command.
+          # Keep its original executable while retaining the updated library.
+          count_links() {
+            otool -arch arm64 -L "$1" | awk '$1 == "@rpath/Chess.dylib" {n++} END {print n+0}'
+          }
+          if [ "$(count_links "_ver/$APP_EXEC")" -eq 1 ]; then
+            (cd _ver && zip -q "../$OUT" "$APP_EXEC")
+          fi
+          unzip -p "$OUT" "$APP_EXEC" > final-executable
+          count="$(count_links final-executable)"
+          echo "Final arm64 executable links Chess.dylib $count time(s)"
+          test "$count" -eq 1
+          unzip -tq "$OUT"
 
       - uses: actions/upload-artifact@v4
         if: inputs.test_build
