@@ -44,8 +44,8 @@ jobs:
           EXEC="$(plutil -extract CFBundleExecutable raw -o - "$PLIST")"
           echo "APP_EXEC=${APP_DIR#_ver/}/$EXEC" >> "$GITHUB_ENV"
           echo "CHESS_VER=$VER" >> "$GITHUB_ENV"
-          echo "OUT=ChessAssistant_v2.5.3_Chess${VER}_${{ inputs.label }}.ipa" >> "$GITHUB_ENV"
-          echo "output: ChessAssistant_v2.5.3_Chess${VER}_${{ inputs.label }}.ipa"
+          echo "OUT=ChessAssistant_v2.5.4_Chess${VER}_${{ inputs.label }}.ipa" >> "$GITHUB_ENV"
+          echo "output: ChessAssistant_v2.5.4_Chess${VER}_${{ inputs.label }}.ipa"
 
       - name: Download Chess Assistant .deb
         env:

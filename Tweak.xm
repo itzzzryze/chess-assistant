@@ -17,6 +17,8 @@
 #define PREF_WINPCT  @"ChessAssist_WinPct"
 #define PREF_ARROWS  @"ChessAssist_ArrowCount"
 #define PREF_ALPHA   @"ChessAssist_ArrowAlpha"
+#define PREF_OUTLINE @"ChessAssist_ArrowOutline"
+#define PREF_BUTTON_ALPHA @"ChessAssist_ButtonAlpha"
 #define PREF_THICK   @"ChessAssist_ArrowThick"
 #define PREF_EVALCLR @"ChessAssist_ArrowEvalColor"
 #define PREF_QUALITY @"ChessAssist_TrackQuality"
@@ -49,6 +51,9 @@ static int       gForcedFlip = -1;
 static BOOL      gShowWinPct = NO;
 static NSInteger gArrowCount = 1;
 static CGFloat   gArrowAlpha = 0.7;
+static BOOL      gArrowOutline = YES;
+static CGFloat   gButtonAlpha = 1.0;
+static const CGFloat arrowThickness[] = {0.35, 0.7, 1.0, 1.4};
 static CGFloat   gArrowThick = 1.0;
 static BOOL      gArrowEvalColor = YES;
 static BOOL      gTrackQuality = YES;
@@ -105,12 +110,25 @@ static void dbg(NSString *msg) {
     }
 }
 
+static NSInteger thicknessIndex(void) {
+    if (gArrowThick < 0.5) return 0;
+    if (gArrowThick < 0.85) return 1;
+    if (gArrowThick > 1.2) return 3;
+    return 2;
+}
+
+static NSArray<NSString *> *thicknessNames(void) {
+    return @[@"Super Thin", @"Thin", @"Med", @"Thick"];
+}
+
 static void savePrefs(void) {
     NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
     [d setInteger:gElo forKey:PREF_ELO];
     [d setBool:gEnabled forKey:PREF_ENABLED];
     [d setBool:gShowWinPct forKey:PREF_WINPCT];
     [d setInteger:gArrowCount forKey:PREF_ARROWS];
+    [d setBool:gArrowOutline forKey:PREF_OUTLINE];
+    [d setDouble:gButtonAlpha forKey:PREF_BUTTON_ALPHA];
     [d setDouble:gArrowAlpha forKey:PREF_ALPHA];
     [d setDouble:gArrowThick forKey:PREF_THICK];
     [d setBool:gArrowEvalColor forKey:PREF_EVALCLR];
@@ -132,6 +150,8 @@ static void loadPrefs(void) {
     if ([d objectForKey:PREF_ENABLED]) gEnabled = [d boolForKey:PREF_ENABLED];
     if ([d objectForKey:PREF_WINPCT]) gShowWinPct = [d boolForKey:PREF_WINPCT];
     if ([d objectForKey:PREF_ARROWS]) gArrowCount = [d integerForKey:PREF_ARROWS];
+    if ([d objectForKey:PREF_OUTLINE]) gArrowOutline = [d boolForKey:PREF_OUTLINE];
+    if ([d objectForKey:PREF_BUTTON_ALPHA]) gButtonAlpha = [d doubleForKey:PREF_BUTTON_ALPHA];
     if ([d objectForKey:PREF_ALPHA])  gArrowAlpha = [d doubleForKey:PREF_ALPHA];
     if ([d objectForKey:PREF_THICK])  gArrowThick = [d doubleForKey:PREF_THICK];
     if ([d objectForKey:PREF_EVALCLR]) gArrowEvalColor = [d boolForKey:PREF_EVALCLR];
@@ -553,30 +573,31 @@ static CAShapeLayer *buildArrowLayer(NSString *moveUCI, CGRect bounds, BOOL flip
     if (!path) return nil;
 
     CGFloat a = gArrowAlpha;
+    CGFloat edgeBoost = 0.2 * MIN(1.0, a / 0.3);
     UIColor *fillColor, *strokeColor;
     if (rank > 0) {
 
         CGFloat sa = a * 0.55;
         fillColor   = [UIColor colorWithRed:0.55 green:0.55 blue:0.6 alpha:sa];
-        strokeColor = [UIColor colorWithRed:0.35 green:0.35 blue:0.4 alpha:MIN(1.0, sa + 0.2)];
+        strokeColor = [UIColor colorWithRed:0.35 green:0.35 blue:0.4 alpha:MIN(1.0, sa + edgeBoost)];
     } else if (!gArrowEvalColor) {
         fillColor   = [UIColor colorWithRed:0.2 green:0.8 blue:0.2 alpha:a];
-        strokeColor = [UIColor colorWithRed:0.1 green:0.5 blue:0.1 alpha:MIN(1.0, a + 0.2)];
+        strokeColor = [UIColor colorWithRed:0.1 green:0.5 blue:0.1 alpha:MIN(1.0, a + edgeBoost)];
     } else if (evalForUs > 1.0) {
         fillColor   = [UIColor colorWithRed:0.2 green:0.8 blue:0.2 alpha:a];
-        strokeColor = [UIColor colorWithRed:0.1 green:0.5 blue:0.1 alpha:MIN(1.0, a + 0.2)];
+        strokeColor = [UIColor colorWithRed:0.1 green:0.5 blue:0.1 alpha:MIN(1.0, a + edgeBoost)];
     } else if (evalForUs < -1.0) {
         fillColor   = [UIColor colorWithRed:0.9 green:0.2 blue:0.2 alpha:a];
-        strokeColor = [UIColor colorWithRed:0.6 green:0.1 blue:0.1 alpha:MIN(1.0, a + 0.2)];
+        strokeColor = [UIColor colorWithRed:0.6 green:0.1 blue:0.1 alpha:MIN(1.0, a + edgeBoost)];
     } else {
         fillColor   = [UIColor colorWithRed:0.95 green:0.75 blue:0.1 alpha:a];
-        strokeColor = [UIColor colorWithRed:0.7  green:0.55 blue:0.0 alpha:MIN(1.0, a + 0.2)];
+        strokeColor = [UIColor colorWithRed:0.7  green:0.55 blue:0.0 alpha:MIN(1.0, a + edgeBoost)];
     }
 
     CAShapeLayer *layer = [CAShapeLayer layer];
     layer.path = path.CGPath;
     layer.fillColor = fillColor.CGColor;
-    layer.strokeColor = strokeColor.CGColor;
+    layer.strokeColor = gArrowOutline ? strokeColor.CGColor : NULL;
     layer.lineWidth = 1.5;
     layer.zPosition = 9999 - rank;
     return layer;
@@ -673,6 +694,7 @@ static void showSettingsMenu(void);
 
 static UIWindow *gBtnWin = nil;
 static UIButton *gFloatBtn = nil;
+static UILabel *gFloatFace = nil;
 
 static void setupFloatingButton(void) {
     if (gBtnWin) return;
@@ -709,12 +731,21 @@ static void setupFloatingButton(void) {
 
     gFloatBtn = [UIButton buttonWithType:UIButtonTypeCustom];
     gFloatBtn.frame = CGRectMake(x, y, btnSize, btnSize);
-    gFloatBtn.backgroundColor = [UIColor colorWithRed:0.15 green:0.15 blue:0.15 alpha:0.85];
-    gFloatBtn.layer.cornerRadius = 8;
-    gFloatBtn.layer.borderColor = [UIColor colorWithWhite:0.4 alpha:1].CGColor;
-    gFloatBtn.layer.borderWidth = 1;
-    [gFloatBtn setTitle:@"♟" forState:UIControlStateNormal];
-    gFloatBtn.titleLabel.font = [UIFont systemFontOfSize:20];
+    // Fade the contents independently of the button's hit area.
+    gFloatFace = [[UILabel alloc] initWithFrame:gFloatBtn.bounds];
+    gFloatFace.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    gFloatFace.textAlignment = NSTextAlignmentCenter;
+    gFloatFace.textColor = UIColor.whiteColor;
+    gFloatFace.backgroundColor = [UIColor colorWithRed:0.15 green:0.15 blue:0.15 alpha:0.85];
+    gFloatFace.clipsToBounds = YES;
+    gFloatFace.layer.cornerRadius = 8;
+    gFloatFace.layer.borderColor = [UIColor colorWithWhite:0.4 alpha:1].CGColor;
+    gFloatFace.layer.borderWidth = 1;
+    gFloatFace.text = @"♟";
+    gFloatFace.font = [UIFont systemFontOfSize:20];
+    gFloatFace.alpha = gButtonAlpha;
+    gFloatBtn.accessibilityLabel = @"Chess Assistant";
+    [gFloatBtn addSubview:gFloatFace];
     [gFloatBtn addTarget:[CHAssistBtnHandler class] action:@selector(floatBtnTapped) forControlEvents:UIControlEventTouchUpInside];
 
     UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:[CHAssistBtnHandler class] action:@selector(handlePan:)];
@@ -881,8 +912,7 @@ static void showEloMenu(void) {
 
 static void showArrowStyleMenu(void) {
     NSString *opacityTxt = [NSString stringWithFormat:@"Opacity: %.0f%%", gArrowAlpha * 100];
-    NSString *thickTxt   = gArrowThick < 0.85 ? @"Thickness: Thin" :
-                           (gArrowThick > 1.2 ? @"Thickness: Thick" : @"Thickness: Normal");
+    NSString *thickTxt = [NSString stringWithFormat:@"Thickness: %@", thicknessNames()[thicknessIndex()]];
     UIAlertController *ac = [UIAlertController
         alertControllerWithTitle:@"Arrow Style" message:nil
         preferredStyle:UIAlertControllerStyleActionSheet];
@@ -896,15 +926,15 @@ static void showArrowStyleMenu(void) {
         }]];
     [ac addAction:[UIAlertAction actionWithTitle:opacityTxt
         style:UIAlertActionStyleDefault handler:^(UIAlertAction *_) {
-            CGFloat steps[] = {0.4, 0.55, 0.7, 0.85, 1.0};
-            int idx = 0; for (int i = 0; i < 5; i++) if (gArrowAlpha >= steps[i] - 0.01) idx = i;
-            gArrowAlpha = steps[(idx + 1) % 5]; savePrefs(); redrawArrows();
+            CGFloat steps[] = {0.01, 0.1, 0.2, 0.3, 0.4, 0.55, 0.7, 0.85, 1.0};
+            int idx = 0; for (int i = 0; i < 9; i++) if (gArrowAlpha >= steps[i] - 0.01) idx = i;
+            gArrowAlpha = steps[(idx + 1) % 9]; savePrefs(); redrawArrows();
             hideMenu(); dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3*NSEC_PER_SEC)),
                 dispatch_get_main_queue(), ^{ showArrowStyleMenu(); });
         }]];
     [ac addAction:[UIAlertAction actionWithTitle:thickTxt
         style:UIAlertActionStyleDefault handler:^(UIAlertAction *_) {
-            gArrowThick = gArrowThick < 0.85 ? 1.0 : (gArrowThick > 1.2 ? 0.7 : 1.4);
+            gArrowThick = arrowThickness[(thicknessIndex() + 1) % 4];
             savePrefs(); redrawArrows();
             hideMenu(); dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3*NSEC_PER_SEC)),
                 dispatch_get_main_queue(), ^{ showArrowStyleMenu(); });
@@ -1143,6 +1173,7 @@ static void clampGeloToActiveRange(void) {
     UILabel     *_apJitterValue;
     UILabel     *_apSecondPctValue;
     UILabel     *_opValue;
+    UILabel     *_buttonOpValue;
 }
 @end
 
@@ -1497,24 +1528,34 @@ static void clampGeloToActiveRange(void) {
         UISegmentedControl *arrSeg = [[UISegmentedControl alloc] initWithItems:@[@"1", @"2", @"3"]];
         arrSeg.selectedSegmentIndex = MIN(2, MAX(0, (int)gArrowCount - 1)); [self styleSeg:arrSeg];
         [arrSeg addTarget:self action:@selector(arrSeg:) forControlEvents:UIControlEventValueChanged];
-        UISegmentedControl *thickSeg = [[UISegmentedControl alloc] initWithItems:@[@"Thin", @"Med", @"Thick"]];
-        thickSeg.selectedSegmentIndex = gArrowThick < 0.85 ? 0 : (gArrowThick > 1.2 ? 2 : 1); [self styleSeg:thickSeg];
+        UISegmentedControl *thickSeg = [[UISegmentedControl alloc] initWithItems:thicknessNames()];
+        thickSeg.selectedSegmentIndex = thicknessIndex(); [self styleSeg:thickSeg];
         [thickSeg addTarget:self action:@selector(thickSeg:) forControlEvents:UIControlEventValueChanged];
 
         _opValue = [self lbl:[NSString stringWithFormat:@"%d%%", (int)round(gArrowAlpha * 100)]
                          size:15 weight:UIFontWeightSemibold color:CH_ACCENT];
         [_opValue setContentHuggingPriority:1000 forAxis:UILayoutConstraintAxisHorizontal];
         UISlider *op = [[UISlider alloc] init];
-        op.minimumValue = 0.3; op.maximumValue = 1.0; op.value = gArrowAlpha; op.minimumTrackTintColor = CH_ACCENT;
+        op.minimumValue = 0.01; op.maximumValue = 1.0; op.value = gArrowAlpha; op.minimumTrackTintColor = CH_ACCENT;
         [op addTarget:self action:@selector(opSlide:) forControlEvents:UIControlEventValueChanged];
+
+        _buttonOpValue = [self lbl:[NSString stringWithFormat:@"%.0f%%", gButtonAlpha * 100]
+                              size:15 weight:UIFontWeightSemibold color:CH_ACCENT];
+        UISlider *buttonOp = [[UISlider alloc] init];
+        buttonOp.value = gButtonAlpha;
+        buttonOp.minimumTrackTintColor = CH_ACCENT;
+        buttonOp.accessibilityLabel = @"Button Opacity";
+        [buttonOp addTarget:self action:@selector(buttonOpSlide:) forControlEvents:UIControlEventValueChanged];
 
         UIStackView *grp = [[UIStackView alloc] initWithArrangedSubviews:@[
             [self rowTitle:@"Evaluation" control:evalSeg], [self sep],
             [self rowTitle:@"Arrows" control:arrSeg], [self sep],
-            [self rowTitle:@"Thickness" control:thickSeg], [self sep],
+            [self rowTitle:@"Thickness" control:nil], thickSeg, [self sep],
             [self rowTitle:@"Eval Bar" control:[self switchOn:gShowEvalBar sel:@selector(swEvalBar:)]], [self sep],
             [self rowTitle:@"Opacity" control:_opValue],
-            [self sliderRow:op]]];
+            [self sliderRow:op], [self sep],
+            [self rowTitle:@"Arrow Outline" control:[self switchOn:gArrowOutline sel:@selector(swOutline:)]], [self sep],
+            [self rowTitle:@"Button Opacity" control:_buttonOpValue], [self sliderRow:buttonOp]]];
         grp.axis = UILayoutConstraintAxisVertical; grp.spacing = 12;
         [_stack addArrangedSubview:[self group:grp]];
 
@@ -1632,13 +1673,24 @@ static void clampGeloToActiveRange(void) {
 - (void)evalSeg:(UISegmentedControl *)s { gShowWinPct = (s.selectedSegmentIndex == 1); savePrefs(); redrawArrows(); }
 - (void)arrSeg:(UISegmentedControl *)s { gArrowCount = s.selectedSegmentIndex + 1; savePrefs(); gLastFen = nil; }
 - (void)thickSeg:(UISegmentedControl *)s {
-    gArrowThick = s.selectedSegmentIndex == 0 ? 0.7 : (s.selectedSegmentIndex == 2 ? 1.4 : 1.0);
+    gArrowThick = arrowThickness[s.selectedSegmentIndex];
     savePrefs(); redrawArrows();
 }
 - (void)swEvalBar:(UISwitch *)s {
     gShowEvalBar = s.on; savePrefs();
     if (!gShowEvalBar) removeEvalBar(); else updateEvalBar();
     dbg([NSString stringWithFormat:@"eval bar: %@", gShowEvalBar ? @"ON" : @"OFF"]);
+}
+- (void)swOutline:(UISwitch *)s {
+    gArrowOutline = s.on;
+    savePrefs();
+    redrawArrows();
+}
+- (void)buttonOpSlide:(UISlider *)s {
+    gButtonAlpha = round(s.value * 100) / 100;
+    gFloatFace.alpha = gButtonAlpha;
+    _buttonOpValue.text = [NSString stringWithFormat:@"%.0f%%", gButtonAlpha * 100];
+    savePrefs();
 }
 - (void)opSlide:(UISlider *)s {
     gArrowAlpha = s.value; savePrefs(); redrawArrows();
@@ -1781,13 +1833,14 @@ static void showSettingsMenu(void) {
 static void updateFloatBtn(NSString *text) {
     dispatch_async(dispatch_get_main_queue(), ^{
         if (!gFloatBtn) return;
-        [gFloatBtn setTitle:text forState:UIControlStateNormal];
+        gFloatFace.text = text;
+        gFloatBtn.accessibilityValue = text;
 
         CGFloat w = (text.length > 2) ? 56 : 40;
         CGFloat h = 32;
         CGRect f = gFloatBtn.frame;
         gFloatBtn.frame = CGRectMake(f.origin.x, f.origin.y, w, h);
-        gFloatBtn.titleLabel.font = (text.length > 2)
+        gFloatFace.font = (text.length > 2)
             ? [UIFont boldSystemFontOfSize:13]
             : [UIFont systemFontOfSize:20];
     });
@@ -3822,7 +3875,7 @@ static void installBoardHooks(void) {
     gLoadTime = [NSDate date];
     gOrigLayouts = [NSMutableDictionary dictionary];
     loadPrefs();
-    dbg(@"loaded v2.5.3 (SF18 + Maia3)");
+    dbg(@"loaded v2.5.4 (SF18 + Maia3)");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         installBoardHooks();
