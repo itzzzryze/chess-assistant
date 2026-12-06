@@ -32,6 +32,9 @@
 #define DEFAULT_ELO  800
 
 static NSInteger gElo     = DEFAULT_ELO;
+static NSString *const CHMoveGraded = @"CHMoveGraded";
+static void toggleAssistant(void);
+static NSUInteger gSearchGeneration;
 static BOOL      gEnabled = YES;
 static NSString *gLastFen = nil;
 static NSString *gPendingFen = nil;
@@ -272,11 +275,11 @@ static void noteUserEval(NSString *fen, double whiteEval, BOOL valid,
 static void analyzeUserMove(NSString *oppFen) {
     if (!gTrackQuality || !oppFen.length) return;
     if ([oppFen isEqualToString:gLastQualDone]) return;
-    gLastQualDone = [oppFen copy];
     if (!gQualHave) return;
     if ([oppFen isEqualToString:gQualFen]) return;
     if (gMyColor < 0) return;
 
+    gLastQualDone = [oppFen copy];
     double beforeWhite = gQualWhiteEval;
     double secondWhite = gQual2ndWhite;
     BOOL   have2nd     = gQualHave2nd;
@@ -314,6 +317,7 @@ static void analyzeUserMove(NSString *oppFen) {
             double acc = moveAccuracy(winBefore, winAfter);
             gAccSum += acc; gAccCount++;
             gLastMoveQuality = [NSString stringWithFormat:@"%@ (-%.1f%%)", qName(cat), winLoss];
+            [[NSNotificationCenter defaultCenter] postNotificationName:CHMoveGraded object:nil];
             showQualityToast([NSString stringWithFormat:@"%@ %@", qSymbol(cat), qName(cat)], qColor(cat));
         });
     });
@@ -660,9 +664,7 @@ static void showSettingsMenu(void);
 + (void)handleLongPress:(UILongPressGestureRecognizer *)lp {
     if (lp.state != UIGestureRecognizerStateBegan) return;
     gSkipNextTap = YES;
-    gEnabled = !gEnabled;
-    savePrefs();
-    if (!gEnabled) clearArrow();
+    toggleAssistant();
     dbg([NSString stringWithFormat:@"quick toggle: %@", gEnabled ? @"ON" : @"OFF"]);
     showQualityToast(gEnabled ? @"▶ Assistant On" : @"⏸ Assistant Paused",
                      gEnabled ? CH_ACCENT : [UIColor systemRedColor]);
@@ -993,9 +995,7 @@ static void showSettingsMenu(void) {
         actionWithTitle:gEnabled ? @"⏸ Disable" : @"▶ Enable"
         style:UIAlertActionStyleDestructive
         handler:^(UIAlertAction *_) {
-            gEnabled = !gEnabled;
-            savePrefs();
-            if (!gEnabled) clearArrow();
+            toggleAssistant();
             dbg([NSString stringWithFormat:@"Toggled: %@", gEnabled ? @"ON" : @"OFF"]);
             hideMenu();
         }]];
@@ -1158,6 +1158,7 @@ static void clampGeloToActiveRange(void) {
     p.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [root addSubview:p];
     [p build];
+    [[NSNotificationCenter defaultCenter] addObserver:p selector:@selector(moveGraded:) name:CHMoveGraded object:nil];
     [p animateIn];
 }
 
@@ -1418,6 +1419,8 @@ static void clampGeloToActiveRange(void) {
 
     [self populate];
 }
+
+- (void)moveGraded:(NSNotification *)notification { [self populate]; }
 
 - (void)populate {
     @try {
@@ -1738,7 +1741,7 @@ static void clampGeloToActiveRange(void) {
     showQualityToast(@"⚡ Ban-Safe Preset", CH_ACCENT);
     [self populate];
 }
-- (void)enableTap { gEnabled = !gEnabled; savePrefs(); if (!gEnabled) clearArrow(); [self populate]; }
+- (void)enableTap { toggleAssistant(); [self populate]; }
 - (void)debugTap {
     [self animateOut];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.32 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ showDebugLog(); });
@@ -2426,6 +2429,7 @@ static void fetchMove(NSString *fen) {
     gLastFen = [fen copy];
     gFetching = YES;
     gLastFetch = [NSDate date];
+    NSUInteger generation = gSearchGeneration;
     NSString *snap = [fen copy];
 
     __block UIView *drawBoard = gDrawBoard ?: gBoardView;
@@ -2446,6 +2450,7 @@ static void fetchMove(NSString *fen) {
                                         @"label": [NSString stringWithFormat:@"%.0f%%", r.policy[i] * 100.0]}];
                 }
                 dispatch_async(dispatch_get_main_queue(), ^{
+                    if (generation != gSearchGeneration) return;
                     gFetching = NO;
                     if (gPendingFen && ![gPendingFen isEqualToString:gLastFen]) {
                         NSString *next = [gPendingFen copy];
@@ -2480,6 +2485,7 @@ static void fetchMove(NSString *fen) {
                     else { double cp = lscore / 100.0; rawWhite = stmWhite ? cp : -cp; }
                 }
                 dispatch_async(dispatch_get_main_queue(), ^{
+                    if (generation != gSearchGeneration) return;
                     noteUserEval(snap, mate ? 0 : rawWhite, !mate && hasScore, secondWhite, have2nd);
                 });
             });
@@ -2526,6 +2532,7 @@ static void fetchMove(NSString *fen) {
             have2nd = YES;
         }
         dispatch_async(dispatch_get_main_queue(), ^{
+            if (generation != gSearchGeneration) return;
             gFetching = NO;
             if (gPendingFen && ![gPendingFen isEqualToString:gLastFen]) {
                 NSString *next = [gPendingFen copy];
@@ -2567,7 +2574,7 @@ static BOOL gSwiftHookActive = NO;
 
 static RawSwiftString hook_swiftGetFen(void *self) {
     RawSwiftString result = gOrigSwiftGetFen(self);
-    if (gSwiftStringBridge && gEnabled) {
+    if (gSwiftStringBridge) {
         @autoreleasepool {
             @try {
                 NSString *ns = gSwiftStringBridge(result.w0, result.w1);
@@ -2587,7 +2594,7 @@ static NSString *gSwiftTCN = nil;
 
 static RawSwiftString hook_swiftGetTcn(void *self) {
     RawSwiftString result = gOrigSwiftGetTcn(self);
-    if (gSwiftStringBridge && gEnabled) {
+    if (gSwiftStringBridge) {
         @autoreleasepool {
             @try {
                 NSString *ns = gSwiftStringBridge(result.w0, result.w1);
@@ -2867,7 +2874,7 @@ static void enginePollTick(void) {
     gLastEngineFEN = [fen copy];
     parseFEN(fen);
 
-    if (gMyColor >= 0 && gMyColor != gSide) return;
+    if (gMyColor >= 0 && gMyColor != gSide) { analyzeUserMove(fen); return; }
 
     dbg([NSString stringWithFormat:@"ENGINE FEN: %@",
          [fen substringToIndex:MIN(fen.length, 55)]]);
@@ -2889,6 +2896,26 @@ typedef void (*OrigLayout)(id, SEL);
 static NSMutableDictionary *gOrigLayouts = nil;
 static NSString *gLastEncoded = nil;
 static NSDate   *gLastLayoutCheck = nil;
+
+static void toggleAssistant(void) {
+    gEnabled = !gEnabled;
+    savePrefs();
+    ++gSearchGeneration;
+    gFetching = NO;
+    gPendingFen = nil;
+    gLastFen = nil;
+    gLastEngineFEN = nil;
+    gLastEncoded = nil;
+    gLastLayoutCheck = nil;
+    gQualHave = NO;
+    if (gEnabled) {
+        [gBoardView setNeedsLayout];
+        enginePollTick();
+    } else {
+        clearArrow();
+    }
+}
+
 
 static NSMutableSet *gClassPtrSet = nil;
 static void buildClassPtrSet(void) {
@@ -3576,7 +3603,7 @@ static void hook_layoutSubviews(id self, SEL _cmd) {
 
             if (gMyColor >= 0 && gMyColor != gSide) {
 
-                dispatch_async(dispatch_get_main_queue(), ^{ clearArrow(); });
+                dispatch_async(dispatch_get_main_queue(), ^{ clearArrow(); analyzeUserMove(currentFEN); });
                 return;
             }
             dbg([NSString stringWithFormat:@"FEN: %@", [currentFEN substringToIndex:MIN(currentFEN.length, 55)]]);
@@ -3610,7 +3637,10 @@ static void hook_setEncodedMoves(id self, SEL _cmd, NSString *encoded) {
         NSString *currentFEN = decodeTCNToFEN(initialFEN, encoded);
         if (currentFEN.length) {
             parseFEN(currentFEN);
-            if (gMyColor >= 0 && gMyColor != gSide) return;
+            if (gMyColor >= 0 && gMyColor != gSide) {
+                dispatch_async(dispatch_get_main_queue(), ^{ analyzeUserMove(currentFEN); });
+                return;
+            }
             dbg([NSString stringWithFormat:@"FEN(setter): %@", [currentFEN substringToIndex:MIN(currentFEN.length, 55)]]);
             gForcedFlip = -1;
             dispatch_async(dispatch_get_main_queue(), ^{ fetchMove(currentFEN); });

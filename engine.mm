@@ -143,7 +143,7 @@ void handleLine(const std::string &ln) {
         if (pvp == std::string::npos) return;
         int idx = 1;
         size_t mp = ln.find(" multipv ");
-        if (mp != std::string::npos) { std::istringstream is(ln.substr(mp + 9)); is >> idx; }
+        if (mp != std::string::npos) { std::istringstream is(ln.substr(mp + sizeof(" multipv ") - 1)); is >> idx; }
         if (idx < 1 || idx > MAXPV) return;
 
         std::string firstMove;
