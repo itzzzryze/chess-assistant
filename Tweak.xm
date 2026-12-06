@@ -22,6 +22,7 @@
 #define PREF_THICK   @"ChessAssist_ArrowThick"
 #define PREF_EVALCLR @"ChessAssist_ArrowEvalColor"
 #define PREF_QUALITY @"ChessAssist_TrackQuality"
+#define PREF_LABEL_ALPHA @"ChessAssist_EvalLabelAlpha"
 #define PREF_EVALLBL @"ChessAssist_EvalLabels"
 #define PREF_EVALBAR @"ChessAssist_EvalBar"
 #define PREF_USEMAIA @"ChessAssist_UseMaia"
@@ -70,6 +71,7 @@ enum { Q_BRILLIANT, Q_GREAT, Q_BEST, Q_EXCELLENT, Q_GOOD, Q_INACC, Q_MISS, Q_MIS
 static int    gQ[Q_COUNT] = {0};
 static double gQual2ndWhite = 0;
 static BOOL   gQualHave2nd = NO;
+static CGFloat gEvalLabelAlpha = 1.0;
 static BOOL gShowEvalLabels = YES;
 static BOOL gUseMaia = NO;
 static BOOL gAutoPlay = NO;
@@ -133,6 +135,7 @@ static void savePrefs(void) {
     [d setDouble:gArrowThick forKey:PREF_THICK];
     [d setBool:gArrowEvalColor forKey:PREF_EVALCLR];
     [d setBool:gTrackQuality forKey:PREF_QUALITY];
+    [d setDouble:gEvalLabelAlpha forKey:PREF_LABEL_ALPHA];
     [d setBool:gShowEvalLabels forKey:PREF_EVALLBL];
     [d setBool:gUseMaia forKey:PREF_USEMAIA];
     [d setBool:gAutoPlay forKey:PREF_AUTOPLAY];
@@ -156,6 +159,7 @@ static void loadPrefs(void) {
     if ([d objectForKey:PREF_THICK])  gArrowThick = [d doubleForKey:PREF_THICK];
     if ([d objectForKey:PREF_EVALCLR]) gArrowEvalColor = [d boolForKey:PREF_EVALCLR];
     if ([d objectForKey:PREF_QUALITY]) gTrackQuality = [d boolForKey:PREF_QUALITY];
+    if ([d objectForKey:PREF_LABEL_ALPHA]) gEvalLabelAlpha = [d doubleForKey:PREF_LABEL_ALPHA];
     if ([d objectForKey:PREF_EVALLBL]) gShowEvalLabels = [d boolForKey:PREF_EVALLBL];
     if ([d objectForKey:PREF_USEMAIA]) gUseMaia = [d boolForKey:PREF_USEMAIA];
     if ([d objectForKey:PREF_AUTOPLAY]) gAutoPlay = [d boolForKey:PREF_AUTOPLAY];
@@ -618,9 +622,10 @@ static void drawArrowsCore(UIView *board, BOOL flipped) {
 
         NSString *label = a[@"label"];
         int fromSq = 0, toSq = 0;
-        if (gShowEvalLabels && label.length && parseMoveUCI(a[@"move"], &fromSq, &toSq)) {
+        if (gShowEvalLabels && gEvalLabelAlpha > 0 && label.length && parseMoveUCI(a[@"move"], &fromSq, &toSq)) {
             CGPoint toPt = squareToPoint(toSq, bounds, flipped);
             CATextLayer *tl = [CATextLayer layer];
+            tl.opacity = gEvalLabelAlpha;
             tl.string = label;
             tl.fontSize = MAX(8.0, sqSize * 0.30);
             tl.alignmentMode = kCAAlignmentCenter;
@@ -1173,6 +1178,7 @@ static void clampGeloToActiveRange(void) {
     UILabel     *_apJitterValue;
     UILabel     *_apSecondPctValue;
     UILabel     *_opValue;
+    UILabel     *_labelOpValue;
     UILabel     *_buttonOpValue;
 }
 @end
@@ -1444,7 +1450,7 @@ static void clampGeloToActiveRange(void) {
         [stack.trailingAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.trailingAnchor constant:-20]]];
 
     NSLayoutConstraint *fit = [scroll.heightAnchor constraintEqualToAnchor:stack.heightAnchor constant:bottomPad];
-    fit.priority = 750; fit.active = YES;
+    fit.priority = UILayoutPriorityDefaultLow - 1; fit.active = YES;
     NSLayoutConstraint *cap = [scroll.heightAnchor constraintLessThanOrEqualToConstant:maxScroll];
     cap.priority = 1000; cap.active = YES;
 
@@ -1529,6 +1535,7 @@ static void clampGeloToActiveRange(void) {
         arrSeg.selectedSegmentIndex = MIN(2, MAX(0, (int)gArrowCount - 1)); [self styleSeg:arrSeg];
         [arrSeg addTarget:self action:@selector(arrSeg:) forControlEvents:UIControlEventValueChanged];
         UISegmentedControl *thickSeg = [[UISegmentedControl alloc] initWithItems:thicknessNames()];
+        [thickSeg.heightAnchor constraintGreaterThanOrEqualToConstant:36].active = YES;
         thickSeg.selectedSegmentIndex = thicknessIndex(); [self styleSeg:thickSeg];
         [thickSeg addTarget:self action:@selector(thickSeg:) forControlEvents:UIControlEventValueChanged];
 
@@ -1538,6 +1545,14 @@ static void clampGeloToActiveRange(void) {
         UISlider *op = [[UISlider alloc] init];
         op.minimumValue = 0.01; op.maximumValue = 1.0; op.value = gArrowAlpha; op.minimumTrackTintColor = CH_ACCENT;
         [op addTarget:self action:@selector(opSlide:) forControlEvents:UIControlEventValueChanged];
+
+        _labelOpValue = [self lbl:[NSString stringWithFormat:@"%.0f%%", gEvalLabelAlpha * 100]
+                            size:15 weight:UIFontWeightSemibold color:CH_ACCENT];
+        UISlider *labelOp = [[UISlider alloc] init];
+        labelOp.value = gEvalLabelAlpha;
+        labelOp.minimumTrackTintColor = CH_ACCENT;
+        labelOp.accessibilityLabel = @"Eval Label Opacity";
+        [labelOp addTarget:self action:@selector(labelOpSlide:) forControlEvents:UIControlEventValueChanged];
 
         _buttonOpValue = [self lbl:[NSString stringWithFormat:@"%.0f%%", gButtonAlpha * 100]
                               size:15 weight:UIFontWeightSemibold color:CH_ACCENT];
@@ -1555,6 +1570,8 @@ static void clampGeloToActiveRange(void) {
             [self rowTitle:@"Opacity" control:_opValue],
             [self sliderRow:op], [self sep],
             [self rowTitle:@"Arrow Outline" control:[self switchOn:gArrowOutline sel:@selector(swOutline:)]], [self sep],
+            [self rowTitle:@"Eval Labels" control:[self switchOn:gShowEvalLabels sel:@selector(swLabels:)]], [self sep],
+            [self rowTitle:@"Eval Label Opacity" control:_labelOpValue], [self sliderRow:labelOp], [self sep],
             [self rowTitle:@"Button Opacity" control:_buttonOpValue], [self sliderRow:buttonOp]]];
         grp.axis = UILayoutConstraintAxisVertical; grp.spacing = 12;
         [_stack addArrangedSubview:[self group:grp]];
@@ -1565,7 +1582,6 @@ static void clampGeloToActiveRange(void) {
         NSMutableArray *swRows = [NSMutableArray array];
         [swRows addObject:[self rowTitle:@"Move Analysis" control:[self switchOn:gTrackQuality sel:@selector(swAnalysis:)]]];
         [swRows addObject:[self sep]];
-        [swRows addObject:[self rowTitle:@"Eval Labels" control:[self switchOn:gShowEvalLabels sel:@selector(swLabels:)]]];
         [swRows addObject:[self sep]];
         [swRows addObject:[self rowTitle:@"Color by Eval" control:[self switchOn:gArrowEvalColor sel:@selector(swColor:)]]];
         UIStackView *sw = [[UIStackView alloc] initWithArrangedSubviews:swRows];
@@ -1683,6 +1699,12 @@ static void clampGeloToActiveRange(void) {
 }
 - (void)swOutline:(UISwitch *)s {
     gArrowOutline = s.on;
+    savePrefs();
+    redrawArrows();
+}
+- (void)labelOpSlide:(UISlider *)s {
+    gEvalLabelAlpha = round(s.value * 100) / 100;
+    _labelOpValue.text = [NSString stringWithFormat:@"%.0f%%", gEvalLabelAlpha * 100];
     savePrefs();
     redrawArrows();
 }
@@ -3875,7 +3897,7 @@ static void installBoardHooks(void) {
     gLoadTime = [NSDate date];
     gOrigLayouts = [NSMutableDictionary dictionary];
     loadPrefs();
-    dbg(@"loaded v2.5.4 (SF18 + Maia3)");
+    dbg(@"loaded v2.5.5 (SF18 + Maia3)");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         installBoardHooks();

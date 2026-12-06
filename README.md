@@ -4,6 +4,10 @@ On-device chess move assistant for the Chess.com iOS app. It draws suggestions a
 
 Everything runs locally on the device. No network requests, and no move data leaves your phone.
 
+## Changes in v2.5.5
+
+Display now keeps the thickness buttons at full height. Set Eval Label Opacity from 0% to 100% to fade the score and its background independently of the arrow, or switch off Eval Labels.
+
 ## Changes in v2.5.4
 
 In **Display**, set arrow opacity as low as 1%, choose Super Thin, or turn off outlines for all arrows. The separate Button Opacity slider ranges from 0% to 100%. Tap the button’s usual spot to open the menu even when it is invisible.
@@ -38,7 +42,7 @@ Works in online games, bot games and puzzles.
 
 ### iPhone IPA
 
-Download the `.ipa` asset from this fork’s release. Sign it with your developer certificate and install it using your usual sideloading tool. The IPA includes Chess.com 4.10.22 and the assistant. [Download v2.5.4](https://github.com/itzzzryze/chess-assistant/releases/tag/v2.5.4)
+Download the `.ipa` asset from this fork’s release. Sign it with your developer certificate and install it using your usual sideloading tool. The IPA includes Chess.com 4.10.22 and the assistant. [Download v2.5.5](https://github.com/itzzzryze/chess-assistant/releases/tag/v2.5.5)
 
 ### Jailbroken (rootless)
 
