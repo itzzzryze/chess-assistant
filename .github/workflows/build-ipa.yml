@@ -7,6 +7,10 @@ on:
         description: "Direct URL to a decrypted Chess.com .ipa"
         required: true
         type: string
+      test_build:
+        description: "Save as a test artifact instead of publishing a release"
+        type: boolean
+        default: false
       label:
         description: "Label for the output filename (e.g. ios16, ios17)"
         required: true
@@ -56,7 +60,16 @@ jobs:
                -uwef chess-assistant.deb -n "Chess" -b com.chess.iphone
           ls -la "$OUT"
 
+      - uses: actions/upload-artifact@v4
+        if: inputs.test_build
+        with:
+          name: ChessAssistant-test
+          path: ${{ env.OUT }}
+          compression-level: 0
+          if-no-files-found: error
+
       - name: Publish IPA to release
+        if: ${{ !inputs.test_build }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
