@@ -1,0 +1,29 @@
+name: Publish verified Lichess test IPA
+on:
+  push:
+    branches: [release/lichess-review-f573170]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Package verified arm64 build and publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          out=ChessAssistant-Lichess-f573170.ipa
+          path=Payload/Chess.app/Frameworks/Chess.dylib
+          gh release download v2.5.5 --pattern '*.ipa' --output "$out"
+          echo "3c669575914ebf833fe54298779ce82aec2ad0a80a8a17710e53cb8ad72d778a  $out" | sha256sum -c
+          unzip -p "$out" "$path" > Chess.dylib
+          git apply --binary .github/release/lichess.patch
+          echo "f643d977f988fad19c82f7c80da7bef885eff55f409977d5876ef41fa87cd4f9  Chess.dylib" | sha256sum -c
+          mkdir -p "$(dirname "$path")"
+          mv Chess.dylib "$path"
+          zip -q "$out" "$path"
+          unzip -tq "$out"
+          unzip -p "$out" "$path" | sha256sum | grep -F f643d977f988fad19c82f7c80da7bef885eff55f409977d5876ef41fa87cd4f9
+          gh release create lichess-review-f573170 "$out" --target f57317014a93c1670b73849556189450a1fe378b --prerelease --title "Lichess Game Review for iPhone" --notes "After a match, tap ♟ → Game review to replay it on Lichess. Sign and sideload the attached IPA. Physical iPhone testing is pending."
