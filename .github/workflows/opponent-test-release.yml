@@ -8,10 +8,12 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Clone Stockfish 18 + fetch net
         run: |
@@ -68,7 +70,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = d8127916145fb62de06cf9cca4cde5076f91a986
+          git diff --exit-code d8127916145fb62de06cf9cca4cde5076f91a986 HEAD -- . ':(exclude).github/workflows/opponent-test-release.yml'
           out=ChessAssistant-Opponent-Predictions-d812791.ipa
           path=Payload/Chess.app/Frameworks/Chess.dylib
           exe=Payload/Chess.app/Chess
