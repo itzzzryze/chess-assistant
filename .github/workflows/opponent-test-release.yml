@@ -1,0 +1,101 @@
+name: Publish opponent predictions iPhone prerelease
+on:
+  push:
+    branches: [release/opponent-predictions-d812791]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Clone Stockfish 18 + fetch net
+        run: |
+          git clone --depth 1 --branch sf_18 https://github.com/official-stockfish/Stockfish.git sf
+          cd sf/src && make net && ls -la *.nnue
+
+      - name: Cross-compile Stockfish for iOS arm64 -> libstockfish.a
+        run: |
+          cd sf/src
+          SDK=$(xcrun -sdk iphoneos --show-sdk-path)
+          CXX=$(xcrun -sdk iphoneos -f clang++)
+          FLAGS="-arch arm64 -isysroot $SDK -miphoneos-version-min=15.0 \
+                 -std=c++17 -O3 -DNDEBUG -fno-exceptions \
+                 -DUSE_PTHREADS -DIS_64BIT -DUSE_POPCNT -DUSE_NEON=8 \
+                 -I. -w"
+          set -e
+          for f in $(find . -name '*.cpp' ! -path './universal/*'); do
+            $CXX $FLAGS -c "$f" -o "$f.o"
+          done
+          ar rcs libstockfish.a $(find . -name '*.cpp.o' ! -name 'main.cpp.o')
+          echo "libstockfish.a: $(du -h libstockfish.a | cut -f1)"
+
+      - name: Fetch Maia CoreML model into layout
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "layout/Library/Application Support/Chess"
+          gh release download maia-model --repo epic0001/chess-assistant --pattern "maia3_5m.mlpackage.zip" --output model.zip
+          unzip -q model.zip -d "layout/Library/Application Support/Chess"
+          chmod -R a+rX "layout/Library/Application Support/Chess"
+          find "layout/Library/Application Support/Chess" -maxdepth 2 -print
+          MP="layout/Library/Application Support/Chess/maia3_5m.mlpackage"
+          cp "$MP/Manifest.json" maia_mfst.json
+          cp "$MP/Data/com.apple.CoreML/model.mlmodel" maia_model.bin
+          cp "$MP/Data/com.apple.CoreML/weights/weight.bin" maia_wghts.bin
+          ls -la maia_mfst.json maia_model.bin maia_wghts.bin
+
+      - name: Setup Theos
+        uses: beerpiss/theos-action@v1
+        with:
+          cache: true
+
+      - name: Build .deb
+        run: make package FINALPACKAGE=1
+        env:
+          THEOS: ${{ github.workspace }}/theos
+
+
+      - name: Verify the review exporter
+        run: node --test tests/lichess-review.test.cjs
+
+      - name: Package the exact iOS test build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = d8127916145fb62de06cf9cca4cde5076f91a986
+          out=ChessAssistant-Opponent-Predictions-d812791.ipa
+          path=Payload/Chess.app/Frameworks/Chess.dylib
+          exe=Payload/Chess.app/Chess
+          gh release download lichess-review-f573170 --pattern 'ChessAssistant-Lichess-f573170.ipa' --output "$out"
+          echo "0fd80f8b7eeb5718f18b28571f026d0a72503fe03bbc9a62706734afe172a290  $out" | shasum -a 256 -c
+          dylib=$(find .theos/obj -name Chess.dylib -type f -print | sort | sed -n '1p')
+          test -s "$dylib"
+          xcrun lipo -verify_arch arm64 "$dylib"
+          strings "$dylib" > tweak-strings.txt
+          grep -iF 'Opponent predictions' tweak-strings.txt
+          grep -F 'Game review' tweak-strings.txt
+          mkdir -p "$(dirname "$path")"
+          cp "$dylib" "$path"
+          zip -q "$out" "$path"
+          unzip -tq "$out"
+          unzip -p "$out" "$path" > verify.dylib
+          cmp "$path" verify.dylib
+          unzip -p "$out" "$exe" > verify-app
+          xcrun otool -arch arm64 -L verify-app | awk '$1 == "@rpath/Chess.dylib" { n++ } END { exit n != 1 }'
+          shasum -a 256 "$out"
+
+      - name: Publish the separate prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create opponent-predictions-d812791 ChessAssistant-Opponent-Predictions-d812791.ipa \
+            --target d8127916145fb62de06cf9cca4cde5076f91a986 \
+            --prerelease --latest=false --title "Chess Assistant: Opponent Predictions (iPhone test)" \
+            --notes "Test build for iPhone, commit d812791. In the chess menu, Opponent predictions is off by default. Choose Stockfish 18 or Maia independently and show one to three arrows. Sign and sideload the IPA. Physical iPhone testing is pending. Do not use engine assistance in games against other people; test against a computer bot. The existing stable and rolling releases are unchanged."
