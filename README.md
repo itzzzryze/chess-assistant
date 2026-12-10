@@ -2,15 +2,13 @@
 
 On-device chess move assistant for the Chess.com iOS app. It draws suggestions as arrows on the board, either the strongest move from a bundled Stockfish 18 or a human-like move from the Maia 3 neural network.
 
-Everything runs locally on the device. No network requests, and no move data leaves your phone.
+Live move suggestions and game recording run on-device. Tapping **Game review** opens Lichess with the recorded moves.
 
-## Post-game review
+## Game review
 
-After a game, open the ♟ menu and tap **Game review timeline**. Drag across the graph or use Previous and Next to see the position, the move played, and Stockfish’s choice. A higher point on the graph favors White. **Biggest drop** jumps to the move that cost either player the most estimated winning chances.
+After a match, open the ♟ menu and tap **Game review**. The Lichess analysis board opens at the start of the game with the moves loaded, ready to replay. Use Lichess’s engine toggle to evaluate a position. The assistant retains the latest recording on the device so you can open it after leaving the match.
 
-Tap **Retry my 3 biggest misses** to replay up to three of your own moves, largest loss first. Tap a piece and its destination on the practice board. You can also tap **Retry this move** on a qualifying timeline entry. After you move, you can see Stockfish’s choice and play through its best reply to your attempt. Promotion lets you choose the piece. A move qualifies when it differs from Stockfish’s choice and loses more than five percentage points of estimated win probability.
-
-The assistant keeps the three most recent recordings on-device while enabled. Review uses Stockfish at depth 12 regardless of the live engine or ELO setting. If a board exposes only snapshots and the assistant misses a move, the graph shows a gap and excludes that transition from retries. You can select your side if the app couldn’t identify it.
+If a board supplies only position snapshots, the assistant reconstructs the moves and checks that every position connects legally. An incomplete history produces a message. For games that exceed Lichess’s link length limit, the button offers to copy the entire PGN and open Lichess for pasting.
 
 ## Changes in v2.5.5
 
@@ -112,7 +110,7 @@ CI does all of this automatically. See [.github/workflows/build.yml](.github/wor
 - Made by @epicccccc ([YouTube](https://youtube.com/@epicccccc), Discord: `itzzace.`)
 - Yousseif ([usif-x](https://github.com/usif-x)) upgraded the engine to Stockfish 18 and added Auto Play with human-like timing and puzzle solving, quick pause, opening detection, Copy FEN, auto stats reset and other tweak updates
 - [Stockfish](https://stockfishchess.org), the GPL v3 chess engine
-- [chess.js 1.4.0](https://github.com/jhlywa/chess.js/tree/v1.4.0), BSD-2-Clause, validates and replays moves on the offline review board
+- [chess.js 1.4.0](https://github.com/jhlywa/chess.js/tree/v1.4.0), BSD-2-Clause, exports recorded moves as PGN for Lichess
 - [Maia 3](https://github.com/CSSLab/maia3), human-like chess AI
 
 Licensed under GPL v3 where applicable, because of the Stockfish linkage.

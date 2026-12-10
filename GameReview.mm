@@ -1,162 +1,128 @@
 #import "GameReview.h"
-#import "engine.h"
-#import <WebKit/WebKit.h>
+#import <JavaScriptCore/JavaScriptCore.h>
+#import <SafariServices/SafariServices.h>
 #import <dlfcn.h>
 #import <mach-o/getsect.h>
 
-static NSString *const storageKey = @"ChessAssist_ReviewGames_v1";
-static NSString *const initialPlacement = @"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR";
+static NSString *const storageKey = @"ChessAssist_LichessReview";
+static NSString *const startPlacement = @"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w ";
 
-static NSArray<NSDictionary *> *savedGames() {
-    return [[NSUserDefaults standardUserDefaults] arrayForKey:storageKey] ?: @[];
+static void saveRecording(NSDictionary *record) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    if (![record isEqual:[defaults dictionaryForKey:storageKey]]) [defaults setObject:record forKey:storageKey];
 }
 
-// Replace just this recording. Keep the last games available across rematches and restarts.
-static void saveGame(NSDictionary *game) {
-    NSMutableArray *games = [savedGames() mutableCopy];
-    NSUInteger previous = [games indexOfObjectPassingTest:^BOOL(NSDictionary *entry, NSUInteger i, BOOL *stop) {
-        return [entry[@"id"] isEqual:game[@"id"]];
-    }];
-    if (previous != NSNotFound) [games removeObjectAtIndex:previous];
-    [games insertObject:game atIndex:0];
-    while (games.count > 3) [games removeLastObject];
-    [[NSUserDefaults standardUserDefaults] setObject:games forKey:storageKey];
-}
-
-void ReviewRecordMoves(NSString *startFEN, NSString *moves, NSInteger color, id game) {
+void ReviewRecordMoves(NSString *startFEN, NSString *moves, NSString *fen, NSInteger color) {
+    // Match teardown can send an empty list. Keep the last match until another move arrives.
+    if (!moves.length) return;
     if (![NSThread isMainThread]) {
-        NSString *snapshot = [moves copy];
-        dispatch_async(dispatch_get_main_queue(), ^{ ReviewRecordMoves(startFEN, snapshot, color, game); });
+        dispatch_async(dispatch_get_main_queue(), ^{ ReviewRecordMoves(startFEN, moves, fen, color); });
         return;
     }
-    static __weak id owner;
-    static NSString *lastStart, *lastMoves, *recordID;
-    static NSInteger lastColor;
-    if (owner != game || ![lastStart isEqual:startFEN] || ![moves hasPrefix:lastMoves ?: @""]) {
-        recordID = nil;
-        lastMoves = nil;
-    }
-    owner = game;
-    lastStart = [startFEN copy];
-    if ([lastMoves isEqual:moves] && lastColor == color) return;
-    lastColor = color;
-    lastMoves = [moves copy];
-    if (!moves.length) return;
-    if (!recordID) recordID = [NSUUID UUID].UUIDString;
-    saveGame(@{@"id": recordID, @"start": startFEN, @"moves": lastMoves,
-               @"color": @(color), @"date": @([[NSDate date] timeIntervalSince1970])});
+    saveRecording(@{@"start": startFEN, @"moves": moves, @"end": fen, @"color": @(color)});
 }
 
 void ReviewRecordPosition(NSString *fen, NSInteger color, id board) {
-    // Called on the main thread by board adapters that only expose positions.
     static __weak id owner;
-    static NSMutableArray<NSString *> *positions;
-    static NSString *recordID;
-    if (board == owner && [positions.lastObject isEqual:fen]) return;
-    NSString *placement = [fen componentsSeparatedByString:@" "].firstObject;
-    if (owner != board || !positions || [placement isEqual:initialPlacement]) {
+    static NSMutableArray *positions;
+    static NSDictionary *prefix;
+    if (owner == board && [positions.lastObject isEqual:fen]) return;
+    NSDictionary *latest = [NSUserDefaults.standardUserDefaults dictionaryForKey:storageKey];
+    if (owner != board || !positions || [fen hasPrefix:startPlacement]) {
         owner = board;
         positions = [NSMutableArray array];
-        recordID = [NSUUID UUID].UUIDString;
+        prefix = nil;
+        // Reopening the same board after a restart should preserve the recorded line.
+        if (![fen hasPrefix:startPlacement] && [[latest[@"positions"] lastObject] isEqual:fen]) {
+            positions = [latest[@"positions"] mutableCopy];
+            if (latest[@"moves"]) prefix = latest;
+            return;
+        }
+    }
+    NSString *end = latest[@"end"];
+    NSArray *fields = [fen componentsSeparatedByString:@" "];
+    if (fields.count >= 2 && [end hasPrefix:[NSString stringWithFormat:@"%@ %@ ", fields[0], fields[1]]]) {
+        // A board can switch from move-list to snapshot updates after the final move.
+        prefix = latest;
+        [positions removeAllObjects];
+        [positions addObject:fen];
+        return;
     }
     [positions addObject:[fen copy]];
-    if (positions.count < 2) return;
-    saveGame(@{@"id": recordID, @"positions": [positions copy],
-               @"color": @(color), @"date": @([[NSDate date] timeIntervalSince1970])});
+    if (![fen hasPrefix:startPlacement]) {
+        NSMutableDictionary *record = prefix ? [prefix mutableCopy] : [NSMutableDictionary dictionary];
+        [record removeObjectForKey:@"end"];
+        record[@"positions"] = [positions copy];
+        record[@"color"] = @(color);
+        saveRecording(record);
+    }
 }
 
-static NSString *reviewSection(const char *name) {
+static NSString *reviewSource(const char *name) {
     Dl_info info;
-    if (!dladdr((void *)&reviewSection, &info)) return nil;
+    if (!dladdr((void *)&reviewSource, &info)) return nil;
     unsigned long length = 0;
     auto header = (const struct mach_header_64 *)info.dli_fbase;
     const uint8_t *bytes = getsectiondata(header, "__TEXT", name, &length);
     return bytes ? [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding] : nil;
 }
 
-@interface CHGameReview : UIViewController <WKScriptMessageHandlerWithReply>
-@property(nonatomic) BOOL retry;
-@property(nonatomic, strong) NSArray *games;
-@end
-
-@implementation CHGameReview
-
-- (void)loadView {
-    self.title = @"Game review";
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
-        initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(closeReview)];
-    WKWebViewConfiguration *config = [WKWebViewConfiguration new];
-    config.websiteDataStore = [WKWebsiteDataStore nonPersistentDataStore];
-    [config.userContentController addScriptMessageHandlerWithReply:self
-        contentWorld:WKContentWorld.pageWorld name:@"review"];
-    WKWebView *web = [[WKWebView alloc] initWithFrame:CGRectZero configuration:config];
-    self.view = web;
-    NSString *html = reviewSection("__review_html");
-    NSString *chess = reviewSection("__review_chess");
-    NSString *script = reviewSection("__review_js");
-    if (html && chess && script) {
-        html = [html stringByReplacingOccurrencesOfString:@"/* CHESS_LIBRARY */" withString:chess];
-        html = [html stringByReplacingOccurrencesOfString:@"/* REVIEW_SCRIPT */" withString:script];
-    } else {
-        html = @"<p>The review interface could not be loaded.</p>";
-    }
-    [web loadHTMLString:html baseURL:nil];
+static NSDictionary *exportRecording(NSDictionary *record) {
+    NSString *library = reviewSource("__review_chess"), *exporter = reviewSource("__review_pgn");
+    if (!library || !exporter) return nil;
+    JSContext *context = [JSContext new];
+    [context evaluateScript:library];
+    [context evaluateScript:exporter];
+    JSValue *value = [context[@"lichessReview"] callWithArguments:@[record]];
+    return value.isObject ? [value toDictionary] : nil;
 }
 
-- (void)closeReview {
-    [self dismissViewControllerAnimated:YES completion:nil];
+static void showReviewMessage(UIViewController *presenter, NSString *message) {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Game review" message:message
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    [presenter presentViewController:alert animated:YES completion:nil];
 }
 
-- (void)viewDidDisappear:(BOOL)animated {
-    [super viewDidDisappear:animated];
-    // WKUserContentController retains its handler.
-    WKWebView *web = (WKWebView *)self.view;
-    [web.configuration.userContentController removeScriptMessageHandlerForName:@"review"
-        contentWorld:WKContentWorld.pageWorld];
+static void openBoard(UIViewController *presenter, NSURL *url) {
+    SFSafariViewController *browser = [[SFSafariViewController alloc] initWithURL:url];
+    [presenter presentViewController:browser animated:YES completion:nil];
 }
 
-- (void)userContentController:(WKUserContentController *)controller
-      didReceiveScriptMessage:(WKScriptMessage *)message
-                 replyHandler:(void (^)(id, NSString *))reply {
-    if (!message.frameInfo.isMainFrame || ![message.body isKindOfClass:NSDictionary.class]) {
-        reply(nil, @"Invalid review request");
+void PresentGameReview(UIViewController *presenter) {
+    static BOOL preparing = NO;
+    if (!presenter || presenter.presentedViewController || preparing) return;
+    NSDictionary *record = [NSUserDefaults.standardUserDefaults dictionaryForKey:storageKey];
+    if (!record) {
+        showReviewMessage(presenter, @"Play a match with the assistant enabled to record its moves.");
         return;
     }
-    NSDictionary *request = message.body;
-    if ([request[@"action"] isEqual:@"open"]) {
-        reply(@{@"games": self.games, @"retry": @(self.retry)}, nil);
-        return;
-    }
-    NSString *fen = request[@"fen"];
-    if (![request[@"action"] isEqual:@"evaluate"] || ![fen isKindOfClass:NSString.class] || fen.length > 200) {
-        reply(nil, @"Invalid position");
-        return;
-    }
-    static NSCache *cache;
-    if (!cache) { cache = [NSCache new]; cache.countLimit = 1024; }
-    NSDictionary *hit = [cache objectForKey:fen];
-    if (hit) { reply(hit, nil); return; }
-    // A single full-strength search at a fixed depth keeps all graph points comparable.
-    EngineReview(fen.UTF8String, ^(const EngineLine *lines, int count) {
-        NSDictionary *result = nil;
-        if (count && lines[0].hasScore) {
-            result = @{@"move": [NSString stringWithUTF8String:lines[0].move], @"score": @(lines[0].score), @"mate": @(lines[0].isMate)};
-        }
+    preparing = YES;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSDictionary *analysis = exportRecording(record);
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (result) [cache setObject:result forKey:fen];
-            reply(result, result ? nil : @"Stockfish could not score this position");
+            preparing = NO;
+            if (presenter.presentedViewController || !presenter.view.window || presenter.view.window.hidden) return;
+            if (!analysis) {
+                showReviewMessage(presenter, @"The complete move history for this match is unavailable.");
+                return;
+            }
+            if ([analysis[@"url"] isKindOfClass:NSString.class]) {
+                openBoard(presenter, [NSURL URLWithString:analysis[@"url"]]);
+                return;
+            }
+            UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Long game"
+                message:@"This game exceeds Lichess’s link limit. Copy the full PGN and paste it into the PGN field on the analysis board."
+                preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+            [alert addAction:[UIAlertAction actionWithTitle:@"Copy PGN and open Lichess" style:UIAlertActionStyleDefault
+                handler:^(UIAlertAction *action) {
+                    UIPasteboard.generalPasteboard.string = analysis[@"pgn"];
+                    [alert dismissViewControllerAnimated:YES completion:^{
+                        openBoard(presenter, [NSURL URLWithString:@"https://lichess.org/analysis"]);
+                    }];
+                }]];
+            [presenter presentViewController:alert animated:YES completion:nil];
         });
     });
-}
-
-@end
-
-void PresentGameReview(UIViewController *presenter, BOOL retry) {
-    if (!presenter || presenter.presentedViewController) return;
-    CHGameReview *review = [CHGameReview new];
-    review.games = savedGames();
-    review.retry = retry;
-    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:review];
-    nav.modalPresentationStyle = UIModalPresentationFullScreen;
-    [presenter presentViewController:nav animated:YES completion:nil];
 }

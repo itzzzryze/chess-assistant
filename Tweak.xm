@@ -456,7 +456,7 @@ static int tcnIndex(unichar c) {
     return (idx == NSNotFound) ? -1 : (int)idx;
 }
 
-static NSString *decodeTCNToFEN(NSString *initialFEN, NSString *encoded, id reviewGame) {
+static NSString *decodeTCNToFEN(NSString *initialFEN, NSString *encoded) {
     parseFEN(initialFEN);
     gPgnStartFen = [initialFEN copy];
     if (!gUciSeq) gUciSeq = [NSMutableString string];
@@ -485,8 +485,9 @@ static NSString *decodeTCNToFEN(NSString *initialFEN, NSString *encoded, id revi
                       (char)(promo ? tolower((unsigned char)promo) : 0), 0 };
         [gUciSeq appendFormat:@"%s ", u];
     }
-    if (reviewGame) ReviewRecordMoves(initialFEN, [gUciSeq copy], gMyColor, reviewGame);
-    return generateFEN();
+    NSString *fen = generateFEN();
+    ReviewRecordMoves(initialFEN, [gUciSeq copy], fen, gMyColor);
+    return fen;
 }
 
 static NSMutableArray<CALayer *> *gArrowLayers = nil;
@@ -1496,9 +1497,7 @@ static void clampGeloToActiveRange(void) {
         UIView *stats = [self statsCard];
         [_stack addArrangedSubview:stats];
 
-        [_stack addArrangedSubview:[self sectionLabel:@"Post-game review"]];
-        [_stack addArrangedSubview:[self smallBtn:@"Game review timeline" sel:@selector(reviewTap)]];
-        [_stack addArrangedSubview:[self smallBtn:@"Retry my 3 biggest misses" sel:@selector(retryTap)]];
+        [_stack addArrangedSubview:[self smallBtn:@"Game review" sel:@selector(reviewTap)]];
 
         // ---- ENGINE ----
         [_stack addArrangedSubview:[self sectionLabel:@"Engine"]];
@@ -1820,8 +1819,7 @@ static void clampGeloToActiveRange(void) {
     showQualityToast(@"⚡ Ban-Safe Preset", CH_ACCENT);
     [self populate];
 }
-- (void)reviewTap { PresentGameReview(self.window.rootViewController, NO); }
-- (void)retryTap { PresentGameReview(self.window.rootViewController, YES); }
+- (void)reviewTap { PresentGameReview(self.window.rootViewController); }
 - (void)enableTap { toggleAssistant(); [self populate]; }
 - (void)debugTap {
     [self animateOut];
@@ -2812,7 +2810,7 @@ static void enginePollTick(void) {
                 NSString *iFen = [gOnlineGame respondsToSelector:iSel]
                                   ? ((SG)objc_msgSend)(gOnlineGame, iSel) : nil;
                 if (!iFen.length) iFen = @"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
-                NSString *fen = decodeTCNToFEN(iFen, encoded ?: @"", gOnlineGame);
+                NSString *fen = decodeTCNToFEN(iFen, encoded ?: @"");
                 if (fen.length) {
                     parseFEN(fen);
                     if (!(gMyColor >= 0 && gMyColor != gSide)) {
@@ -2855,7 +2853,7 @@ static void enginePollTick(void) {
         NSString *tcn = gSwiftTCN;
         if (tcn.length > 0) {
             NSString *startFEN = @"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
-            NSString *decoded = decodeTCNToFEN(startFEN, tcn, gEngineCtrl ?: gBoardView);
+            NSString *decoded = decodeTCNToFEN(startFEN, tcn);
             if (decoded.length > 10 && [decoded containsString:@"/"]) {
                 if ([decoded isEqualToString:gLastEngineFEN]) return;
                 gLastEngineFEN = [decoded copy];
@@ -3510,7 +3508,7 @@ static void hook_layoutSubviews(id self, SEL _cmd) {
                 NSString *initialFEN = nil;
                 if ([game respondsToSelector:iFenSel]) initialFEN = strGet(game, iFenSel);
                 if (!initialFEN.length) initialFEN = @"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
-                currentFEN = decodeTCNToFEN(initialFEN, encoded, game);
+                currentFEN = decodeTCNToFEN(initialFEN, encoded);
             }
         }
 
@@ -3722,7 +3720,7 @@ static void hook_setEncodedMoves(id self, SEL _cmd, NSString *encoded) {
         NSString *initialFEN = nil;
         if ([self respondsToSelector:iFenSel]) initialFEN = strGet(self, iFenSel);
         if (!initialFEN.length) initialFEN = @"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
-        NSString *currentFEN = decodeTCNToFEN(initialFEN, encoded, self);
+        NSString *currentFEN = decodeTCNToFEN(initialFEN, encoded);
         if (currentFEN.length) {
             parseFEN(currentFEN);
             if (gMyColor >= 0 && gMyColor != gSide) {
