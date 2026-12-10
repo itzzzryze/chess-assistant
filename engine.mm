@@ -85,7 +85,7 @@ OutBuf gOut;
 #define MAXPV 8
 struct Cand { std::string move; bool hasScore = false; bool isMate = false; int score = 0; bool filled = false; };
 
-struct Req { std::string fen; int depth; int elo; int multipv; EngineResultBlock cb; };
+struct Req { std::string fen; int depth; int elo; int multipv; bool review; EngineResultBlock cb; };
 
 std::mutex        gReqMutex;
 std::deque<Req>   gQueue;
@@ -231,8 +231,20 @@ extern "C" void EngineGo(const char *fen, int depth, int elo, int multipv, Engin
 
     std::lock_guard<std::mutex> lk(gReqMutex);
 
-    while (gQueue.size() >= 4) gQueue.pop_front();
-    gQueue.push_back(Req{ std::string(fen), depth, elo, multipv, [done copy] });
+    if (gQueue.size() >= 4) {
+        // Live requests may supersede each other. A review is waiting for its reply.
+        for (auto it = gQueue.begin(); it != gQueue.end(); ++it) {
+            if (!it->review) { gQueue.erase(it); break; }
+        }
+    }
+    gQueue.push_back(Req{ std::string(fen), depth, elo, multipv, false, [done copy] });
+    startNext_locked();
+}
+
+extern "C" void EngineReview(const char *fen, EngineResultBlock done) {
+    EngineStart();
+    std::lock_guard<std::mutex> lk(gReqMutex);
+    gQueue.push_back(Req{std::string(fen), 12, 3500, 1, true, [done copy]});
     startNext_locked();
 }
 
