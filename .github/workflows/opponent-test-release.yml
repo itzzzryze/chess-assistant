@@ -56,8 +56,8 @@ jobs:
         with:
           cache: true
 
-      - name: Build .deb
-        run: make package FINALPACKAGE=1
+      - name: Build iPhone tweak
+        run: make all FINALPACKAGE=1
         env:
           THEOS: ${{ github.workspace }}/theos
 
@@ -78,10 +78,10 @@ jobs:
           echo "0fd80f8b7eeb5718f18b28571f026d0a72503fe03bbc9a62706734afe172a290  $out" | shasum -a 256 -c
           dylib=$(find .theos/obj -name Chess.dylib -type f -print | sort | sed -n '1p')
           test -s "$dylib"
-          xcrun lipo -verify_arch arm64 "$dylib"
+          xcrun lipo "$dylib" -verify_arch arm64
           strings "$dylib" > tweak-strings.txt
           grep -iF 'Opponent predictions' tweak-strings.txt
-          grep -F 'Game review' tweak-strings.txt
+          grep -iF 'Game review' tweak-strings.txt
           mkdir -p "$(dirname "$path")"
           cp "$dylib" "$path"
           zip -q "$out" "$path"
