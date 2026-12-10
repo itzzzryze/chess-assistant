@@ -124,8 +124,19 @@ static NSArray<NSString *> *thicknessNames(void) {
     return @[@"Super Thin", @"Thin", @"Med", @"Thick"];
 }
 
+static BOOL gOpponentEnabled, gOpponentMaia;
+static NSInteger gOpponentCount = 1;
+static NSString *gOpponentFen;
+static __weak UIView *gOpponentBoard;
+static NSUInteger gOpponentRequest;
+static void predictOpponent(NSString *fen);
+static void refreshOpponentSettings(void);
+
 static void savePrefs(void) {
     NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    [d setBool:gOpponentEnabled forKey:@"ChessAssist_OpponentEnabled"];
+    [d setBool:gOpponentMaia forKey:@"ChessAssist_OpponentMaia"];
+    [d setInteger:gOpponentCount forKey:@"ChessAssist_OpponentCount"];
     [d setInteger:gElo forKey:PREF_ELO];
     [d setBool:gEnabled forKey:PREF_ENABLED];
     [d setBool:gShowWinPct forKey:PREF_WINPCT];
@@ -150,6 +161,9 @@ static void savePrefs(void) {
 }
 static void loadPrefs(void) {
     NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    gOpponentEnabled = [d boolForKey:@"ChessAssist_OpponentEnabled"];
+    gOpponentMaia = [d boolForKey:@"ChessAssist_OpponentMaia"];
+    gOpponentCount = MAX(1, MIN(3, [d integerForKey:@"ChessAssist_OpponentCount"]));
     if ([d objectForKey:PREF_ELO]) gElo = [d integerForKey:PREF_ELO];
     if ([d objectForKey:PREF_ENABLED]) gEnabled = [d boolForKey:PREF_ENABLED];
     if ([d objectForKey:PREF_WINPCT]) gShowWinPct = [d boolForKey:PREF_WINPCT];
@@ -298,6 +312,7 @@ static void noteUserEval(NSString *fen, double whiteEval, BOOL valid,
 }
 
 static void analyzeUserMove(NSString *oppFen) {
+    predictOpponent(oppFen);
     if (!gTrackQuality || !oppFen.length) return;
     if ([oppFen isEqualToString:gLastQualDone]) return;
     if (!gQualHave) return;
@@ -620,6 +635,10 @@ static void drawArrowsCore(UIView *board, BOOL flipped) {
     for (NSDictionary *a in gCurrentArrows) {
         CAShapeLayer *layer = buildArrowLayer(a[@"move"], bounds, flipped,
                                               [a[@"eval"] doubleValue], [a[@"rank"] intValue]);
+        if (layer && [a[@"opponent"] boolValue]) {
+            CGFloat opacity = gArrowAlpha * (1.0 - 0.22 * [a[@"rank"] integerValue]);
+            layer.fillColor = [UIColor colorWithRed:0.96 green:0.46 blue:0.20 alpha:opacity].CGColor;
+        }
         if (layer) { [board.layer addSublayer:layer]; [gArrowLayers addObject:layer]; }
 
         NSString *label = a[@"label"];
@@ -648,6 +667,7 @@ static BOOL isBoardOnScreen(UIView *v);
 
 static void drawArrowsOnBoard(NSArray *arrows, UIView *board, BOOL flipped) {
     dispatch_async(dispatch_get_main_queue(), ^{
+        if (gOpponentFen || !gEnabled) return;
         clearArrow();
         gCurrentArrows = [arrows copy];
         gArrowFlipped = flipped;
@@ -664,6 +684,7 @@ static void drawArrowsOnBoard(NSArray *arrows, UIView *board, BOOL flipped) {
 
 static void reassertArrow(UIView *board) {
     if (!gCurrentArrows.count || !board || !board.window) return;
+    if ([gCurrentArrows.firstObject[@"opponent"] boolValue] && board != gOpponentBoard) return;
     CALayer *first = gArrowLayers.firstObject;
     if (first && first.superlayer == board.layer) return;
     drawArrowsCore(board, gArrowFlipped);
@@ -1529,6 +1550,24 @@ static void clampGeloToActiveRange(void) {
         eloCol.axis = UILayoutConstraintAxisVertical; eloCol.spacing = 8;
         [_stack addArrangedSubview:[self group:eloCol]];
 
+        [_stack addArrangedSubview:[self sectionLabel:@"Opponent predictions"]];
+        UIStackView *opponent = [[UIStackView alloc] initWithArrangedSubviews:@[
+            [self rowTitle:@"Show on opponent’s turn" control:[self switchOn:gOpponentEnabled sel:@selector(opponentSwitch:)]]]];
+        opponent.axis = UILayoutConstraintAxisVertical;
+        opponent.spacing = 10;
+        if (gOpponentEnabled) {
+            UISegmentedControl *engine = [[UISegmentedControl alloc] initWithItems:@[@"Stockfish 18", @"Maia"]];
+            UISegmentedControl *count = [[UISegmentedControl alloc] initWithItems:@[@"1", @"2", @"3"]];
+            engine.selectedSegmentIndex = gOpponentMaia ? 1 : 0;
+            count.selectedSegmentIndex = gOpponentCount - 1;
+            [self styleSeg:engine]; [self styleSeg:count];
+            [engine addTarget:self action:@selector(opponentEngine:) forControlEvents:UIControlEventValueChanged];
+            [count addTarget:self action:@selector(opponentCount:) forControlEvents:UIControlEventValueChanged];
+            [opponent addArrangedSubview:[self rowTitle:@"Engine" control:engine]];
+            [opponent addArrangedSubview:[self rowTitle:@"Candidate moves" control:count]];
+        }
+        [_stack addArrangedSubview:[self group:opponent]];
+
         // ---- DISPLAY ----
         [_stack addArrangedSubview:[self sectionLabel:@"Display"]];
 
@@ -1690,6 +1729,19 @@ static void clampGeloToActiveRange(void) {
         [self.window.rootViewController presentViewController:w animated:YES completion:nil];
     }
 }
+- (void)opponentSwitch:(UISwitch *)control {
+    gOpponentEnabled = control.on;
+    refreshOpponentSettings();
+    [self populate];
+}
+- (void)opponentEngine:(UISegmentedControl *)control {
+    gOpponentMaia = control.selectedSegmentIndex == 1;
+    refreshOpponentSettings();
+}
+- (void)opponentCount:(UISegmentedControl *)control {
+    gOpponentCount = control.selectedSegmentIndex + 1;
+    refreshOpponentSettings();
+}
 - (void)evalSeg:(UISegmentedControl *)s { gShowWinPct = (s.selectedSegmentIndex == 1); savePrefs(); redrawArrows(); }
 - (void)arrSeg:(UISegmentedControl *)s { gArrowCount = s.selectedSegmentIndex + 1; savePrefs(); gLastFen = nil; }
 - (void)thickSeg:(UISegmentedControl *)s {
@@ -1790,7 +1842,7 @@ static void clampGeloToActiveRange(void) {
     showQualityToast(@"📜 PGN copied", CH_ACCENT);
 }
 - (void)copyFenTap {
-    NSString *fen = gLastFen;
+    NSString *fen = gOpponentFen ?: gLastFen;
     if (!fen.length) {
         showQualityToast(@"No position yet", [UIColor systemOrangeColor]);
         return;
@@ -2341,6 +2393,16 @@ static BOOL isInitialStartFEN(NSString *fen) {
     return [fen hasPrefix:@"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w "];
 }
 
+static void opponentMaiaReady(BOOL loaded) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!gEnabled || !gOpponentEnabled || !gOpponentMaia || !gOpponentFen || !isBoardOnScreen(gOpponentBoard)) return;
+        if (!loaded) { showQualityToast(@"Opponent Maia unavailable", UIColor.systemOrangeColor); return; }
+        NSString *fen = gOpponentFen;
+        gOpponentFen = nil;
+        predictOpponent(fen);
+    });
+}
+
 static void ensureMaiaLoaded(void) {
     if (MaiaAvailable()) return;
     if (sMaiaRetryDone) return;
@@ -2350,7 +2412,7 @@ static void ensureMaiaLoaded(void) {
             if ([[NSFileManager defaultManager] fileExistsAtPath:c]) {
                 BOOL ok = MaiaLoad([c UTF8String]);
                 dbg([NSString stringWithFormat:@"maia retry load %@: %@", ok ? @"OK" : @"FAIL", c]);
-                if (ok) return;
+                if (ok) { opponentMaiaReady(YES); return; }
             }
         }
         // filesystem lookup failed (sandboxed app can't see /var/jb) — use the model embedded in our dylib
@@ -2494,7 +2556,66 @@ static int humanizedPickIndex(const EngineLine *lines, int count, int elo) {
     return 0;
 }
 
+static void predictOpponent(NSString *fen) {
+    UIView *board = gDrawBoard ?: gBoardView;
+    if (!gEnabled || !board.window || !fen.length) return;
+    if ([fen isEqual:gOpponentFen] && board == gOpponentBoard) return;
+    gOpponentFen = [fen copy];
+    gOpponentBoard = board;
+    NSUInteger request = ++gOpponentRequest;
+    // Supersede any player search still in flight before drawing the new turn.
+    ++gSearchGeneration;
+    gFetching = NO;
+    gPendingFen = nil;
+    gLastFen = nil;
+    clearArrow();
+    if (!gOpponentEnabled || gPuzzleCtx || gMyColor < 0 ||
+        !fenHasBothKings(fen) || !StockfishFenLegal(fen.UTF8String)) return;
+    int count = (int)gOpponentCount;
+    void (^display)(NSArray *) = ^(NSArray *arrows) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (request != gOpponentRequest || !gEnabled || !gOpponentEnabled ||
+                board != (gDrawBoard ?: gBoardView) || !isBoardOnScreen(board)) return;
+            clearArrow();
+            gCurrentArrows = [arrows copy];
+            gArrowFlipped = detectBoardFlipped(board);
+            drawArrowsCore(board, gArrowFlipped);
+        });
+    };
+    if (gOpponentMaia) {
+        ensureMaiaLoaded();
+        if (!MaiaAvailable()) return;
+        int rating = MAX(900, MIN(2000, (int)gElo));
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            MaiaGo(fen.UTF8String, rating, rating, ^(MaiaResult result) {
+                NSMutableArray *arrows = [NSMutableArray array];
+                for (int i = 0; result.ok && i < MIN(count, result.count); i++)
+                    [arrows addObject:@{@"move": @(result.moves[i]), @"rank": @(i), @"opponent": @YES,
+                        @"label": [NSString stringWithFormat:@"%.0f%%", result.policy[i] * 100]}];
+                display(arrows);
+            });
+        });
+    } else {
+        EngineGo(fen.UTF8String, 12, 3500, count, ^(const EngineLine *lines, int n) {
+            NSMutableArray *arrows = [NSMutableArray array];
+            for (int i = 0; i < MIN(n, count); i++) {
+                NSString *move = @(lines[i].move);
+                int from, to;
+                if (!parseMoveUCI(move, &from, &to)) continue;
+                [arrows addObject:@{@"move": move, @"rank": @(i), @"opponent": @YES,
+                    @"label": [NSString stringWithFormat:@"#%d", i + 1]}];
+            }
+            display(arrows);
+        });
+    }
+}
+
 static void fetchMove(NSString *fen) {
+    if (gOpponentFen) {
+        ++gOpponentRequest;
+        gOpponentFen = nil;
+        clearArrow();
+    }
     if (!gEnabled || !fen.length) return;
     if (!fenHasBothKings(fen)) return;
     if (!StockfishFenLegal([fen UTF8String])) { dbg(@"skip illegal pos"); return; }
@@ -2535,7 +2656,7 @@ static void fetchMove(NSString *fen) {
                     if (gPendingFen && ![gPendingFen isEqualToString:gLastFen]) {
                         NSString *next = [gPendingFen copy];
                         gPendingFen = nil;
-                        dispatch_async(dispatch_get_main_queue(), ^{ fetchMove(next); });
+                        dispatch_async(dispatch_get_main_queue(), ^{ if (generation == gSearchGeneration) fetchMove(next); });
                     } else {
                         gPendingFen = nil;
                     }
@@ -2617,7 +2738,7 @@ static void fetchMove(NSString *fen) {
             if (gPendingFen && ![gPendingFen isEqualToString:gLastFen]) {
                 NSString *next = [gPendingFen copy];
                 gPendingFen = nil;
-                dispatch_async(dispatch_get_main_queue(), ^{ fetchMove(next); });
+                dispatch_async(dispatch_get_main_queue(), ^{ if (generation == gSearchGeneration) fetchMove(next); });
             } else {
                 gPendingFen = nil;
             }
@@ -2817,7 +2938,6 @@ static void enginePollTick(void) {
                         gForcedFlip = -1;
                         fetchMove(fen);
                     } else {
-                        clearArrow();
                         analyzeUserMove(fen);
                     }
                 }
@@ -2979,7 +3099,17 @@ static NSMutableDictionary *gOrigLayouts = nil;
 static NSString *gLastEncoded = nil;
 static NSDate   *gLastLayoutCheck = nil;
 
+static void refreshOpponentSettings(void) {
+    savePrefs();
+    NSString *fen = gOpponentFen;
+    ++gOpponentRequest;
+    gOpponentFen = nil;
+    if (fen) predictOpponent(fen);
+}
+
 static void toggleAssistant(void) {
+    ++gOpponentRequest;
+    gOpponentFen = nil;
     gEnabled = !gEnabled;
     savePrefs();
     ++gSearchGeneration;
@@ -3236,7 +3366,6 @@ static BOOL processBotBoard(UIView *board) {
     if (gBotSide == userColor) {
         fetchMove(fen);
     } else {
-        clearArrow();
         analyzeUserMove(fen);
     }
     return YES;
@@ -3689,7 +3818,7 @@ static void hook_layoutSubviews(id self, SEL _cmd) {
                 ReviewRecordPosition(currentFEN, gMyColor, boardSelf);
             if (gMyColor >= 0 && gMyColor != gSide) {
 
-                dispatch_async(dispatch_get_main_queue(), ^{ clearArrow(); analyzeUserMove(currentFEN); });
+                dispatch_async(dispatch_get_main_queue(), ^{ analyzeUserMove(currentFEN); });
                 return;
             }
             dbg([NSString stringWithFormat:@"FEN: %@", [currentFEN substringToIndex:MIN(currentFEN.length, 55)]]);

@@ -4,6 +4,10 @@ On-device chess move assistant for the Chess.com iOS app. It draws suggestions a
 
 Live move suggestions and game recording run on-device. Tapping **Game review** opens Lichess with the recorded moves.
 
+## Opponent predictions
+
+In the ♟ menu, turn on **Opponent predictions → Show on opponent’s turn**. Choose Stockfish 18 for its strongest candidates or Maia for likely human replies, then select one, two, or three moves. Orange arrows appear on the opponent’s turn. Stockfish labels show rank and Maia labels show move probability. Stockfish searches at full strength to depth 12. Maia uses the current rating within its supported range. Your own engine and arrow count are selected separately.
+
 ## Game review
 
 After a match, open the ♟ menu and tap **Game review**. The Lichess analysis board opens at the start of the game with the moves loaded, ready to replay. Use Lichess’s engine toggle to evaluate a position. The assistant retains the latest recording on the device so you can open it after leaving the match.
