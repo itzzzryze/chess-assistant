@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   simulate:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -21,7 +21,7 @@ jobs:
             -target "$(uname -m)-apple-ios15.0-simulator" -fobjc-arc -std=c++17 -I. \
             -framework Foundation -framework UIKit -framework CoreGraphics tests/ios/board-smoke.mm -o BoardSmoke.app/BoardSmoke
           codesign --force --sign - BoardSmoke.app
-      - name: Exercise normal taps and the drag fallback with a flipped board
+      - name: Exercise taps, a flipped drag, and pausing between taps
         run: |
           set -euo pipefail
           udid=$(xcrun simctl list devices available --json | python3 -c 'import json,sys; print(next(d["udid"] for runtime,devs in sorted(json.load(sys.stdin)["devices"].items(),reverse=True) if ".iOS-" in runtime for d in devs if d["name"].startswith("iPhone")))')
@@ -32,11 +32,11 @@ jobs:
           xcrun simctl launch --stderr="$log" "$udid" dev.chess.BoardSmoke
           for i in {1..60}; do
             if [ -f "$data/Documents/result" ]; then
-              cat "$log"
+              if [ -f "$log" ]; then cat "$log"; fi
               grep -Fx PASS "$data/Documents/result"
               exit 0
             fi
             sleep 1
           done
-          cat "$log"
+          if [ -f "$log" ]; then cat "$log"; fi
           exit 1

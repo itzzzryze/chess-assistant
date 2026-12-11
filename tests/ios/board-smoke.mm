@@ -19,6 +19,7 @@ static void showQualityToast(NSString *text, UIColor *) { dbg(text); }
 @property(nonatomic) NSInteger releases;
 @property(nonatomic) NSInteger moves;
 @property(nonatomic) BOOL dragOnly;
+@property(nonatomic) BOOL pauseAfterSelection;
 @property(nonatomic) CGPoint previous;
 @end
 
@@ -49,7 +50,9 @@ static void showQualityToast(NSString *text, UIColor *) { dbg(text); }
     NSCAssert(touch.phase == UITouchPhaseEnded && touch == _contacts.lastObject, @"Wrong release target");
     [self.subviews.lastObject removeFromSuperview];
     ++_releases;
-    if (_releases == 2 && _dragOnly) {
+    if (_releases == 1 && _pauseAfterSelection) {
+        dispatch_async(dispatch_get_main_queue(), ^{ gEnabled = NO; });
+    } else if (_releases == 2 && _dragOnly) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
             [gAutoMove observePosition:gLastFen];
         });
@@ -74,23 +77,28 @@ static void showQualityToast(NSString *text, UIColor *) { dbg(text); }
     static BOOL started;
     if (started) return;
     started = YES;
-    [self play:NO];
+    [self play:NO pause:NO];
 }
-- (void)play:(BOOL)flipped {
+- (void)play:(BOOL)flipped pause:(BOOL)pause {
     TestBoard *board = [[TestBoard alloc] initWithFrame:CGRectMake(12, 100, 320, 320)];
     board.contacts = [NSMutableArray array];
     board.dragOnly = flipped;
+    board.pauseAfterSelection = pause;
     [self.window.rootViewController.view addSubview:board];
     gDrawBoard = board;
     gMyColor = gForcedFlip = flipped;
     gLastFen = flipped ? @"position b" : @"position w";
     tryAutoPlay(flipped ? @"e7e5" : @"e2e4", nil, gLastFen, board);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2000 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-        NSCAssert(board.releases == (flipped ? 3 : 2), @"Incorrect tap count %ld", (long)board.releases);
+        NSCAssert(board.releases == (pause ? 1 : (flipped ? 3 : 2)), @"Incorrect tap count %ld", (long)board.releases);
         NSCAssert(board.moves == (flipped ? 4 : 0), @"Incorrect drag count");
         NSCAssert(!gAutoMove, @"Move still pending");
         [board removeFromSuperview];
-        if (!flipped) [self play:YES];
+        if (pause) {
+            NSCAssert(board.contacts.count == 1 && !gEnabled, @"Tapped after pause");
+        }
+        if (!flipped && !pause) [self play:YES pause:NO];
+        else if (flipped) [self play:NO pause:YES];
         else {
             NSString *file = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/result"];
             [@"PASS" writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:nil];
