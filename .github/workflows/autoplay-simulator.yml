@@ -1,0 +1,42 @@
+name: Check Auto Play on a simulated board
+on:
+  push:
+    branches: [test/autoplay-destination]
+    paths: ['Tweak.xm', 'AutoPlaySequence.h', 'tests/ios/**', '.github/workflows/autoplay-simulator.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  simulate:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build a test app with the actual Auto Play code
+        run: |
+          set -euo pipefail
+          python3 tests/ios/prepare.py
+          xcrun --sdk iphonesimulator clang++ -isysroot "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
+            -target "$(uname -m)-apple-ios15.0-simulator" -fobjc-arc -std=c++17 -I. \
+            -framework Foundation -framework UIKit -framework CoreGraphics tests/ios/board-smoke.mm -o BoardSmoke.app/BoardSmoke
+          codesign --force --sign - BoardSmoke.app
+      - name: Exercise normal taps and the drag fallback with a flipped board
+        run: |
+          set -euo pipefail
+          udid=$(xcrun simctl list devices available --json | python3 -c 'import json,sys; print(next(d["udid"] for runtime,devs in sorted(json.load(sys.stdin)["devices"].items(),reverse=True) if ".iOS-" in runtime for d in devs if d["name"].startswith("iPhone")))')
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl install "$udid" BoardSmoke.app
+          data=$(xcrun simctl get_app_container "$udid" dev.chess.BoardSmoke data)
+          log="$RUNNER_TEMP/board.log"
+          xcrun simctl launch --stderr="$log" "$udid" dev.chess.BoardSmoke
+          for i in {1..60}; do
+            if [ -f "$data/Documents/result" ]; then
+              cat "$log"
+              grep -Fx PASS "$data/Documents/result"
+              exit 0
+            fi
+            sleep 1
+          done
+          cat "$log"
+          exit 1

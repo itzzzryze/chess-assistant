@@ -2,6 +2,7 @@ name: Check Auto Play and package iPhone test
 on:
   push:
     branches: [test/autoplay-destination]
+    paths: ['Tweak.xm', 'AutoPlaySequence.h', 'tests/autoplay-sequence.cpp']
 
 permissions:
   contents: read
@@ -75,7 +76,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          git diff --exit-code afcaa48afc58fc615e864dbb21b2440c902cfdb5 HEAD -- . ':(exclude).github/workflows/autoplay-test.yml'
+          git diff --exit-code afcaa48afc58fc615e864dbb21b2440c902cfdb5 HEAD -- . ':(exclude).github/workflows/autoplay-*.yml' ':(exclude)tests/ios/**'
           out=ChessAssistant-AutoPlay-afcaa48.ipa
           path=Payload/Chess.app/Frameworks/Chess.dylib
           exe=Payload/Chess.app/Chess
