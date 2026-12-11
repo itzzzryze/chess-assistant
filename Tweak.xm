@@ -6,6 +6,8 @@
 #import <dlfcn.h>
 #import <malloc/malloc.h>
 #import "engine.h"
+#include "AutoPlaySequence.h"
+#include <atomic>
 #import "GameReview.h"
 #import "maia.h"
 
@@ -38,6 +40,7 @@
 static NSInteger gElo     = DEFAULT_ELO;
 static NSString *const CHMoveGraded = @"CHMoveGraded";
 static void toggleAssistant(void);
+static void refreshAutoPlay(void);
 static NSUInteger gSearchGeneration;
 static BOOL      gEnabled = YES;
 static NSString *gLastFen = nil;
@@ -81,7 +84,10 @@ static BOOL gAutoPlayJitterEnabled = NO;
 static double gAutoPlayJitterRange = 1.0;
 static BOOL gAutoPlaySecondBest = NO;
 static NSInteger gAutoPlaySecondBestPct = 10;
-static NSString *gLastAutoPlayed = nil;
+@class CHAutoMove;
+static CHAutoMove *gAutoMove;
+static std::atomic<bool> gFreshSwiftFEN{false};
+static std::atomic<bool> gFreshSwiftTCN{false};
 static NSMutableString *gUciSeq = nil;
 static NSString *gPgnStartFen = nil;
 static BOOL gShowEvalBar = YES;
@@ -1789,7 +1795,7 @@ static void clampGeloToActiveRange(void) {
 - (void)swAutoPlay:(UISwitch *)s {
     gAutoPlay = s.on; savePrefs();
     dbg([NSString stringWithFormat:@"Auto play: %@", gAutoPlay ? @"ON" : @"OFF"]);
-    if (!gAutoPlay) gLastAutoPlayed = nil;
+    refreshAutoPlay();
 }
 - (void)swAutoJitter:(UISwitch *)s {
     gAutoPlayJitterEnabled = s.on;
@@ -1864,7 +1870,7 @@ static void clampGeloToActiveRange(void) {
     gAutoPlaySecondBestPct = 10;
     gElo          = 1000;
     gLastFen      = nil;
-    gLastAutoPlayed = nil;
+    gAutoMove = nil;
     savePrefs();
     resetAccuracy();
     dbg(@"preset: preferred (ban-safe) applied");
@@ -2073,8 +2079,6 @@ static int fenSideToMove(NSString *fen) {
 }
 
 
-static NSMutableArray *gFakeTouches = nil;
-
 static NSMutableSet *sDumpedClasses = nil;
 
 static void dumpMoveSelectors(id obj, NSString *tag) {
@@ -2124,127 +2128,220 @@ static void dumpMoveSelectors(id obj, NSString *tag) {
     }
 }
 
-static UITouch *chAcquireFakeTouch(void) {
-    if (!gFakeTouches) gFakeTouches = [NSMutableArray array];
-    UITouch *t = gFakeTouches.firstObject;
-    if (!t) {
-        t = [[UITouch alloc] init];
-        [gFakeTouches addObject:t];
-    }
-    return t;
+// The same view receives every phase of one contact, even if selecting a
+// piece adds a highlight or changes the view under the finger.
+@interface CHBoardTouch : UITouch
+@property(nonatomic, strong) UIView *receiver;
+@property(nonatomic, strong) UIWindow *boardWindow;
+@property(nonatomic) CGPoint currentPoint;
+@property(nonatomic) CGPoint previousPoint;
+@property(nonatomic) NSTimeInterval eventTime;
+@property(nonatomic) UITouchPhase currentPhase;
+@end
+
+@implementation CHBoardTouch
+- (UITouchType)type { return UITouchTypeDirect; }
+- (UIView *)view { return _receiver; }
+- (UIWindow *)window { return _boardWindow; }
+- (UITouchPhase)phase { return _currentPhase; }
+- (NSTimeInterval)timestamp { return _eventTime; }
+- (NSUInteger)tapCount { return 1; }
+- (CGPoint)locationInView:(UIView *)view {
+    return view ? [view convertPoint:_currentPoint fromView:_boardWindow] : _currentPoint;
 }
-
-static void chSetKvc(id obj, NSString *key, id val) {
-    @try {
-        [obj setValue:val forKey:key];
-    } @catch (NSException *e) {
-        static NSMutableSet *sWarnedKeys = nil;
-        if (!sWarnedKeys) sWarnedKeys = [NSMutableSet set];
-        if (![sWarnedKeys containsObject:key]) {
-            [sWarnedKeys addObject:key];
-            dbg([NSString stringWithFormat:@"autoplay: UITouch key '%@' unsupported, skipped", key]);
-        }
-    }
+- (CGPoint)previousLocationInView:(UIView *)view {
+    return view ? [view convertPoint:_previousPoint fromView:_boardWindow] : _previousPoint;
 }
+- (CGPoint)preciseLocationInView:(UIView *)view { return [self locationInView:view]; }
+- (CGPoint)precisePreviousLocationInView:(UIView *)view { return [self previousLocationInView:view]; }
+@end
 
-static void chFakeTouchFire(CGPoint ptInWin, UIWindow *win, UITouchPhase phase) {
+@interface CHBoardEvent : UIEvent
+@property(nonatomic, strong) CHBoardTouch *contact;
+- (BOOL)sendPhase:(UITouchPhase)phase at:(CGPoint)point;
+@end
+
+@implementation CHBoardEvent
+- (UIEventType)type { return UIEventTypeTouches; }
+- (NSTimeInterval)timestamp { return _contact.timestamp; }
+- (NSSet<UITouch *> *)allTouches { return [NSSet setWithObject:_contact]; }
+- (NSSet<UITouch *> *)touchesForView:(UIView *)view { return view == _contact.view ? self.allTouches : nil; }
+- (NSSet<UITouch *> *)touchesForWindow:(UIWindow *)window { return window == _contact.window ? self.allTouches : nil; }
+- (BOOL)sendPhase:(UITouchPhase)phase at:(CGPoint)point {
+    _contact.previousPoint = phase == UITouchPhaseBegan ? point : _contact.currentPoint;
+    _contact.currentPoint = point;
+    _contact.currentPhase = phase;
+    _contact.eventTime = NSProcessInfo.processInfo.systemUptime;
+    UIView *target = _contact.receiver;
     @try {
-        UITouch *touch = chAcquireFakeTouch();
-        chSetKvc(touch, @"_phase", @(phase));
-        chSetKvc(touch, @"_locationInWindow", [NSValue valueWithCGPoint:ptInWin]);
-        chSetKvc(touch, @"_tapCount", @1);
-        chSetKvc(touch, @"_timestamp", @(NSDate.date.timeIntervalSince1970));
-        chSetKvc(touch, @"_window", win);
-
-        UIView *target = [win hitTest:ptInWin withEvent:nil] ?: win;
-        chSetKvc(touch, @"_view", target);
-
-        static UIEvent *sCarrierEvent = nil;
-        static dispatch_once_t once;
-        dispatch_once(&once, ^{ sCarrierEvent = [[UIEvent alloc] init]; });
-
-        NSSet *touches = [NSSet setWithObject:touch];
         switch (phase) {
-            case UITouchPhaseBegan:
-                [target touchesBegan:touches withEvent:sCarrierEvent];
-                break;
-            case UITouchPhaseMoved:
-                [target touchesMoved:touches withEvent:sCarrierEvent];
-                break;
-            case UITouchPhaseCancelled:
-                [target touchesCancelled:touches withEvent:sCarrierEvent];
-                break;
-            default:
-                [target touchesEnded:touches withEvent:sCarrierEvent];
-                break;
+            case UITouchPhaseBegan: [target touchesBegan:self.allTouches withEvent:self]; break;
+            case UITouchPhaseMoved: [target touchesMoved:self.allTouches withEvent:self]; break;
+            case UITouchPhaseEnded: [target touchesEnded:self.allTouches withEvent:self]; break;
+            case UITouchPhaseCancelled: [target touchesCancelled:self.allTouches withEvent:self]; break;
+            default: return NO;
         }
-    } @catch (NSException *e) {
-        dbg([NSString stringWithFormat:@"autoplay touch err: %@", e.reason]);
+        return YES;
+    } @catch (NSException *exception) {
+        dbg([NSString stringWithFormat:@"autoplay: touch failed (%@)", exception.reason]);
+        return NO;
     }
 }
+@end
 
-static BOOL playMoveOnBoard(NSString *uci, NSString *fenSnap, UIView *preferredBoard) {
-    if (!gEnabled || !gAutoPlay) return NO;
-    if (![fenSnap isEqualToString:gLastFen]) return NO;
+using AutoStep = AutoPlaySequence::Step;
 
-    UIView *board = preferredBoard;
-    if (!board || !board.window || !isBoardOnScreen(board)) {
-        board = gDrawBoard ?: gBoardView ?: gBotBoard;
+@interface CHAutoMove : NSObject {
+    AutoPlaySequence _sequence;
+    UIView *_board;
+    __weak UIWindow *_window;
+    NSString *_move;
+    int _from, _to;
+    BOOL _flipped;
+}
+@property(nonatomic, copy, readonly) NSString *fen;
+- (instancetype)initWithMove:(NSString *)move fen:(NSString *)fen board:(UIView *)board;
+- (void)startWithRetries:(int)retries;
+- (void)observePosition:(NSString *)fen;
+@end
+
+@implementation CHAutoMove
+- (instancetype)initWithMove:(NSString *)move fen:(NSString *)fen board:(UIView *)board {
+    if ((self = [super init])) {
+        if (!parseMoveUCI(move, &_from, &_to) || _from == _to) return nil;
+        _fen = [fen copy];
+        _move = [move copy];
+        _board = board;
     }
-    if (!board || !board.window || !isBoardOnScreen(board)) { dbg(@"autoplay: no board"); return NO; }
+    return self;
+}
 
-    int fromSq = 0, toSq = 0;
-    if (!parseMoveUCI(uci, &fromSq, &toSq)) { dbg(@"autoplay: bad move"); return NO; }
+- (void)observePosition:(NSString *)fen {
+    _sequence.observePosition([fen isEqualToString:_fen]);
+    if (_sequence.step == AutoStep::Stop) [self finish];
+}
 
-    BOOL flipped = detectBoardFlipped(board);
-    CGRect winRect = [board convertRect:board.bounds toView:nil];
-    UIWindow *win = board.window;
+- (BOOL)stillOurTurn {
+    return gAutoMove == self && gEnabled && gAutoPlay && !gPuzzleCtx && !gOpponentFen &&
+           gMyColor >= 0 && fenSideToMove(_fen) == gMyColor && [_fen isEqualToString:gLastFen] &&
+           (!gPendingFen || [_fen isEqualToString:gPendingFen]);
+}
 
-    CGPoint fromLocal = squareToPoint(fromSq, board.bounds, flipped);
-    CGPoint toLocal   = squareToPoint(toSq,   board.bounds, flipped);
-    CGPoint fromWin = CGPointMake(winRect.origin.x + fromLocal.x, winRect.origin.y + fromLocal.y);
-    CGPoint toWin   = CGPointMake(winRect.origin.x + toLocal.x,   winRect.origin.y + toLocal.y);
+- (BOOL)boardReady {
+    UIView *board = _board;
+    return [self stillOurTurn] && board && board.window == _window &&
+           board == (gDrawBoard ?: gBoardView ?: gBotBoard) && isBoardOnScreen(board) &&
+           detectBoardFlipped(board) == _flipped && UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
+}
 
-    BOOL promo = uci.length > 4;
-    CGPoint promoWin = CGPointZero;
-    if (promo) {
-        int mover = fenSideToMove(fenSnap);
-        if (mover < 0) mover = gSide;
-        int qSq = (mover == 1) ? toSq + 8 : toSq - 8;
-        if (qSq < 0 || qSq > 63) qSq = toSq;
-        CGPoint qLocal = squareToPoint(qSq, board.bounds, flipped);
-        promoWin = CGPointMake(winRect.origin.x + qLocal.x, winRect.origin.y + qLocal.y);
+- (void)finish {
+    if (gAutoMove == self) gAutoMove = nil;
+}
+
+- (void)startWithRetries:(int)retries {
+    if (![self stillOurTurn]) { [self finish]; return; }
+    UIView *board = _board ?: gDrawBoard ?: gBoardView ?: gBotBoard;
+    if (!isBoardOnScreen(board)) {
+        if (retries <= 0) { dbg(@"autoplay: no board"); [self finish]; return; }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 120 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+            [self startWithRetries:retries - 1];
+        });
+        return;
     }
-
-    dbg([NSString stringWithFormat:@"autoplay: %@", uci]);
+    _board = board;
+    _window = board.window;
+    _flipped = detectBoardFlipped(board);
+    dbg([NSString stringWithFormat:@"autoplay: %@", _move]);
     showQualityToast(@"▶ Auto Play", CH_ACCENT);
+    [self performStep];
+}
 
-    chFakeTouchFire(fromWin, win, UITouchPhaseBegan);
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.03 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        chFakeTouchFire(fromWin, win, UITouchPhaseEnded);
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.09 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            chFakeTouchFire(toWin, win, UITouchPhaseBegan);
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.03 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                chFakeTouchFire(toWin, win, UITouchPhaseEnded);
-                if (promo) {
-                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.18 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                        chFakeTouchFire(promoWin, win, UITouchPhaseBegan);
-                        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.03 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                            chFakeTouchFire(promoWin, win, UITouchPhaseEnded);
-                        });
-                    });
-                }
-            });
+- (CGPoint)pointForSquare:(int)square {
+    UIView *board = _board;
+    CGPoint point = squareToPoint(square, board.bounds, _flipped);
+    point.x += board.bounds.origin.x;
+    point.y += board.bounds.origin.y;
+    return [board convertPoint:point toView:_window];
+}
+
+- (void)performStep {
+    if (![self boardReady]) { [self finish]; return; }
+    if (_sequence.step == AutoStep::Verify) {
+        _sequence.verificationExpired();
+        if (_sequence.step == AutoStep::Stop) {
+            dbg([NSString stringWithFormat:@"autoplay: no board change confirmed for %@", _move]);
+            showQualityToast(@"Move unconfirmed", UIColor.systemOrangeColor);
+            [self finish];
+            return;
+        }
+        dbg([NSString stringWithFormat:@"autoplay: unchanged after taps, dragging %@", _move]);
+    }
+    int square = _sequence.step == AutoStep::Place ? _to : _from;
+    if (_sequence.step == AutoStep::Promote) {
+        square = _to + (gMyColor == 1 ? 8 : -8);
+        if (square < 0 || square > 63) { [self finish]; return; }
+    }
+    CGPoint point = [self pointForSquare:square];
+    UIView *target = [_window hitTest:point withEvent:nil];
+    if (!target || ![target isDescendantOfView:_board]) {
+        dbg(@"autoplay: board is covered");
+        [self finish];
+        return;
+    }
+    CHBoardEvent *event = [CHBoardEvent new];
+    event.contact = [CHBoardTouch new];
+    event.contact.receiver = target;
+    event.contact.boardWindow = _window;
+    if (![event sendPhase:UITouchPhaseBegan at:point]) { [self finish]; return; }
+    [self continueContact:event remainingMoves:_sequence.step == AutoStep::Drag ? 4 : 0];
+}
+
+- (void)continueContact:(CHBoardEvent *)event remainingMoves:(int)remaining {
+    int delay = _sequence.step == AutoStep::Drag ? 25 : 50;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delay * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        CGPoint point = event.contact.currentPoint;
+        if (![self boardReady] || event.contact.receiver.window != _window) {
+            [event sendPhase:UITouchPhaseCancelled at:point];
+            [self finish];
+            return;
+        }
+        if (remaining > 0) {
+            CGPoint end = [self pointForSquare:_to];
+            point.x += (end.x - point.x) / remaining;
+            point.y += (end.y - point.y) / remaining;
+            if (![event sendPhase:UITouchPhaseMoved at:point]) {
+                [event sendPhase:UITouchPhaseCancelled at:point];
+                [self finish];
+                return;
+            }
+            [self continueContact:event remainingMoves:remaining - 1];
+            return;
+        }
+        if (![event sendPhase:UITouchPhaseEnded at:point] || gAutoMove != self) {
+            [self finish];
+            return;
+        }
+        _sequence.gestureEnded(_move.length > 4);
+        // The board poll runs every 500 ms. Allow a full poll after the release.
+        int wait = 150;
+        if (_sequence.step == AutoStep::Promote) wait = 180;
+        if (_sequence.step == AutoStep::Verify) {
+            gFreshSwiftFEN = false;
+            gFreshSwiftTCN = false;
+            wait = 800;
+        }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, wait * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+            [self performStep];
         });
     });
-    return YES;
 }
+@end
 
 static void tryAutoPlay(NSString *bestmove, NSString *altMove, NSString *fenSnap, UIView *preferredBoard) {
     if (!gAutoPlay || !gEnabled) return;
     if (gPuzzleCtx) return;
     if (bestmove.length < 4) return;
-    if (!fenSnap.length || [fenSnap isEqualToString:gLastAutoPlayed]) return;
+    if (!fenSnap.length || [fenSnap isEqualToString:gAutoMove.fen]) return;
 
     if (gMyColor < 0) { dbg(@"autoplay: color unknown, skip"); return; }
     int snapSide = fenSideToMove(fenSnap);
@@ -2265,28 +2362,11 @@ static void tryAutoPlay(NSString *bestmove, NSString *altMove, NSString *fenSnap
     if (delay < 0.0) delay = 0.0;
     if (delay > 6.0) delay = 6.0;
 
-    __block int retries = 0;
-    __block void (^attempt)(void) = nil;
-    __weak void (^weakAttempt)(void) = nil;
-    attempt = ^{
-        if (!gAutoPlay || !gEnabled) return;
-        if (![fenSnap isEqualToString:gLastFen]) return;
-        if ([fenSnap isEqualToString:gLastAutoPlayed]) return;
-        if (gMyColor < 0 || snapSide != gMyColor) return;
-        if (playMoveOnBoard(chosen, fenSnap, preferredBoard)) {
-            gLastAutoPlayed = [fenSnap copy];
-            return;
-        }
-        retries++;
-        if (retries < 15) {
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)),
-                           dispatch_get_main_queue(), weakAttempt);
-        }
-    };
-    weakAttempt = attempt;
-
+    CHAutoMove *move = [[CHAutoMove alloc] initWithMove:chosen fen:fenSnap board:preferredBoard];
+    if (!move) return;
+    gAutoMove = move;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), weakAttempt);
+                   dispatch_get_main_queue(), ^{ [move startWithRetries:14]; });
 }
 
 static void applyEngineResult(NSString *bestmove, NSArray *extraMoves, BOOL isMate, int mateIn,
@@ -2387,11 +2467,6 @@ static NSArray<NSString *> *maiaCandidatePaths(void) {
 }
 
 static BOOL sMaiaRetryDone = NO;
-
-static BOOL isInitialStartFEN(NSString *fen) {
-    if (!fen.length) return NO;
-    return [fen hasPrefix:@"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w "];
-}
 
 static void opponentMaiaReady(BOOL loaded) {
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -2557,6 +2632,7 @@ static int humanizedPickIndex(const EngineLine *lines, int count, int elo) {
 }
 
 static void predictOpponent(NSString *fen) {
+    [gAutoMove observePosition:fen];
     UIView *board = gDrawBoard ?: gBoardView;
     if (!gEnabled || !board.window || !fen.length) return;
     if ([fen isEqual:gOpponentFen] && board == gOpponentBoard) return;
@@ -2619,7 +2695,7 @@ static void fetchMove(NSString *fen) {
     if (!gEnabled || !fen.length) return;
     if (!fenHasBothKings(fen)) return;
     if (!StockfishFenLegal([fen UTF8String])) { dbg(@"skip illegal pos"); return; }
-    if (isInitialStartFEN(fen)) gLastAutoPlayed = nil;
+    [gAutoMove observePosition:fen];
     if ([fen isEqualToString:gLastFen]) return;
 
     if (gFetching && gLastFetch && [[NSDate date] timeIntervalSinceDate:gLastFetch] > 5.0) {
@@ -2782,6 +2858,7 @@ static RawSwiftString hook_swiftGetFen(void *self) {
                 if ([ns isKindOfClass:[NSString class]] && ns.length > 10
                     && [ns containsString:@"/"]) {
                     gSwiftFEN = [ns copy];
+                    gFreshSwiftFEN = true;
                 }
             } @catch (NSException *e) {}
         }
@@ -2801,6 +2878,7 @@ static RawSwiftString hook_swiftGetTcn(void *self) {
                 NSString *ns = gSwiftStringBridge(result.w0, result.w1);
                 if ([ns isKindOfClass:[NSString class]] && ns.length > 0) {
                     gSwiftTCN = [ns copy];
+                    gFreshSwiftTCN = true;
                 }
             } @catch (NSException *e) {}
         }
@@ -2901,6 +2979,7 @@ static void enginePollTick(void) {
         updateFloatBtn(@"♟");
         gHasEval = NO;
         gBarHave = NO;
+        gAutoMove = nil;
         gLastFen = nil;
         resetAccuracy();
     }
@@ -2947,9 +3026,14 @@ static void enginePollTick(void) {
     }
 
     if (gSwiftHookActive) {
+        // A cached value alone is not evidence that the two taps failed.
+        bool freshFEN = gFreshSwiftFEN.exchange(false);
         NSString *sfn = gSwiftFEN;
         if (sfn.length > 10 && [sfn containsString:@"/"]) {
-            if ([sfn isEqualToString:gLastEngineFEN]) return;
+            if ([sfn isEqualToString:gLastEngineFEN]) {
+                if (freshFEN) [gAutoMove observePosition:sfn];
+                return;
+            }
             gLastEngineFEN = [sfn copy];
             parseFEN(sfn);
             if (gBoardView && !gPuzzleCtx) ReviewRecordPosition(sfn, gMyColor, gBoardView);
@@ -2970,12 +3054,16 @@ static void enginePollTick(void) {
             return;
         }
 
+        bool freshTCN = gFreshSwiftTCN.exchange(false);
         NSString *tcn = gSwiftTCN;
         if (tcn.length > 0) {
             NSString *startFEN = @"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
             NSString *decoded = decodeTCNToFEN(startFEN, tcn);
             if (decoded.length > 10 && [decoded containsString:@"/"]) {
-                if ([decoded isEqualToString:gLastEngineFEN]) return;
+                if ([decoded isEqualToString:gLastEngineFEN]) {
+                    if (freshTCN) [gAutoMove observePosition:decoded];
+                    return;
+                }
                 gLastEngineFEN = [decoded copy];
                 parseFEN(decoded);
 
@@ -3071,7 +3159,10 @@ static void enginePollTick(void) {
     }
 
     if (!fen) return;
-    if ([fen isEqualToString:gLastEngineFEN]) return;
+    if ([fen isEqualToString:gLastEngineFEN]) {
+        [gAutoMove observePosition:fen];
+        return;
+    }
     gLastEngineFEN = [fen copy];
     parseFEN(fen);
     if (gBoardView && !gPuzzleCtx) ReviewRecordPosition(fen, gMyColor, gBoardView);
@@ -3099,6 +3190,20 @@ static NSMutableDictionary *gOrigLayouts = nil;
 static NSString *gLastEncoded = nil;
 static NSDate   *gLastLayoutCheck = nil;
 
+static void refreshCurrentBoard(void) {
+    gLastFen = nil;
+    gLastEngineFEN = nil;
+    gLastEncoded = nil;
+    gLastLayoutCheck = nil;
+    [gBoardView setNeedsLayout];
+    enginePollTick();
+}
+
+static void refreshAutoPlay(void) {
+    gAutoMove = nil;
+    if (gEnabled && gAutoPlay && !gFetching && !gPuzzleCtx && !gOpponentFen) refreshCurrentBoard();
+}
+
 static void refreshOpponentSettings(void) {
     savePrefs();
     NSString *fen = gOpponentFen;
@@ -3108,6 +3213,7 @@ static void refreshOpponentSettings(void) {
 }
 
 static void toggleAssistant(void) {
+    gAutoMove = nil;
     ++gOpponentRequest;
     gOpponentFen = nil;
     gEnabled = !gEnabled;
@@ -3116,16 +3222,9 @@ static void toggleAssistant(void) {
     gFetching = NO;
     gPendingFen = nil;
     gLastFen = nil;
-    gLastEngineFEN = nil;
-    gLastEncoded = nil;
-    gLastLayoutCheck = nil;
     gQualHave = NO;
-    if (gEnabled) {
-        [gBoardView setNeedsLayout];
-        enginePollTick();
-    } else {
-        clearArrow();
-    }
+    if (gEnabled) refreshCurrentBoard();
+    else clearArrow();
 }
 
 
