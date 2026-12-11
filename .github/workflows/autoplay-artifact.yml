@@ -1,0 +1,49 @@
+name: Package verified arm64 Auto Play test
+on:
+  push:
+    branches: [test/autoplay-destination]
+    paths: ['.github/workflows/autoplay-artifact.yml', '.github/release/autoplay.patch']
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check source revision and Auto Play regression tests
+        run: |
+          git diff --exit-code afcaa48afc58fc615e864dbb21b2440c902cfdb5 HEAD -- . ':(exclude).github/workflows/autoplay-*.yml' ':(exclude)tests/ios/**' ':(exclude).github/release/autoplay.patch'
+          c++ -std=c++17 -Wall -Wextra -Werror -pedantic tests/autoplay-sequence.cpp -o "$RUNNER_TEMP/autoplay-tests"
+          "$RUNNER_TEMP/autoplay-tests"
+          node --test tests/lichess-review.test.cjs
+
+      - name: Apply the locally built arm64 library delta and verify the packaged IPA
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out=ChessAssistant-AutoPlay-afcaa48.ipa
+          path=Payload/Chess.app/Frameworks/Chess.dylib
+          gh release download v2.5.5 --pattern '*.ipa' --output "$out"
+          echo "3c669575914ebf833fe54298779ce82aec2ad0a80a8a17710e53cb8ad72d778a  $out" | sha256sum -c
+          unzip -p "$out" "$path" > Chess.dylib
+          git apply --binary .github/release/autoplay.patch
+          echo "a087ec6186e7452b51caaf42759cc87d98f1e1174f6f3f0328713a9ac445af89  Chess.dylib" | sha256sum -c
+          mkdir -p "$(dirname "$path")"
+          mv Chess.dylib "$path"
+          zip -q "$out" "$path"
+          unzip -tq "$out"
+          unzip -p "$out" "$path" | cmp "$path" -
+          unzip -p "$out" Payload/Chess.app/Chess | python3 -c 'import sys; assert sys.stdin.buffer.read().count(b"@rpath/Chess.dylib\x00") == 1'
+          sha256sum "$out"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChessAssistant-AutoPlay-afcaa48
+          path: ChessAssistant-AutoPlay-afcaa48.ipa
+          compression-level: 0
+          if-no-files-found: error
