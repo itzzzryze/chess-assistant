@@ -59,7 +59,8 @@ enum Scenario {
     Pause, Menu, BlackOpening, WhiteOpening, ClockDrop, ClockZero, WrongTurn,
     Forced, NotForced, Covered, Replaced, Rotate, CancelTouch, Promote, UnclearPromotion,
     Illegal, CoveredAfterSelection, ClockDuringTouch, Preflight, CorrectedFEN, CorrectedDuringTouch,
-    ConfirmBeforeRetry, FastReply, Resume, EarlyHandoff, Total
+    ConfirmBeforeRetry, FastReply, Resume, EarlyHandoff, Hurry, ClockOff, WrongClockZero,
+    OnlyOneInOpening, MissedTurn, ManualBeforeOffer, Total
 };
 
 @interface TestBoard : UIView
@@ -269,7 +270,7 @@ static void checkLabels(UIView *v, CGFloat width) {
     CHECK(handoff && handoff.enabled);
     CHECK([handoff.currentTitle isEqual:@"Take over now"]);
 
-    for (int width : {320, 390, 430}) {
+    auto render = [&](int width, NSString *name) {
         auto card = [[UIView alloc] initWithFrame:CGRectMake(0,0,width-40,100)];
         card.backgroundColor = [UIColor colorWithWhite:0.15 alpha:1];
         card.layer.cornerRadius = 14;
@@ -278,7 +279,7 @@ static void checkLabels(UIView *v, CGFloat width) {
         CGFloat w = width - 68;
         CGSize size = [panel systemLayoutSizeFittingSize:CGSizeMake(w, 0)
             withHorizontalFittingPriority:UILayoutPriorityRequired verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
-        CHECK(size.height > 100 && size.height < 1300 && size.width == w);
+        CHECK(size.height > 100 && size.height < 1600 && size.width == w);
         card.frame = CGRectMake(0, 0, width-40, ceil(size.height) + 24);
         panel.frame = CGRectMake(14,12,w,ceil(size.height));
         [card layoutIfNeeded];
@@ -289,10 +290,49 @@ static void checkLabels(UIView *v, CGFloat width) {
         NSData *png = [renderer PNGDataWithActions:^(UIGraphicsImageRendererContext *context) {
             [card.layer renderInContext:context.CGContext];
         }];
-        [png writeToFile:document([NSString stringWithFormat:@"controls-%d.png", width]) atomically:YES];
+        [png writeToFile:document([NSString stringWithFormat:@"controls-%@%d.png", name, width]) atomically:YES];
         [panel removeFromSuperview];
         [card removeFromSuperview];
-    }
+    };
+    UISwitch *hints = (UISwitch *)control(panel, @"Hide opening hints");
+    CHECK(hints && !hints.on);
+    hints.on = YES;
+    [hints sendActionsForControlEvents:UIControlEventValueChanged];
+    CHECK(player.hidingHints);
+    for (int width : {320, 390, 430}) render(width, @"");
+    [control(panel, @"More options") sendActionsForControlEvents:UIControlEventTouchUpInside];
+    UISegmentedControl *hurry = (UISegmentedControl *)control(panel, @"Skip delays at or below");
+    CHECK(hurry && hurry.numberOfSegments == 4);
+    hurry.selectedSegmentIndex = 3;
+    [hurry sendActionsForControlEvents:UIControlEventValueChanged];
+    [restored load:NSUserDefaults.standardUserDefaults];
+    CHECK(restored.hurrySeconds == 30 && restored.hideOpeningHints);
+    render(390, @"advanced-");
+    UIStepper *count = (UIStepper *)control(panel, @"Opening moves to play yourself");
+    CHECK(count && count.maximumValue == 40);
+    count.value = 12;
+    [count sendActionsForControlEvents:UIControlEventValueChanged];
+    opening = (UISwitch *)control(panel, @"Play my opening");
+    opening.on = NO;
+    [opening sendActionsForControlEvents:UIControlEventValueChanged];
+    CHECK(!player.hidingHints && player.options.openingMoves == 0);
+    [restored load:NSUserDefaults.standardUserDefaults];
+    CHECK(restored.preferredOpening == 12 && !restored.openingMoves);
+    mode = (UISegmentedControl *)control(panel, @"Timing");
+    mode.selectedSegmentIndex = 1;
+    [mode sendActionsForControlEvents:UIControlEventValueChanged];
+    UISwitch *jitter = (UISwitch *)control(panel, @"Jitter");
+    CHECK(jitter);
+    jitter.on = YES;
+    [jitter sendActionsForControlEvents:UIControlEventValueChanged];
+    UISwitch *second = (UISwitch *)control(panel, @"Second choice");
+    CHECK(second);
+    second.on = YES;
+    [second sendActionsForControlEvents:UIControlEventValueChanged];
+    render(320, @"fixed-");
+    player.options.alternateEnabled = player.options.jitterEnabled = NO;
+    player.options.hurrySeconds = 5;
+    player.options.hideOpeningHints = NO;
     player.options.pace = Pace::Fixed;
     player.options.openingMoves = 0;
     player.options.fixedDelay = 0;
@@ -310,16 +350,19 @@ static void checkLabels(UIView *v, CGFloat width) {
     CHAutoPlayer *player = [CHAutoPlayer new];
     CHAutoOptions *o = player.options;
     o.enabled = test != PlayOnce;
-    o.clockSide = ClockSide::Auto;
+    o.clockSide = test == ClockOff ? ClockSide::Off : ClockSide::Auto;
+    o.hurrySeconds = test == Hurry ? 30 : 5;
     o.pace = Pace::Fixed;
-    o.fixedDelay = (test == ClockDrop || test == ClockZero) ? 120 :
+    o.fixedDelay = (test == ClockDrop || test == ClockZero || test == Hurry) ? 120 :
         (test == Hold || test == Replaced || test == CorrectedFEN) ? .35 : 0;
     o.forcedOnly = test == Forced || test == NotForced;
-    o.openingMoves = test == WhiteOpening || test == BlackOpening || test == EarlyHandoff ? 5 : 0;
+    o.openingMoves = test == WhiteOpening || test == BlackOpening || test == EarlyHandoff ||
+        test == OnlyOneInOpening ? 5 : 0;
+    o.hideOpeningHints = o.openingMoves > 0;
     o.alternateEnabled = o.jitterEnabled = NO;
     o.input = test == DirectDrag ? Input::Drag : test == TapOnly ? Input::Tap : Input::Automatic;
-    self.top.text = @"15:30";
-    self.bottom.text = test == ClockZero ? @"0:00" : @"10:00";
+    self.top.text = test == WrongClockZero ? @"0:00" : @"15:30";
+    self.bottom.text = test == ClockZero || test == ClockOff ? @"0:00" : test == Hurry ? @"0:20" : @"10:00";
     auto board = [[TestBoard alloc] initWithFrame:CGRectMake(12, 110, 320, 320)];
     board.contacts = [NSMutableArray array];
     board.test = test;
@@ -340,7 +383,9 @@ static void checkLabels(UIView *v, CGFloat width) {
     board.position = position;
     [board observe:position];
     if (test == Normal) [self controls:board];
-    if (test == Menu || test == Skip || test == PlayOnce || test == Resume) [player menuOpened];
+    if (test == Menu || test == Skip || test == PlayOnce || test == Resume ||
+        test == OnlyOneInOpening || test == MissedTurn) [player menuOpened];
+    if (test == ManualBeforeOffer) [player manualTouch:board];
 
     NSString *candidate = board.playerColor ? @"e7e5" : @"e2e4";
     if (test == Promote || test == UnclearPromotion) candidate = @"g7g8n";
@@ -360,10 +405,20 @@ static void checkLabels(UIView *v, CGFloat width) {
         [player menuClosed];
     }
     if (test == PlayOnce) { CHECK(player.canPlayOnce); [player requestOnce]; [player menuClosed]; }
+    if (test == MissedTurn) {
+        [player requestOnce];
+        [board observe:e4];
+        [player menuClosed];
+    }
+    if (test == OnlyOneInOpening) {
+        CHECK(player.inOpening && player.canPlayOnce && player.hidingHints);
+        [player requestOnce];
+        [player menuClosed];
+    }
     if (test == EarlyHandoff) {
-        CHECK(player.inOpening && player.canTakeOver && !board.contacts.count);
+        CHECK(player.inOpening && player.hidingHints && player.canTakeOver && !board.contacts.count);
         [player takeOver];
-        CHECK(!player.inOpening && o.openingMoves == 5);
+        CHECK(!player.inOpening && !player.hidingHints && o.openingMoves == 5);
     }
     if (test == CorrectedFEN) {
         [board observe:[position stringByReplacingOccurrencesOfString:@"KQkq" withString:@"-"]];
@@ -381,10 +436,10 @@ static void checkLabels(UIView *v, CGFloat width) {
         [self.window.rootViewController.view addSubview:cover];
     });
     if (test == BlackOpening || test == WhiteOpening) {
-        CHECK(!board.contacts.count && player.completed == 0);
+        CHECK(!board.contacts.count && player.completed == 0 && player.hidingHints);
         board.position = [position stringByReplacingOccurrencesOfString:@"0 1" withString:@"0 6"];
         [board observe:board.position];
-        CHECK(player.completed == 5 && !player.inOpening);
+        CHECK(player.completed == 5 && !player.inOpening && !player.hidingHints);
         [player offer:candidate alternative:nil fen:board.position board:board ambiguity:.5 changes:0];
     }
     int delay = 800;
@@ -421,15 +476,20 @@ static void checkLabels(UIView *v, CGFloat width) {
             case CancelTouch:
                 CHECK(board.contacts.count == 1 && !board.releases && board.cancelled == 1);
                 break;
-            case Skip: case Hold: case ClockZero: case Illegal: case Covered:
+            case Skip: case Hold: case ClockZero: case Illegal: case Covered: case ManualBeforeOffer:
                 CHECK(!board.contacts.count && player.skipped);
                 break;
-            case Menu: case NotForced: case Replaced: case WrongTurn: case Preflight: case CorrectedFEN:
+            case Menu: case NotForced: case Replaced: case WrongTurn: case Preflight: case CorrectedFEN: case MissedTurn:
                 CHECK(!board.contacts.count);
                 break;
             default:
                 CHECK(board.releases == 2 && !board.moves && player.lastMove.length);
                 if (test == PlayOnce) CHECK(!o.enabled);
+                if (test == OnlyOneInOpening) CHECK(player.inOpening && player.completed == 1 && player.hidingHints);
+                if (test == EarlyHandoff) {
+                    [board observe:start];
+                    CHECK(player.inOpening && player.hidingHints);
+                }
                 break;
         }
         if (previousFailures == failures.count) NSLog(@"Scenario %d PASS", test);

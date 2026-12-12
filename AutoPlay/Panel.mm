@@ -200,6 +200,7 @@ NSString *secondsText(double seconds) {
         step.accessibilityLabel = @"Opening moves to play yourself";
         [step addTarget:self action:@selector(openingCount:) forControlEvents:UIControlEventValueChanged];
         [self addArrangedSubview:row(_opening, step)];
+        [self addToggle:@"Hide opening hints" on:_o.hideOpeningHints action:@selector(hideHints:)];
     }
 
     auto more = [self button:_advanced ? @"Fewer options" : @"More options" action:@selector(advanced)];
@@ -268,10 +269,11 @@ NSString *secondsText(double seconds) {
 - (void)save { [_o save:NSUserDefaults.standardUserDefaults]; [self refresh]; }
 - (void)rebuild { [self save]; [self buildControls]; }
 - (void)togglePlay:(UISwitch *)s {
+    BOOL hidden = _player.hidingHints;
     _o.enabled = s.on;
     if (!s.on) _advanced = NO;
     [self rebuild];
-    if (s.on && _analysisChanged) _analysisChanged();
+    if ((s.on || hidden) && _analysisChanged) _analysisChanged();
 }
 - (void)playOnce {
     if (!_player.canPlayOnce) return;
@@ -279,8 +281,10 @@ NSString *secondsText(double seconds) {
     if (_dismiss) _dismiss();
 }
 - (void)turnAction {
+    BOOL hidden = _player.hidingHints;
     if (_player.inOpening) [_player takeOver];
     else [_player toggleSkip];
+    if (hidden && _analysisChanged) _analysisChanged();
     if (_dismiss) _dismiss();
 }
 - (void)advanced { _advanced = !_advanced; [self buildControls]; }
@@ -315,8 +319,25 @@ NSString *secondsText(double seconds) {
     _delayStep.accessibilityValue = _delaySlider.accessibilityValue = _delayValue.text = secondsText(seconds);
     [_o save:NSUserDefaults.standardUserDefaults];
 }
-- (void)openingOn:(UISwitch *)s { _o.openingMoves = s.on ? _o.preferredOpening : 0; [self rebuild]; }
-- (void)openingCount:(UIStepper *)step { _o.openingMoves = _o.preferredOpening = NSInteger(step.value); [self save]; }
+- (void)openingOn:(UISwitch *)s {
+    BOOL hidden = _player.hidingHints;
+    _o.openingMoves = s.on ? _o.preferredOpening : 0;
+    [_player openingChanged];
+    [self rebuild];
+    if (hidden != _player.hidingHints && _analysisChanged) _analysisChanged();
+}
+- (void)openingCount:(UIStepper *)step {
+    BOOL hidden = _player.hidingHints;
+    _o.openingMoves = _o.preferredOpening = NSInteger(step.value);
+    [_player openingChanged];
+    [self save];
+    if (hidden != _player.hidingHints && _analysisChanged) _analysisChanged();
+}
+- (void)hideHints:(UISwitch *)s {
+    _o.hideOpeningHints = s.on;
+    [self save];
+    if (_player.inOpening && _analysisChanged) _analysisChanged();
+}
 - (void)forced:(UISwitch *)s { _o.forcedOnly = s.on; [self save]; }
 - (void)countdown:(UISwitch *)s { _o.showCountdown = s.on; [self save]; }
 - (void)jitterOn:(UISwitch *)s { _o.jitterEnabled = s.on; [self rebuild]; }

@@ -354,7 +354,8 @@ static void analyzeUserMove(NSString *oppFen) {
             gAccSum += acc; gAccCount++;
             gLastMoveQuality = [NSString stringWithFormat:@"%@ (-%.1f%%)", qName(cat), winLoss];
             [[NSNotificationCenter defaultCenter] postNotificationName:CHMoveGraded object:nil];
-            showQualityToast([NSString stringWithFormat:@"%@ %@", qSymbol(cat), qName(cat)], qColor(cat));
+            if (!gAutoPlayer.hidingHints)
+                showQualityToast([NSString stringWithFormat:@"%@ %@", qSymbol(cat), qName(cat)], qColor(cat));
         });
     });
 }
@@ -655,8 +656,9 @@ static void reassertArrow(UIView *board);
 static BOOL isBoardOnScreen(UIView *v);
 
 static void drawArrowsOnBoard(NSArray *arrows, UIView *board, BOOL flipped) {
+    NSUInteger generation = gSearchGeneration;
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (gOpponentFen || !gEnabled) return;
+        if (gOpponentFen || !gEnabled || gAutoPlayer.hidingHints || generation != gSearchGeneration) return;
         clearArrow();
         gCurrentArrows = [arrows copy];
         gArrowFlipped = flipped;
@@ -672,7 +674,8 @@ static void drawArrowsOnBoard(NSArray *arrows, UIView *board, BOOL flipped) {
 }
 
 static void reassertArrow(UIView *board) {
-    if (!gCurrentArrows.count || !board || !board.window) return;
+    if (!gCurrentArrows.count || !board || !board.window || gAutoPlayer.hidingHints) return;
+    if (board != (gDrawBoard ?: gBoardView ?: gBotBoard)) return;
     if ([gCurrentArrows.firstObject[@"opponent"] boolValue] && board != gOpponentBoard) return;
     CALayer *first = gArrowLayers.firstObject;
     if (first && first.superlayer == board.layer) return;
@@ -1921,6 +1924,7 @@ static void removeEvalBar(void) {
 
 static void updateEvalBar(void) {
     removeEvalBar();
+    if (gAutoPlayer.hidingHints) return;
     UIView *board = gDrawBoard ?: gBoardView ?: gBotBoard;
     if (!gShowEvalBar || !gBarHave || !board || !board.window || !isBoardOnScreen(board)) return;
 
@@ -2067,13 +2071,22 @@ static void dumpMoveSelectors(id obj, NSString *tag) {
 // piece adds a highlight or changes the view under the finger.
 static UIView *activeBoard(void) { return gDrawBoard ?: gBoardView ?: gBotBoard; }
 
+static void clearOpeningHints(void) {
+    clearArrow();
+    removeEvalBar();
+    gBarHave = NO;
+    updateFloatBtn(@"♟");
+}
+
 static void observeAutoPlay(NSString *fen, BOOL fresh) {
     UIView *board = activeBoard();
     if (!gEnabled || !board.window || gPuzzleCtx || board == gPuzzleBoard) {
         [gAutoPlayer reset];
         return;
     }
+    BOOL hidden = gAutoPlayer.hidingHints;
     [gAutoPlayer observe:fen board:board player:gMyColor flipped:detectBoardFlipped(board) fresh:fresh];
+    if (!hidden && gAutoPlayer.hidingHints) clearOpeningHints();
 }
 
 static void configureAutoPlay(void) {
@@ -2096,6 +2109,13 @@ static void configureAutoPlay(void) {
 
 static void applyEngineResult(NSString *bestmove, NSArray *extraMoves, BOOL isMate, int mateIn,
                               double rawEval, UIView *drawBoard, double ambiguity, int changes) {
+    if (gAutoPlayer.hidingHints) {
+        // Keep Play once available during an unassisted opening without
+        // revealing the engine's choice, evaluation or predicted replies.
+        clearOpeningHints();
+        [gAutoPlayer offer:bestmove alternative:nil fen:gLastFen board:drawBoard ambiguity:ambiguity changes:changes];
+        return;
+    }
 
     double evalForUs = rawEval;
     if (gMyColor == 1) evalForUs = -rawEval;
@@ -2373,12 +2393,12 @@ static void predictOpponent(NSString *fen) {
     EngineCancel();
     gLastFen = nil;
     clearArrow();
-    if (!gOpponentEnabled || gPuzzleCtx || gMyColor < 0 ||
+    if (!gOpponentEnabled || gPuzzleCtx || gMyColor < 0 || gAutoPlayer.hidingHints ||
         !fenHasBothKings(fen) || !StockfishFenLegal(fen.UTF8String)) return;
     int count = (int)gOpponentCount;
     void (^display)(NSArray *) = ^(NSArray *arrows) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (request != gOpponentRequest || !gEnabled || !gOpponentEnabled ||
+            if (request != gOpponentRequest || !gEnabled || !gOpponentEnabled || gAutoPlayer.hidingHints ||
                 board != (gDrawBoard ?: gBoardView) || !isBoardOnScreen(board)) return;
             clearArrow();
             gCurrentArrows = [arrows copy];
@@ -2435,11 +2455,23 @@ static void fetchMove(NSString *fen) {
     BOOL stmWhite = [fen containsString:@" w "];
     int rating = (int)gElo;
     int myColor = (int)gMyColor;
+    // A forced reply is known from the rules immediately. A deep search or
+    // cold model load can still supply an evaluation without delaying it.
+    bool forced = false;
+    if (gAutoPlayer.options.enabled && gAutoPlayer.options.pace == autoplay::Pace::Natural &&
+        !gPuzzleCtx && !gAutoPlayer.inOpening && !gAutoPlayer.skipped && myColor == (stmWhite ? 0 : 1)) {
+        char choices[2 * 6]{};
+        forced = StockfishLegalMoves(fen.UTF8String, choices, 2) == 1;
+        if (forced) {
+            [gAutoPlayer offer:@(choices) alternative:nil fen:fen board:drawBoard ambiguity:0 changes:0];
+            if (generation != gSearchGeneration) return;
+        }
+    }
     if (gUseMaia) {
         EngineCancel();
         ensureMaiaLoaded();
         if (!MaiaAvailable()) {
-            if (sMaiaFailed) {
+            if (sMaiaFailed && !forced) {
                 [gAutoPlayer noSuggestion];
                 showQualityToast(@"Maia unavailable", UIColor.systemOrangeColor);
             }
@@ -2459,7 +2491,11 @@ static void fetchMove(NSString *fen) {
                 dispatch_async(dispatch_get_main_queue(), ^{
                     if (generation != gSearchGeneration || ![snap isEqualToString:gLastFen] ||
                         drawBoard != activeBoard() || !gEnabled || gOpponentFen) return;
-                    if (!bm.length) { [gAutoPlayer noSuggestion]; dbg(@"maia no move"); return; }
+                    if (!bm.length) {
+                        if (!forced) [gAutoPlayer noSuggestion];
+                        dbg(@"maia no move");
+                        return;
+                    }
                     double ambiguity = r.count > 1 ? autoplay::maiaAmbiguity(r.policy[0], r.policy[1]) : 0;
                     applyEngineResult(bm, extras, NO, 0, rawWhite, drawBoard, ambiguity, 0);
                 });
@@ -2545,7 +2581,7 @@ static void fetchMove(NSString *fen) {
             if (generation != gSearchGeneration || ![snap isEqualToString:gLastFen] ||
                 drawBoard != activeBoard() || !gEnabled || gOpponentFen) return;
             if (!bm.length || [bm isEqualToString:@"(none)"]) {
-                [gAutoPlayer noSuggestion];
+                if (!forced) [gAutoPlayer noSuggestion];
                 clearArrow();
                 return;
             }
@@ -2878,7 +2914,14 @@ static void refreshCurrentBoard(void) {
 
 static void refreshAutoPlay(void) {
     [gAutoPlayer invalidateSuggestion];
-    if (!gEnabled || gOpponentFen) return;
+    if (!gEnabled) return;
+    if (gAutoPlayer.hidingHints) clearOpeningHints();
+    if (gOpponentFen) {
+        NSString *opponent = gOpponentFen;
+        gOpponentFen = nil;
+        predictOpponent(opponent);
+        return;
+    }
     NSString *previous = gLastFen;
     if (previous.length && gSearchBoard && gSearchBoard == activeBoard() && isBoardOnScreen(gSearchBoard)) {
         gLastFen = nil;

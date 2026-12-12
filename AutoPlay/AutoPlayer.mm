@@ -104,6 +104,7 @@ NSString *displayClock(double value) {
 - (BOOL)canTakeOver { return _options.enabled && self.inOpening && _board.window && _game.player >= 0; }
 - (BOOL)skipped { return _game.skipped; }
 - (BOOL)inOpening { return !_early && _game.manualOpening(int(_options.openingMoves)); }
+- (BOOL)hidingHints { return _options.hideOpeningHints && self.canTakeOver; }
 - (NSInteger)completed { return _game.completed; }
 
 - (NSString *)status {
@@ -263,6 +264,14 @@ NSString *displayClock(double value) {
     _game.skipped = false;
     _stopReason = nil;
     [self schedule];
+}
+
+- (void)openingChanged {
+    // Changing the requested opening explicitly re-arms a previous early
+    // takeover. Do not clear any turn the player took over by touching.
+    _early = NO;
+    if (self.inOpening) [self stopInput];
+    else [self schedule];
 }
 
 - (void)manualTouch:(UIView *)view {

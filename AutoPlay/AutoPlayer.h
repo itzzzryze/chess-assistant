@@ -12,6 +12,7 @@
 @property(nonatomic) double typicalTime;
 @property(nonatomic) NSInteger openingMoves;
 @property(nonatomic) NSInteger preferredOpening;
+@property(nonatomic) BOOL hideOpeningHints;
 @property(nonatomic) BOOL forcedOnly;
 @property(nonatomic) BOOL showCountdown;
 @property(nonatomic) BOOL jitterEnabled;
@@ -43,6 +44,7 @@
 @property(nonatomic, readonly) BOOL prefersDrag;
 @property(nonatomic, readonly) BOOL skipped;
 @property(nonatomic, readonly) BOOL inOpening;
+@property(nonatomic, readonly) BOOL hidingHints;
 @property(nonatomic, readonly) NSInteger completed;
 @property(nonatomic, readonly) int searchLimitMs;
 
@@ -59,6 +61,7 @@
 - (void)requestOnce;
 - (void)toggleSkip;
 - (void)takeOver;
+- (void)openingChanged;
 - (void)manualTouch:(UIView *)view;
 - (void)resignActive;
 @end
