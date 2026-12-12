@@ -1,8 +1,6 @@
 #pragma once
-#define IMGUI_DEFINE_MATH_OPERATORS
-#include "imgui.h"
-#include "imgui_internal.h"
-#include "Style.h"
+#include "gui/framework/common.hpp"
+#include "gui/framework/style/style.hpp"
 #include <unordered_map>
 
 // Native adaptations of transitions.dev: checkbox-check, magnetic-slider,

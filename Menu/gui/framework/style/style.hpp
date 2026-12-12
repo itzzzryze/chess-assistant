@@ -1,6 +1,6 @@
 #pragma once
 
-#include "imgui.h"
+#include "gui/framework/common.hpp"
 
 namespace style
 {

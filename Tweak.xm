@@ -910,7 +910,11 @@ static NSString *ecoName(void) {
 
 static motion::Settings readSettings() {
     motion::Settings s;
-    s.accent=int([NSUserDefaults.standardUserDefaults integerForKey:@"ChessAssist_MenuAccent"]);
+    auto prefs=NSUserDefaults.standardUserDefaults;
+    NSArray *rgb=[prefs arrayForKey:@"ChessAssist_MenuRGB"];
+    if (rgb.count==3) for (int i=0;i<3;i++) s.accent[i]=[rgb[i] floatValue];
+    s.search=[prefs boolForKey:@"ChessAssist_MenuSearch"];
+    if ([prefs objectForKey:@"ChessAssist_MenuScale"]) s.scale=int([prefs integerForKey:@"ChessAssist_MenuScale"]);
     s.reduceMotion=[NSUserDefaults.standardUserDefaults boolForKey:@"ChessAssist_MenuReduceMotion"];
     s.enabled=gEnabled;
     s.maia=gUseMaia;
@@ -936,7 +940,9 @@ static NSString *menuAction(motion::Action action, motion::Settings& s) {
     using motion::Action;
     switch (action) {
         case Action::Appearance:
-            [NSUserDefaults.standardUserDefaults setInteger:s.accent forKey:@"ChessAssist_MenuAccent"];
+            [NSUserDefaults.standardUserDefaults setObject:@[@(s.accent[0]),@(s.accent[1]),@(s.accent[2])] forKey:@"ChessAssist_MenuRGB"];
+            [NSUserDefaults.standardUserDefaults setBool:s.search forKey:@"ChessAssist_MenuSearch"];
+            [NSUserDefaults.standardUserDefaults setInteger:s.scale forKey:@"ChessAssist_MenuScale"];
             [NSUserDefaults.standardUserDefaults setBool:s.reduceMotion forKey:@"ChessAssist_MenuReduceMotion"];
             return nil;
         case Action::Review:

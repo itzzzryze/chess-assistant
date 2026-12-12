@@ -10,16 +10,16 @@ TWEAK_NAME = Chess
 Chess_FILES      = Tweak.xm GameReview.mm engine.mm StockfishBridge.cpp maia.mm
 Chess_FILES      += AutoPlay/AutoPlayer.mm AutoPlay/BoardInput.mm AutoPlay/Options.mm AutoPlay/PlayerClock.mm
 Chess_FILES      += AutoPlay/NewGameQueue.mm AutoPlay/PromotionPicker.mm AutoPlay/BoardHUD.mm AutoPlay/ResultReader.mm
-Chess_FILES      += Menu/Motion.mm Menu/Widgets.mm Menu/Pages.mm Menu/imgui/imgui_impl_metal.mm
+Chess_FILES      += Menu/Motion.mm Menu/gui/gui.cpp $(wildcard Menu/gui/framework/*/*.cpp) Menu/Pages.mm Menu/imgui/imgui_impl_metal.mm
 Chess_FILES      += Menu/imgui/imgui.cpp Menu/imgui/imgui_widgets.cpp Menu/imgui/imgui_draw.cpp Menu/imgui/imgui_tables.cpp
 Chess_FRAMEWORKS = Metal MetalKit UIKit Foundation QuartzCore Vision CoreML JavaScriptCore SafariServices
 Chess_LIBRARIES  = substrate
-Chess_CFLAGS     = -fobjc-arc -Wno-deprecated-declarations -Isf/src -IMenu/imgui -std=c++17
+Chess_CFLAGS     = -fobjc-arc -Wno-deprecated-declarations -Isf/src -IMenu -IMenu/imgui -std=c++17
 StockfishBridge.cpp_CFLAGS = -DUSE_PTHREADS -DIS_64BIT -DUSE_POPCNT -DUSE_NEON=8
 Chess_LDFLAGS    = -Lsf/src -lstockfish -lc++
 
 # Separate from the host application's fonts and system font registrations.
-MENU_FONT_DIR ?= Menu/fonts
+MENU_FONT_DIR ?= $(if $(wildcard Menu/local-fonts/tahoma.ttf),Menu/local-fonts,Menu/fonts)
 Chess_LDFLAGS    += -Wl,-sectcreate,__TEXT,__ch_regular,$(MENU_FONT_DIR)/tahoma.ttf \
                     -Wl,-sectcreate,__TEXT,__ch_bold,$(MENU_FONT_DIR)/tahomabd.ttf
 Menu/imgui/imgui_impl_metal.mm_CFLAGS = -DMetalBuffer=CHMenuBuffer -DMetalTexture=CHMenuTexture \

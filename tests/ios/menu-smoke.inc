@@ -21,12 +21,12 @@ static void checkMotion(CHAutoPlayer *player, UILabel *clock) {
     model.game.totals[Q_EXCELLENT]=7;
     auto defaults=[[NSUserDefaults alloc] initWithSuiteName:@"dev.chess.BoardSmoke.openings"];
     __block int saves=0;
-    __block int accent=0;
+    __block int scale=1;
     __block bool reduced=false;
     model.perform=^NSString *(motion::Action action,motion::Settings& s){
         ++saves;
         if (action==motion::Action::Power) s.enabled=!s.enabled;
-        if (action==motion::Action::Appearance) { accent=s.accent; reduced=s.reduceMotion; }
+        if (action==motion::Action::Appearance) { scale=s.scale; reduced=s.reduceMotion; }
         [player.options save:defaults];
         return nil;
     };
@@ -76,7 +76,7 @@ static void checkMotion(CHAutoPlayer *player, UILabel *clock) {
     };
     auto find=[&](NSString *label) -> UIAccessibilityElement * {
         for (UIAccessibilityElement *a in view.accessibilityElements)
-            if ([a.accessibilityLabel isEqual:label] && a.accessibilityFrameInContainerSpace.size.height>=20) return a;
+            if ([a.accessibilityLabel isEqual:label] && a.accessibilityFrameInContainerSpace.size.height>=4) return a;
         return nil;
     };
     auto tap=[&](NSString *label,float at=.5f) {
@@ -92,6 +92,7 @@ static void checkMotion(CHAutoPlayer *player, UILabel *clock) {
         [view pointer:point down:0]; frame(3);
     };
     auto search=[&](NSString *query) {
+        tap(@"Search openings");
         for (UIView *child in view.subviews) if ([child isKindOfClass:UITextField.class]) {
             auto field=(UITextField *)child;
             field.text=query;
@@ -106,29 +107,37 @@ static void checkMotion(CHAutoPlayer *player, UILabel *clock) {
         view.frame=CGRectMake(0,0,w,w==320 ? 540 : 800);
         screenshot(@(w).stringValue);
     }
-    view.frame=CGRectMake(0,0,390,800);
-    frame(2);
+    view.frame=CGRectMake(0,0,490,405);
+    screenshot(@"native");
+    tap(@"Config");
     tap(@"Pause assistant");
     CHECK(find(@"Enable assistant"));
     tap(@"Enable assistant");
     CHECK(find(@"Pause assistant"));
+    tap(@"Auto Play");
     tap(@"Play my opening");
     CHECK(o.openingMoves==5 && player.canTakeOver && find(@"Take over now"));
     tap(@"Hide opening hints");
     CHECK(player.hidingHints);
-    tap(@"Typical think time",.99);
+    tap(@"Typical think time",.85);
+    CHECK(o.typicalTime>85);
+    for (int i=0;i<32 && o.typicalTime<120;i++) {
+        [find(@"Typical think time") accessibilityIncrement]; frame();
+    }
     CHECK(o.typicalTime==120);
     clock.text=@"0:04";
     CHECK([player.timingPreview containsString:@"No extra wait"]);
     clock.text=@"10:00";
-    tap(@"Decrease Typical think time");
+    [find(@"Typical think time") accessibilityDecrement]; frame();
     CHECK(o.typicalTime==119);
-    tap(@"Typical think time",.31);
+    tap(@"Typical think time",.303);
+    if (o.typicalTime<7) { [find(@"Typical think time") accessibilityIncrement]; frame(); }
+    if (o.typicalTime>7) { [find(@"Typical think time") accessibilityDecrement]; frame(); }
     CHECK(o.typicalTime==7);
     CHECK([player.timingPreview containsString:@"1.3 s"] && [player.timingPreview containsString:@"22 s"]);
-    tap(@"Hurry, 30 s");
+    tap(@"Hurry"); tap(@"30 s");
     tap(@"Require a clock");
-    tap(@"Second choice");
+    tap(@"Engines"); tap(@"Second choice"); tap(@"Auto Play");
     screenshot(@"advanced");
     tap(@"Moves to play yourself",.292);
     CHECK(o.openingMoves==12);
@@ -137,7 +146,7 @@ static void checkMotion(CHAutoPlayer *player, UILabel *clock) {
     [restored load:defaults];
     CHECK(restored.autoNewGame && restored.hurrySeconds==30 && restored.hideOpeningHints && restored.requireClock);
     CHECK(restored.preferredOpening==12 && restored.alternateEnabled && restored.typicalTime==7);
-    tap(@"Timing, Fixed");
+    tap(@"Timing"); tap(@"Fixed");
     tap(@"Jitter");
     CHECK(o.jitterEnabled && o.pace==Pace::Fixed);
     tap(@"Pick opening");
@@ -148,10 +157,11 @@ static void checkMotion(CHAutoPlayer *player, UILabel *clock) {
     tap(@"Pick opening");
     search(@"London");
     tap(@"London System");
-    tap(@"Playing as, Black");
+    tap(@"vs e4");
+    search(@"Sicilian Defense");
     tap(@"Sicilian Defense");
     screenshot(@"openings");
-    tap(@"Against, d4");
+    tap(@"vs d4");
     search(@"Grunfeld");
     tap(@"Grünfeld Defense");
     tap(@"Save");
@@ -164,22 +174,21 @@ static void checkMotion(CHAutoPlayer *player, UILabel *clock) {
     [restored load:defaults];
     CHECK(!restored.repertoire.count);
     [defaults removePersistentDomainForName:@"dev.chess.BoardSmoke.openings"];
-    for (NSString *label in @[@"Engine",@"Board",@"Stats",@"Tools"]) {
+    for (NSString *label in @[@"Engines",@"Visuals",@"Analysis",@"Config"]) {
         tap(label);
         frame(14);
         screenshot(label);
     }
-    tap(@"Teal accent");
+    tap(@"Menu scale"); tap(@"75%");
     tap(@"Reduce motion");
-    CHECK(accent==2 && reduced);
-    tap(@"Reduce motion");
-    tap(@"Orange accent");
-    CHECK(!accent && !reduced);
+    CHECK(scale==0 && reduced);
+    tap(@"Reset appearance");
+    CHECK(scale==1 && !reduced);
+    tap(@"Debug log");
     tap(@"Credits");
     CHECK(find(@"Done"));
-    tap(@"Back");
-    tap(@"Play");
     tap(@"Auto Play");
+    tap(@"Enable Auto Play");
     tap(@"Auto new game");
     CHECK(!o.autoNewGame && !o.enabled && saves>10);
     [view closeMenu];

@@ -4,10 +4,12 @@
 #import "../AutoPlay/BoardHUD.h"
 
 namespace motion {
-enum class Tab { Play, Engine, Board, Stats, Tools, Book, Log, Credits };
+enum class Tab { Play, Credits };
 enum class Action { Appearance, Save, Analysis, Opponent, Display, Quality, Power, Review, CopyFEN, CopyPGN, Preset };
 struct Settings {
-    int accent = 0;
+    float accent[4] = {240.f/255,110.f/255,30.f/255,1};
+    int scale = 1;
+    bool search = false;
     bool reduceMotion = false;
     bool enabled = true, maia = false, opponent = false, opponentMaia = false;
     bool percent = false, bar = true, labels = true, outline = true, colors = true, grades = true;

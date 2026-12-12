@@ -19,7 +19,7 @@ ImFont *loadFont(const char *section) {
     if (!data || !length) return nullptr;
     ImFontConfig cfg;
     cfg.FontDataOwnedByAtlas = false;
-    return ImGui::GetIO().Fonts->AddFontFromMemoryTTF(data,int(length),14,&cfg);
+    return ImGui::GetIO().Fonts->AddFontFromMemoryTTF(data,int(length),16,&cfg);
 }
 
 // Reuse the board's grade artwork, including its offline symbol fallback.
@@ -64,8 +64,8 @@ NSMutableArray *gradeTextures(id<MTLDevice> device) {
     CFTimeInterval _lastFrame;
     __weak UITouch *_finger;
     CGPoint _down, _last;
-    NSTimeInterval _eventTime;
-    BOOL _outside, _horizontal, _finished;
+    ImGuiWindow *_scrollWindow;
+    BOOL _outside, _scrolling, _finished;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame model:(const Model&)model tab:(Tab)tab {
@@ -83,9 +83,11 @@ NSMutableArray *gradeTextures(id<MTLDevice> device) {
         _queue=[device newCommandQueue];
         if (!_queue) return nil;
         _panel.model=model;
-        _panel.tab=tab;
+
         _panel.keyboard=[[UITextField alloc] initWithFrame:CGRectMake(0,0,1,1)];
         _panel.keyboard.delegate=self;
+        _panel.keyboard.text=@" ";
+        _panel.keyboard.isAccessibilityElement=NO;
         _panel.keyboard.autocorrectionType=UITextAutocorrectionTypeNo;
         _panel.keyboard.autocapitalizationType=UITextAutocapitalizationTypeNone;
         _panel.keyboard.returnKeyType=UIReturnKeyDone;
@@ -98,16 +100,16 @@ NSMutableArray *gradeTextures(id<MTLDevice> device) {
         ImGui_ImplMetal_Init(device);
         auto& io=ImGui::GetIO();
         io.IniFilename=io.LogFilename=nullptr;
-        io.ConfigWindowsMoveFromTitleBarOnly=true;
-        _panel.body=loadFont("__ch_regular");
-        _panel.bold=loadFont("__ch_bold");
-        if (!_panel.body || !_panel.bold) return nil;
-        io.FontDefault=_panel.body;
-        auto& s=ImGui::GetStyle();
-        s.WindowPadding=s.ItemSpacing={0,0};
-        s.WindowBorderSize=0;
-        s.AntiAliasedFill=true;
-        anim::states.clear();
+        fonts::body=loadFont("__ch_regular");
+        fonts::bold=loadFont("__ch_bold");
+        if (!fonts::body || !fonts::bold) return nil;
+        io.FontDefault=fonts::body;
+        gui::Reset(tab==Tab::Credits ? gui::Config : gui::Play);
+        style::ResetToDefault();
+        auto& s=_panel.model.settings;
+        if (s.scale<0 || s.scale>5) s.scale=1;
+        if (s.accent[0]!=style::accent.x || s.accent[1]!=style::accent.y || s.accent[2]!=style::accent.z)
+            style::ApplyAccent(s.accent);
         self.delegate=self;
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(interrupt)
             name:UIApplicationWillResignActiveNotification object:nil];
@@ -130,18 +132,39 @@ NSMutableArray *gradeTextures(id<MTLDevice> device) {
 }
 - (void)mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size {}
 - (void)searchChanged:(UITextField *)field {
-    _panel.search=field.text ?: @"";
-    _panel.resetScroll();
+    Scope scope(_context);
+    auto& io=ImGui::GetIO();
+    if (!field.text.length) {
+        io.AddKeyEvent(ImGuiKey_Backspace,true);
+        io.AddKeyEvent(ImGuiKey_Backspace,false);
+    } else {
+        NSString *text=[field.text hasPrefix:@" "] ? [field.text substringFromIndex:1] : field.text;
+        io.AddInputCharactersUTF8(text.UTF8String);
+    }
+    field.text=@" ";
 }
-- (BOOL)textFieldShouldReturn:(UITextField *)field { [field resignFirstResponder]; return YES; }
-- (void)closeMenu { _panel.close(); }
-- (BOOL)accessibilityPerformEscape { Scope scope(_context); _panel.back(); return YES; }
+- (BOOL)textFieldShouldReturn:(UITextField *)field {
+    Scope scope(_context);
+    ImGui::ClearActiveID();
+    [field resignFirstResponder];
+    return YES;
+}
+- (void)closeMenu {
+    gui::open=false;
+    [_panel.keyboard resignFirstResponder];
+}
+- (BOOL)accessibilityPerformEscape { [self closeMenu]; return YES; }
 - (BOOL)accessibilityScroll:(UIAccessibilityScrollDirection)direction {
     if (direction!=UIAccessibilityScrollDirectionUp && direction!=UIAccessibilityScrollDirectionDown) return NO;
-    float before=_panel.scroll;
-    _panel.scroll=ImClamp(before+_panel.content.GetHeight()*.7f*
-        (direction==UIAccessibilityScrollDirectionDown ? 1 : -1),0.f,_panel.limit);
-    return before!=_panel.scroll;
+    Scope scope(_context);
+    bool changed=false;
+    for (auto *w:_context->Windows) {
+        if (!w->Active || w->ScrollMax.y<=0 || !(w->Flags & ImGuiWindowFlags_ChildWindow)) continue;
+        float y=ImClamp(w->Scroll.y+w->InnerRect.GetHeight()*.7f*
+            (direction==UIAccessibilityScrollDirectionDown ? 1 : -1),0.f,w->ScrollMax.y);
+        if (y!=w->Scroll.y) { ImGui::SetScrollY(w,y); changed=true; }
+    }
+    return changed;
 }
 
 - (void)syncAccessibility {
@@ -181,59 +204,64 @@ NSMutableArray *gradeTextures(id<MTLDevice> device) {
     Scope scope(_context);
     auto& io=ImGui::GetIO();
     io.AddMouseSourceEvent(ImGuiMouseSource_TouchScreen);
-    io.AddMousePosEvent(p.x,p.y);
+    io.AddMousePosEvent(p.x/_panel.zoom,p.y/_panel.zoom);
     if (down>=0) io.AddMouseButtonEvent(0,down==1);
     if (!down) io.AddMousePosEvent(-FLT_MAX,-FLT_MAX);
 }
 
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    if (_finger || _panel.closing) return;
+    if (_finger || !gui::open) return;
+    Scope scope(_context);
     _finger=touches.anyObject;
-    _eventTime=_finger.timestamp;
     _down=_last=[_finger locationInView:self];
-    _outside=!_panel.bounds.Contains({float(_down.x),float(_down.y)});
-    _panel.scrolling=_horizontal=NO;
-    _panel.speed=0;
-    if (!_outside) [self pointer:_down down:1];
+    ImVec2 pos(_down.x/_panel.zoom,_down.y/_panel.zoom);
+    _outside=!gui::windowRect.Contains(pos) && !_context->OpenPopupStack.Size;
+    _scrolling=NO;
+    _scrollWindow=nullptr;
+    if (_outside) return;
+    for (auto *w:_context->Windows)
+        if (w->Active && w->ScrollMax.y>0 && (w->Flags & ImGuiWindowFlags_ChildWindow)
+            && w->InnerClipRect.Contains(pos) && !_context->OpenPopupStack.Size) _scrollWindow=w;
+    [self pointer:_down down:1];
 }
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     if (!_finger || ![touches containsObject:_finger] || _outside) return;
+    Scope scope(_context);
     CGPoint point=[_finger locationInView:self];
     CGFloat dx=fabs(point.x-_down.x), dy=fabs(point.y-_down.y);
-    if (!_horizontal && !_panel.scrolling && MAX(dx,dy)>6) {
-        _horizontal=dx>=dy;
-        if (!_horizontal && _panel.content.Contains({float(_down.x),float(_down.y)})) {
-            _panel.scrolling=true;
-            [self pointer:CGPointMake(-FLT_MAX,-FLT_MAX) down:0];
-            [_panel.keyboard resignFirstResponder];
+    if (_scrollWindow && !_scrolling && MAX(dx,dy)>5) {
+        if (dx>=dy) _scrollWindow=nullptr;
+        else {
+            _scrolling=YES;
+            ImGui::ClearActiveID();
+            [self pointer:_last down:0];
         }
     }
-    if (_panel.scrolling) {
-        float change=_last.y-point.y;
-        _panel.scroll=ImClamp(_panel.scroll+change,0.f,_panel.limit);
-        _panel.speed=ImClamp(change/float(MAX(.008,_finger.timestamp-_eventTime)),-2200.f,2200.f);
+    if (_scrolling) {
+        auto w=_scrollWindow;
+        float start=w->ScrollTarget.y==FLT_MAX ? w->Scroll.y : w->ScrollTarget.y;
+        ImGui::SetScrollY(w,ImClamp(start+float(_last.y-point.y)/_panel.zoom,0.f,w->ScrollMax.y));
     } else [self pointer:point down:-1];
-    _eventTime=_finger.timestamp;
     _last=point;
 }
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     if (!_finger || ![touches containsObject:_finger]) return;
     CGPoint point=[_finger locationInView:self];
     if (_outside) {
-        if (!_panel.bounds.Contains({float(point.x),float(point.y)})) {
-            if (_panel.keyboard.isFirstResponder) [_panel.keyboard resignFirstResponder];
+        if (!gui::windowRect.Contains({float(point.x/_panel.zoom),float(point.y/_panel.zoom)})) {
+            if (_panel.keyboard.isFirstResponder) [self textFieldShouldReturn:_panel.keyboard];
             else [self closeMenu];
         }
-    } else if (!_panel.scrolling) [self pointer:point down:0];
-    else if (_finger.timestamp-_eventTime>.08) _panel.speed=0;
+    } else if (!_scrolling) [self pointer:point down:0];
     _finger=nil;
-    _panel.scrolling=false;
+    _scrollWindow=nullptr;
 }
 - (void)interrupt {
-    if (_finger) [self pointer:CGPointMake(-FLT_MAX,-FLT_MAX) down:0];
+    Scope scope(_context);
+    ImGui::ClearActiveID();
+    if (_finger) [self pointer:_last down:0];
     _finger=nil;
-    _panel.speed=0;
-    _panel.scrolling=false;
+    _scrollWindow=nullptr;
     _lastFrame=0;
 }
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [self interrupt]; }
@@ -242,15 +270,24 @@ NSMutableArray *gradeTextures(id<MTLDevice> device) {
               area:(CGRect)area delta:(float)dt {
     Scope scope(_context);
     auto& io=ImGui::GetIO();
-    io.DisplaySize=ImVec2(self.bounds.size.width,self.bounds.size.height);
+    // Keep MenuMotion's logical coordinate system intact, including its font sizes.
+    // The Metal viewport and touch coordinates use inverse transforms.
+    float scale=.75f+_panel.model.settings.scale*.25f;
+    _panel.zoom=ImMin(1.f,ImMin((float(area.size.width)-6)/gui::menuSize.x,
+        (float(area.size.height)-6)/gui::menuSize.y)/ImMax(1.f,scale));
+    io.DisplaySize=ImVec2(self.bounds.size.width/_panel.zoom,self.bounds.size.height/_panel.zoom);
     id<MTLTexture> texture=pass.colorAttachments[0].texture;
     io.DisplayFramebufferScale=ImVec2(texture.width/io.DisplaySize.x,texture.height/io.DisplaySize.y);
     io.DeltaTime=dt;
     ImGui_ImplMetal_NewFrame(pass);
     ImGui::NewFrame();
-    if (_panel.tab==Tab::Stats && !_panel.badges) _panel.badges=gradeTextures(self.device);
+    if (gui::currentTab==gui::Analysis && !_panel.badges) _panel.badges=gradeTextures(self.device);
     _panel.render(area);
     ImGui::Render();
+    gui::AnimateDrawData();
+    if (gui::open && io.WantTextInput && self.window) {
+        if (!_panel.keyboard.isFirstResponder) [_panel.keyboard becomeFirstResponder];
+    } else if (_panel.keyboard.isFirstResponder) [_panel.keyboard resignFirstResponder];
     auto encoder=[cmd renderCommandEncoderWithDescriptor:pass];
     ImGui_ImplMetal_RenderDrawData(ImGui::GetDrawData(),cmd,encoder);
     [encoder endEncoding];
@@ -274,7 +311,7 @@ NSMutableArray *gradeTextures(id<MTLDevice> device) {
         _lastFrame=now;
         [cmd presentDrawable:drawable];
         [cmd commit];
-        if (_panel.closing && _panel.visibility==0) {
+        if (gui::hidden) {
             _finished=YES;
             self.paused=YES;
             dispatch_async(dispatch_get_main_queue(), ^{
