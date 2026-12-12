@@ -40,7 +40,7 @@ namespace ksd
 
         const ImVec2 pos = window->DC.CursorPos;
         const float boxWidth = ImMax(window->WorkRect.Max.x - pos.x, 16.f);
-        const ImRect bb(pos, pos + ImVec2(boxWidth, style::Scaled(kBoxHeight)));
+        const ImRect bb(pos, pos + ImVec2(boxWidth, style::Scaled(kBoxHeight+style::rowExtra)));
 
         ItemSize(bb);
         if (!ItemAdd(bb, id))
@@ -85,7 +85,7 @@ namespace ksd
             p = arrowCenter + ImRotate(p - arrowCenter, cosf(angle), sinf(angle));
         }
         bool hasChanged = false;
-        const float itemHeight = style::Scaled(kItemHeight);
+        const float itemHeight = style::Scaled(kItemHeight+style::rowExtra);
 
         const float height=itemHeight * itemCount + style::Scaled(4.f);
         const float top=bb.Max.y+height>gui::viewport.Max.y ? bb.Min.y-height : bb.Max.y;

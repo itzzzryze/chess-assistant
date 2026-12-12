@@ -265,6 +265,13 @@ static bool gridTest(Scenario s) { return s >= GridQueen && s <= IncompleteGrid;
 - (void)newGameTapped { ++_starts; }
 @end
 
+@interface ResultAction : UIAccessibilityElement
+@property(nonatomic) int attempts;
+@end
+@implementation ResultAction
+- (BOOL)accessibilityActivate { return ++_attempts>1; }
+@end
+
 @interface RenderedSheet : UIView
 @property(nonatomic) int taps;
 @property(nonatomic) CGPoint lastPoint;
@@ -596,6 +603,29 @@ static bool gridTest(Scenario s) { return s >= GridQueen && s <= IncompleteGrid;
     [queue pollAt:25 enabled:YES];
     CHECK(sheet.taps==1 && CGPointEqualToPoint(sheet.lastPoint,match.center));
     CHECK(sheet.lastPoint.x>width*.5 && sheet.lastPoint.y<500);
+    // Only the virtual action is accessible. OCR supplies the rest of the sheet.
+    UIView *host=[[UIView alloc] initWithFrame:sheet.bounds];
+    [sheet addSubview:host];
+    ResultAction *virtualAction=[[ResultAction alloc] initWithAccessibilityContainer:host];
+    virtualAction.accessibilityLabel=next.accessibilityLabel;
+    virtualAction.accessibilityFrameInContainerSpace=next.accessibilityFrameInContainerSpace;
+    virtualAction.accessibilityTraits=UIAccessibilityTraitButton;
+    sheet.accessibilityElements=@[virtualAction];
+    NSMutableArray *lines=[NSMutableArray array];
+    for (UIAccessibilityElement *item in @[title,review,rematch,next]) {
+        CHResultLine *line=[CHResultLine new];
+        line.text=item.accessibilityLabel;
+        line.frame=item.accessibilityFrameInContainerSpace;
+        [lines addObject:line];
+    }
+    queue.resultView=nil;
+    match=CHRenderedResult(self.window,lines,0);
+    CHECK(match.element==virtualAction && [match.outcome isEqual:@"LOSS"]);
+    queue.resultView=match.host;
+    queue.screenResult=match;
+    for (double t : {30.,33.,33.5,34.,36.}) [queue pollAt:t enabled:YES];
+    CHECK(virtualAction.attempts==2 && sheet.taps==1);
+    [host removeFromSuperview];
     [sheet addSubview:control];
     sheet.accessibilityElements = @[title,review,next,ad];
     CHECK(!CHAccessibleResult(self.window, 0));

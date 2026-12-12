@@ -37,6 +37,8 @@ namespace style
     inline ImVec4 titleText = ImColor(240, 240, 240);
 
     inline float scale = 1.f;
+    // Use spare vertical room for larger hit targets without widening text.
+    inline float rowExtra = 0.f;
 
     inline float textSize = 11.f;
     inline float titleSize = 10.f;

@@ -87,7 +87,7 @@ static CHScreenResult *resolve(UIWindow *window, CHScreenResult *result) {
     return result;
 }
 
-CHScreenResult *CHAccessibleResult(UIWindow *window, NSInteger player) {
+static NSArray<CHResultLine *> *accessibleLines(UIWindow *window) {
     if (window.hidden || window.alpha < .05) return nil;
     NSMutableArray *lines = [NSMutableArray array];
     NSMutableArray *stack = [NSMutableArray arrayWithObject:window];
@@ -130,7 +130,30 @@ CHScreenResult *CHAccessibleResult(UIWindow *window, NSInteger player) {
         }
         [lines addObject:line];
     }
-    return resolve(window, CHMatchResult(lines, window.bounds.size, player));
+    return lines;
+}
+
+CHScreenResult *CHAccessibleResult(UIWindow *window, NSInteger player) {
+    return resolve(window, CHMatchResult(accessibleLines(window), window.bounds.size, player));
+}
+
+CHScreenResult *CHRenderedResult(UIWindow *window, NSArray<CHResultLine *> *lines, NSInteger player) {
+    CHScreenResult *result=resolve(window,CHMatchResult(lines,window.bounds.size,player));
+    if (!result || [result.button isKindOfClass:UIControl.class]) return result;
+    // Some live sheets expose the timed action but not the outcome or
+    // Rematch label. Combine the recognized layout with that virtual button.
+    @try {
+        for (CHResultLine *line in accessibleLines(window)) {
+            if (!CGRectContainsPoint(line.frame,result.center) ||
+                ![CHNewGameTime(line.text) isEqual:result.time]) continue;
+            if (line.element.accessibilityTraits & UIAccessibilityTraitNotEnabled) return nil;
+            result.element=line.element;
+            if (line.element.accessibilityTraits & UIAccessibilityTraitButton) break;
+        }
+    } @catch (NSException *exception) {
+        return nil;
+    }
+    return result;
 }
 
 // In-memory, on-device OCR only. Capture the host window without the
@@ -142,8 +165,16 @@ void CHReadResultImage(UIWindow *window, NSInteger player, void (^done)(CHScreen
     format.scale = MIN(2., 900./size.width);
     format.opaque = YES;
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
-    UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *) {
+    NSTimeInterval captured=NSProcessInfo.processInfo.systemUptime;
+    UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
         [window drawViewHierarchyInRect:window.bounds afterScreenUpdates:NO];
+        // Vision can split "New 3+2 in 3 s" into two lines and report
+        // a second time control. Exclude our own overlay in the OCR copy.
+        for (UIView *v in window.subviews) {
+            if (![v.accessibilityIdentifier isEqual:@"AutoNewGameCancel"]) continue;
+            [UIColor.blackColor setFill];
+            [context fillRect:v.frame];
+        }
     }];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         @autoreleasepool {
@@ -169,7 +200,9 @@ void CHReadResultImage(UIWindow *window, NSInteger player, void (^done)(CHScreen
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive ||
                     !CGSizeEqualToSize(window.bounds.size, size)) { done(nil); return; }
-                done(resolve(window, CHMatchResult(lines, size, player)));
+                CHScreenResult *result=CHRenderedResult(window,lines,player);
+                result.readAt=captured;
+                done(result);
             });
         }
     });

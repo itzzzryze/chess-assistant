@@ -235,6 +235,8 @@ void gui::Render(void (*pageContents)(void*,int), void *context)
         const ImVec2 rawSize = ImGui::GetWindowSize();
         center = GetWindowPos() + rawSize*.5f;
         stacked = rawSize.x < 390;
+        style::rowExtra = stacked ? 0.f : ImClamp(floorf((rawSize.y-373.f)/24.f),0.f,7.f);
+        style::tabBarHeight = 15.f + style::rowExtra;
         ImDrawList* drawList = ImGui::GetWindowDrawList();
         const ImVec2 windowPos = ImGui::GetWindowPos();
         windowRect = ImRect(windowPos,windowPos+rawSize);

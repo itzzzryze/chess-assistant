@@ -3,7 +3,9 @@
 The existing floating button opens a Metal-backed Dear ImGui view. The window owns the panel for its visible lifetime. Opening the window pauses scheduled board input. Closing restores focus to the previous window and resumes the player. Game review still uses the platform browser and iOS supplies the keyboard, clipboard and accessibility services.
 
 - `Motion.mm` owns the Metal queue, context, touch input, keyboard and accessibility elements.
-- `gui/gui.cpp` draws the MenuMotion window, title, tab strip and transitions. The default logical size is 458 × 373, with a 10-unit bold title and 11-unit body. The iOS host fits that rectangle uniformly into the safe area and converts touches back into ImGui coordinates. Use Config to zoom the interface. Drag the header sideways to pan when zoomed in.
+- `gui/gui.cpp` draws the MenuMotion window, title, tab strip and transitions. The 458 × 373 desktop layout remains available in landscape. The portrait layout starts at 400 × 540 logical units when space permits. The 10-unit title and 11-unit body use the same typefaces. Extra vertical space increases tap targets. Narrow layouts stack the columns and wrap the tabs.
+- `Geometry.h` fits the surface to the safe area before ImGui lays out the frame. The Metal viewport and touch coordinates use inverse transforms. Resize with either side or the bottom, and drag the title to move the window.
+- `Preferences.h` tracks both orientations and a separate global snapshot of applied settings. Opening drafts are kept out of the snapshot.
 - `gui/framework` contains the original controls, layout and animation code. The iOS bridge records widget rectangles for accessibility and automated interaction tests.
 - `Pages.mm` presents game, engine, display, repertoire and tool settings. `Tweak.xm` supplies live game data and applies changes through the same preference keys and engine callbacks.
 - The opening picker edits a draft. Save writes both sides together. Switching tabs keeps the draft until you save, cancel or close the menu.

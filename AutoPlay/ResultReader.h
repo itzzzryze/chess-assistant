@@ -19,5 +19,6 @@
 @end
 
 CHScreenResult *CHMatchResult(NSArray<CHResultLine *> *lines, CGSize size, NSInteger player);
+CHScreenResult *CHRenderedResult(UIWindow *window, NSArray<CHResultLine *> *lines, NSInteger player);
 CHScreenResult *CHAccessibleResult(UIWindow *window, NSInteger player);
 void CHReadResultImage(UIWindow *window, NSInteger player, void (^done)(CHScreenResult *result));

@@ -49,7 +49,7 @@ bool button(NSString *label, bool enabled=true, int column=-1) {
     float width=GetContentRegionAvail().x;
     if (column==0) width=(width-GetStyle().ItemSpacing.x)*.5f;
     BeginDisabled(!enabled);
-    bool pressed=ksd::Button(label.UTF8String,{width,style::Scaled(16)});
+    bool pressed=ksd::Button(label.UTF8String,{width,style::Scaled(16+style::rowExtra)});
     EndDisabled();
     return pressed;
 }
@@ -370,14 +370,15 @@ void Panel::tools() {
     }
     ksd::EndGroupBox();
     ksd::BeginColumnBox("Assistant");
+    bool pending=draft && ![draft isEqual:model.player.options.repertoire ?: @{}];
     if (button(@"Save global config")) {
-        if (draft && ![draft isEqual:model.player.options.repertoire ?: @{}])
-            notify(@"Save or cancel your opening edits first");
+        if (pending)
+            notify(@"Save or cancel opening edits first");
         else act(Action::SaveGlobal);
     }
     if (button(@"Load global config")) {
-        if (draft && ![draft isEqual:model.player.options.repertoire ?: @{}])
-            notify(@"Save or cancel your opening edits first");
+        if (pending)
+            notify(@"Save or cancel opening edits first");
         else {
             act(Action::RestoreGlobal);
             draft=nil;

@@ -63,7 +63,7 @@ namespace ksd
         }
 
         int& rowIndex = listRowStack.back();
-        const float rowHeight = style::Scaled(kRowHeight);
+        const float rowHeight = style::Scaled(kRowHeight+style::rowExtra);
         const float rowWidth = window->WorkRect.Max.x - window->WorkRect.Min.x;
 
         const ImGuiID id = window->GetID(label);
@@ -184,7 +184,7 @@ namespace ksd
         ImGuiWindow* window = GetCurrentWindow();
         if (!window->SkipItems)
         {
-            const float rowHeight = style::Scaled(kRowHeight);
+            const float rowHeight = style::Scaled(kRowHeight+style::rowExtra);
             const float left = window->WorkRect.Min.x;
             const float right = window->WorkRect.Max.x;
             const float bottom = window->InnerRect.Max.y;

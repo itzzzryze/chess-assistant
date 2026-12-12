@@ -9,7 +9,7 @@ Live move suggestions and game recording run on-device. Tapping **Game review** 
 
 ## MenuMotion
 
-Tap the floating button to open the [MenuMotion window](Menu/README.md). Drag the title to move it, pull the lower-right corner to resize it, and swipe inside a list to scroll. Tap × or outside the window to close it. Drag the floating button to reposition it or long-press it to pause the assistant.
+Tap the floating button to open the [MenuMotion window](Menu/README.md). Drag the title to move it, drag either side or a bottom corner to resize it, and swipe inside a list to scroll. The menu remembers its size and position separately for portrait and landscape. Tap × or outside the window to close it. Drag the floating button to reposition it or long-press it to pause the assistant.
 
 | Tab | Controls |
 | --- | --- |
@@ -19,6 +19,12 @@ Tap the floating button to open the [MenuMotion window](Menu/README.md). Drag th
 | Visuals | Arrows, evaluation bar, labels and button opacity |
 | Analysis | Move grades, accuracy, opening name, game review and copying a position or game |
 | Config | Pause or resume, preferred settings, scale, color picker, search, Reduce Motion, logs and credits |
+
+### Save a configuration
+
+Use **Config → Save global config** to take a snapshot of all applied assistant settings on this device, including the opening repertoire, engine choices, Auto Play, display settings and both window layouts. Save or cancel pending opening edits first. Changes still autosave as you make them. **Load global config** restores the snapshot, including the assistant and Auto Play switches. Saving again replaces the snapshot.
+
+**Menu scale** adjusts text and controls together. At larger zoom levels swipe vertically to reach the second group of controls. **Reset appearance** restores both window layouts, colors and zoom without changing your game settings.
 
 ## Auto Play for practice
 
@@ -64,7 +70,7 @@ The configured engine rating modestly adjusts familiar openings and the length o
 
 Open **♟** and enable **Auto new game** to queue another game at the time control shown on the result screen. It defaults to off and works with Auto Play off. For example, **Neue 3 + 2** queues another 3+2 game. Tap **Cancel** during the three-second countdown to stay on the result screen.
 
-Keep the assistant active in the foreground. It uses the app’s own **New game** button on the standard and ad-supported live result screens, including games canceled before the first move. It also recognizes the English and German layouts with a timed button alongside **Rematch** or below an aborted-game heading. If a sheet rebuilds its button or the app loses focus, the countdown restarts from three seconds once the button is ready. Tapping **Cancel** stays on that result. Each result gets at most one activation attempt. The **Debug Log** records queue status under **Auto new game**.
+Keep the assistant active in the foreground. It uses the app’s own **New game** button on the standard and ad-supported live result screens, including games canceled before the first move. It also recognizes the English and German layouts with a timed button alongside **Rematch** or below an aborted-game heading. If the app loses focus or the time control changes, the countdown restarts once the button is ready. A rendered button can be rebuilt in place without restarting the countdown if the same result and control are still visible. Tapping **Cancel** stays on that result. If a control is temporarily unavailable the assistant checks twice more. Once it sends an action it stops retrying. The **Debug Log** records queue status under **Auto new game**.
 
 ### Staying in control
 

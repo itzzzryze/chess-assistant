@@ -29,7 +29,7 @@ namespace ksd
 
         const float boxSize = style::Scaled(kBoxSize);
         const float labelGap = style::Scaled(kLabelGap);
-        const float rowHeight = ImMax(boxSize, labelSize.y);
+        const float rowHeight = ImMax(boxSize, labelSize.y)+style::rowExtra;
 
         const ImVec2 pos = window->DC.CursorPos;
         const ImRect bb(pos, pos + ImVec2(boxSize + labelGap + labelSize.x, rowHeight));

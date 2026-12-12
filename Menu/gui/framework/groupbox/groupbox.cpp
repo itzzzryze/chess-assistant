@@ -43,7 +43,7 @@ namespace ksd
         }
 
         PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(style::Scaled(kPadX), style::Scaled(kPadY)));
-        PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(style::Scaled(kItemSpacing.x), style::Scaled(kItemSpacing.y)));
+        PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(style::Scaled(kItemSpacing.x), style::Scaled(kItemSpacing.y+style::rowExtra*.5f)));
 
         const bool isOpen = BeginChild(label, size, childFlags, ImGuiWindowFlags_NoScrollbar);
 
