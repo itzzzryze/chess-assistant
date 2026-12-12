@@ -15,15 +15,20 @@ struct Geometry {
         CGRect area=CGRectInset(safe,4,4);
         double w=area.size.width, h=area.size.height;
         CGRect saved=settings.layout[portrait];
+        CGRect frame;
         if (CGRectIsEmpty(saved)) {
+            // Center directly in points. A fraction round trip before ceil()
+            // can otherwise push an integer edge one point to the right.
             double width=std::min(w,portrait ? 460. : 458.);
             double height=std::min(h,portrait ? width*1.35 : 373.);
-            saved=CGRectMake((1-width/w)/2,(1-height/h)/2,width/w,height/h);
+            frame=CGRectMake(area.origin.x+(w-width)*.5,area.origin.y+(h-height)*.5,width,height);
+        } else {
+            double width=std::clamp(saved.size.width,.70,1.)*w;
+            double height=std::clamp(saved.size.height,std::min(1.,260./h),1.)*h;
+            frame=CGRectMake(area.origin.x+std::clamp(saved.origin.x*w,0.,std::max(0.,w-width)),
+                             area.origin.y+std::clamp(saved.origin.y*h,0.,std::max(0.,h-height)),width,height);
         }
-        double width=std::clamp(saved.size.width,.70,1.)*w;
-        double height=std::clamp(saved.size.height,std::min(1.,260./h),1.)*h;
-        CGRect frame=CGRectMake(area.origin.x+std::clamp(saved.origin.x*w,0.,std::max(0.,w-width)),
-                                area.origin.y+std::clamp(saved.origin.y*h,0.,std::max(0.,h-height)),width,height);
+        double width=frame.size.width,height=frame.size.height;
         // Scale the complete surface once. Never stretch the glyphs on one axis.
         double scale=.75+.25*std::clamp(settings.scale,0,5);
         double density=std::min({width*scale/(portrait ? 400. : 458.),width/220.,height/300.});

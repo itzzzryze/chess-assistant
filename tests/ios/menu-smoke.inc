@@ -165,6 +165,7 @@ static void checkMotion(CHAutoPlayer *player, UILabel *clock) {
     view.frame=CGRectMake(0,0,490,405);
     screenshot(@"native");
     CHECK(gui::windowRect.Min.x==16 && gui::windowRect.Min.y==16);
+    CHECK(gui::windowRect.GetWidth()==458 && gui::windowRect.GetHeight()==373);
     CHECK(find(@"Enable Auto Play").accessibilityFrameInContainerSpace.size.height==11);
     tap(@"Config");
     tap(@"Pause assistant");
