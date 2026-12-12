@@ -109,8 +109,10 @@ static bool gridTest(Scenario s) { return s >= GridQueen && s <= IncompleteGrid;
 @interface TestFinger : UITouch
 @property(nonatomic, weak) UIView *owner;
 @property(nonatomic) UITouchPhase current;
+@property(nonatomic) CGPoint point;
 @end
 @implementation TestFinger
+- (CGPoint)locationInView:(UIView *)view { return _point; }
 - (UIView *)view { return _owner; }
 - (UITouchPhase)phase { return _current; }
 @end
@@ -261,6 +263,18 @@ static bool gridTest(Scenario s) { return s >= GridQueen && s <= IncompleteGrid;
 @end
 @implementation CHLiveGameOverView
 - (void)newGameTapped { ++_starts; }
+@end
+
+@interface RenderedSheet : UIView
+@property(nonatomic) int taps;
+@property(nonatomic) CGPoint lastPoint;
+@end
+@implementation RenderedSheet
+- (void)touchesBegan:(NSSet *)touches withEvent:(UIEvent *)event {}
+- (void)touchesEnded:(NSSet *)touches withEvent:(UIEvent *)event {
+    _lastPoint=[touches.anyObject locationInView:self];
+    ++_taps;
+}
 @end
 
 @interface TestDelegate : UIResponder <UIApplicationDelegate>
@@ -516,7 +530,7 @@ static bool gridTest(Scenario s) { return s >= GridQueen && s <= IncompleteGrid;
 }
 - (void)checkRenderedResult {
     // Reproduce the one-minute result without a native result class or UILabels.
-    UIView *sheet = [[UIView alloc] initWithFrame:self.window.bounds];
+    auto sheet = [[RenderedSheet alloc] initWithFrame:self.window.bounds];
     [self.window.rootViewController.view addSubview:sheet];
     CGFloat width = sheet.bounds.size.width;
     auto label = ^UIAccessibilityElement *(NSString *text, CGFloat x, CGFloat y, CGFloat w) {
@@ -554,6 +568,35 @@ static bool gridTest(Scenario s) { return s >= GridQueen && s <= IncompleteGrid;
     title.accessibilityLabel = @"Schwarz gewinnt";
     CHECK([CHAccessibleResult(self.window, 0).outcome isEqual:@"LOSS"]);
     CHECK([CHAccessibleResult(self.window, 1).outcome isEqual:@"WIN"]);
+    // Completed game with a touch-up animation and a separate primary action.
+    next.accessibilityLabel=@"Neue 3 + 2";
+    __block int primary=0;
+    [control addAction:[UIAction actionWithHandler:^(UIAction *) { ++primary; }]
+        forControlEvents:UIControlEventPrimaryActionTriggered];
+    queue.resultView=nil;
+    match=CHAccessibleResult(self.window,0);
+    queue.resultView=match.host;
+    queue.screenResult=match;
+    [queue pollAt:10 enabled:YES];
+    [queue pollAt:13 enabled:YES];
+    [queue pollAt:15 enabled:YES];
+    CHECK(primary==1 && queued==1);
+    // A rendered row has one hit view for both actions. It must receive
+    // the actual New Game coordinate even after a button view is rebuilt.
+    queue.resultView=nil;
+    match=CHAccessibleResult(self.window,0);
+    queue.resultView=match.host;
+    queue.screenResult=match;
+    [queue pollAt:20 enabled:YES];
+    [control removeFromSuperview];
+    match=CHAccessibleResult(self.window,0);
+    match.element=nil; // OCR path
+    queue.screenResult=match;
+    [queue pollAt:23 enabled:YES];
+    [queue pollAt:25 enabled:YES];
+    CHECK(sheet.taps==1 && CGPointEqualToPoint(sheet.lastPoint,match.center));
+    CHECK(sheet.lastPoint.x>width*.5 && sheet.lastPoint.y<500);
+    [sheet addSubview:control];
     sheet.accessibilityElements = @[title,review,next,ad];
     CHECK(!CHAccessibleResult(self.window, 0));
     title.accessibilityLabel = @"Spiel abgebrochen";

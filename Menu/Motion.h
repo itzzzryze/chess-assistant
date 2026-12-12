@@ -5,10 +5,11 @@
 
 namespace motion {
 enum class Tab { Play, Credits };
-enum class Action { Appearance, Save, Analysis, Opponent, Display, Quality, Power, Review, CopyFEN, CopyPGN, Preset };
+enum class Action { Appearance, SaveGlobal, RestoreGlobal, Save, Analysis, Opponent, Display, Quality, Power, Review, CopyFEN, CopyPGN, Preset };
 struct Settings {
     float accent[4] = {240.f/255,110.f/255,30.f/255,1};
     int scale = 1;
+    CGRect layout[2]{};
     bool search = false;
     bool reduceMotion = false;
     bool enabled = true, maia = false, opponent = false, opponentMaia = false;

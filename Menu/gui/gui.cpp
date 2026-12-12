@@ -192,7 +192,7 @@ void gui::GoTo(int tab)
 void gui::Reset(int tab)
 {
     currentTab = tab;
-    open = centerWindow = true;
+    open = true;
     target = hidden = false;
     from = visibility = 0;
     pageStart = -1.;
@@ -222,46 +222,26 @@ void gui::Render(void (*pageContents)(void*,int), void *context)
 
     ApplyBaseStyle();
 
-    const ImVec2 scaledSize(style::Scaled(menuSize.x), style::Scaled(menuSize.y));
-
-    if (centerWindow) {
-        SetNextWindowSize(scaledSize, ImGuiCond_Always);
-        SetNextWindowPos(viewportCenter - scaledSize * .5f, ImGuiCond_Always);
-        centerWindow = false;
-    }
-
-    ImGui::SetNextWindowSizeConstraints(
-        ImVec2(style::Scaled(menuMinSize.x), style::Scaled(menuMinSize.y)),
-        ImMax(scaledSize,viewport.GetSize()));
-
+    // Resolve geometry before Begin computes clipping and child hit regions.
+    SetNextWindowPos(surface.Min, ImGuiCond_Always);
+    SetNextWindowSize(surface.GetSize(), ImGuiCond_Always);
     const ImGuiWindowFlags windowFlags = ImGuiWindowFlags_NoTitleBar
-        | ImGuiWindowFlags_NoCollapse
-        | ImGuiWindowFlags_NoScrollbar
-        | ImGuiWindowFlags_NoScrollWithMouse
+        | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize
+        | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse
         | (open ? 0 : ImGuiWindowFlags_NoInputs);
-
     if (ImGui::Begin("###ChessAssistant", &open, windowFlags))
     {
         ImGui::PushFont(fonts::body, style::Scaled(style::textSize));
-
-        ImVec2 rawPos = ImGui::GetWindowPos();
         const ImVec2 rawSize = ImGui::GetWindowSize();
-        // Keep the title reachable after dragging or resizing. A zoomed window
-        // can still be panned all the way to either edge using its header.
-        if (viewport.GetWidth() > 0) {
-            const ImVec2 limit = viewport.Max - rawSize;
-            rawPos = ImClamp(rawPos, ImMin(viewport.Min, limit), ImMax(viewport.Min, limit));
-        }
-        center = ImVec2(rawPos.x + rawSize.x * .5f, rawPos.y + rawSize.y * .5f);
-        ImGui::SetWindowPos(ImVec2(IM_TRUNC(rawPos.x), IM_TRUNC(rawPos.y)));
-        ImGui::SetWindowSize(ImVec2(IM_TRUNC(rawSize.x), IM_TRUNC(rawSize.y)));
-
+        center = GetWindowPos() + rawSize*.5f;
+        stacked = rawSize.x < 390;
         ImDrawList* drawList = ImGui::GetWindowDrawList();
         const ImVec2 windowPos = ImGui::GetWindowPos();
         windowRect = ImRect(windowPos,windowPos+rawSize);
         const float windowWidth = ImGui::GetWindowWidth();
         const float titleHeight = style::Scaled(style::titleBarHeight);
-        const float tabHeight = style::Scaled(style::tabBarHeight);
+        const bool wrapTabs=windowWidth<310;
+        const float tabHeight = style::Scaled(style::tabBarHeight)*(wrapTabs ? 2 : 1);
         const float tabRowBottom = windowPos.y + titleHeight + tabHeight;
 
         drawList->AddRectFilled(
@@ -284,7 +264,7 @@ void gui::Render(void (*pageContents)(void*,int), void *context)
 
         if (ksd::searchEnabled)
         {
-            const float searchWidth = style::Scaled(110.f);
+            const float searchWidth = ImMin(style::Scaled(110.f),windowWidth-133.f);
             ImGui::SetCursorPos(ImVec2(
                 windowWidth - style::Scaled(kTabRowInset) - closeWidth - searchWidth,
                 style::Scaled(2.f)));
@@ -336,7 +316,8 @@ void gui::Render(void (*pageContents)(void*,int), void *context)
         ImGui::SetCursorPos(ImVec2(style::Scaled(kTabRowInset), titleHeight));
         for (int index = 0; index < Tab_Count; index++)
         {
-            if (index > 0)
+            if (wrapTabs && index==3) SetCursorPos(ImVec2(style::Scaled(kTabRowInset),titleHeight+tabHeight*.5f));
+            else if (index > 0)
             {
                 ImGui::SameLine(0.f, 0.f);
             }
@@ -356,6 +337,8 @@ void gui::Render(void (*pageContents)(void*,int), void *context)
 
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
             ImVec2(style::Scaled(kPagePadding), style::Scaled(kPagePadding)));
+        // A scrolled column must never carry its offset into a different tab.
+        ImGui::PushID(currentTab + (stacked ? Tab_Count : 0));
         const bool isPageVisible = ImGui::BeginChild(
             "##content", pageSize, ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar);
         ImGui::PopStyleVar();
@@ -367,6 +350,7 @@ void gui::Render(void (*pageContents)(void*,int), void *context)
             pageContents(context,currentTab);
         }
         ImGui::EndChild();
+        ImGui::PopID();
 
         ImGui::PopFont();
     }

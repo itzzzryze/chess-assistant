@@ -40,6 +40,7 @@ namespace ksd
     static const float kIndentStep = 8.f;
 
     static ImVec2 pageAvail;
+    static float columnBottom;
     static float currentColumnWidth = 0.f;
     static int pageFrame = -1;
     static ImGuiID pageWindowId = 0;
@@ -55,12 +56,13 @@ namespace ksd
             pageWindowId = window->ID;
             pageAvail = GetContentRegionAvail();
         }
-        else
+        else if (!gui::stacked)
         {
             SameLine();
         }
 
-        if (widthRatio > 0.f)
+        if (gui::stacked) currentColumnWidth = pageAvail.x;
+        else if (widthRatio > 0.f)
         {
             currentColumnWidth = (pageAvail.x - GetStyle().ItemSpacing.x) * widthRatio;
         }
@@ -69,6 +71,7 @@ namespace ksd
             currentColumnWidth = window->WorkRect.Max.x - window->DC.CursorPos.x;
         }
 
+        columnBottom = GetCursorScreenPos().y + ImMax(340.f, (pageAvail.y-GetStyle().ItemSpacing.y)*.5f);
         BeginGroup();
     }
 
@@ -84,6 +87,10 @@ namespace ksd
 
     float ColumnBoxHeight(float heightRatio)
     {
+        if (gui::stacked) {
+            if (heightRatio <= 0.f) return columnBottom-GetCursorScreenPos().y;
+            return (ImMax(340.f,(pageAvail.y-GetStyle().ItemSpacing.y)*.5f)-GetStyle().ItemSpacing.y)*heightRatio;
+        }
         if (heightRatio <= 0.f)
         {
             return GetContentRegionAvail().y;

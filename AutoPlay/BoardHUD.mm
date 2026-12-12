@@ -95,6 +95,8 @@ UIView *CHFindResultDialog(UIWindow *window, NSInteger player) {
         UIView *v = stack.lastObject;
         [stack removeLastObject];
         if (v.hidden || v.alpha < .05) continue;
+        // Our own "New 3+2 in 3 s" overlay is not a game action.
+        if ([v.accessibilityIdentifier isEqual:@"AutoNewGameCancel"]) continue;
         BOOL host = CHIsGameResultHost(v) ||
                     ([v respondsToSelector:@selector(headerTitleLabel)] &&
                      [v respondsToSelector:NSSelectorFromString(@"createNewGameButton")]);
@@ -107,9 +109,7 @@ UIView *CHFindResultDialog(UIWindow *window, NSInteger player) {
         if (!key.length || !CGRectIntersectsRect(window.bounds, [v convertRect:v.bounds toView:window])) continue;
         if ([key isEqual:@"revanche"] || [key isEqual:@"rematch"] ||
             [key isEqual:@"partieanalyse"] || [key isEqual:@"gamereview"]) action = v;
-        if (([key hasPrefix:@"neue"] || [key hasPrefix:@"new"]) &&
-            [text rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet].location != NSNotFound)
-            timed = v;
+        if (CHNewGameTime(text)) timed = v;
         if (!heading && !(v.accessibilityTraits & UIAccessibilityTraitButton) &&
             ![v isKindOfClass:UIControl.class] && ![v.superview isKindOfClass:UIControl.class]) {
             NSString *title = CHOutcomeTitle(text, player);

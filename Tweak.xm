@@ -6,7 +6,7 @@
 #import <dlfcn.h>
 #import <malloc/malloc.h>
 #import "engine.h"
-#import "Menu/Motion.h"
+#import "Menu/Preferences.h"
 #import "AutoPlay/NewGameQueue.h"
 #import "AutoPlay/ResultReader.h"
 #import "AutoPlay/BoardHUD.h"
@@ -910,12 +910,7 @@ static NSString *ecoName(void) {
 
 static motion::Settings readSettings() {
     motion::Settings s;
-    auto prefs=NSUserDefaults.standardUserDefaults;
-    NSArray *rgb=[prefs arrayForKey:@"ChessAssist_MenuRGB"];
-    if (rgb.count==3) for (int i=0;i<3;i++) s.accent[i]=[rgb[i] floatValue];
-    s.search=[prefs boolForKey:@"ChessAssist_MenuSearch"];
-    if ([prefs objectForKey:@"ChessAssist_MenuScale"]) s.scale=int([prefs integerForKey:@"ChessAssist_MenuScale"]);
-    s.reduceMotion=[NSUserDefaults.standardUserDefaults boolForKey:@"ChessAssist_MenuReduceMotion"];
+    motion::loadAppearance(NSUserDefaults.standardUserDefaults,s);
     s.enabled=gEnabled;
     s.maia=gUseMaia;
     s.elo=int(gElo);
@@ -940,11 +935,34 @@ static NSString *menuAction(motion::Action action, motion::Settings& s) {
     using motion::Action;
     switch (action) {
         case Action::Appearance:
-            [NSUserDefaults.standardUserDefaults setObject:@[@(s.accent[0]),@(s.accent[1]),@(s.accent[2])] forKey:@"ChessAssist_MenuRGB"];
-            [NSUserDefaults.standardUserDefaults setBool:s.search forKey:@"ChessAssist_MenuSearch"];
-            [NSUserDefaults.standardUserDefaults setInteger:s.scale forKey:@"ChessAssist_MenuScale"];
-            [NSUserDefaults.standardUserDefaults setBool:s.reduceMotion forKey:@"ChessAssist_MenuReduceMotion"];
+            motion::storeAppearance(NSUserDefaults.standardUserDefaults,s);
             return nil;
+        case Action::SaveGlobal:
+            motion::storeAppearance(NSUserDefaults.standardUserDefaults,s);
+            savePrefs();
+            motion::saveGlobal(NSUserDefaults.standardUserDefaults);
+            return @"Global config saved";
+        case Action::RestoreGlobal: {
+            if (!motion::restoreGlobal(NSUserDefaults.standardUserDefaults)) return @"Save a config first";
+            BOOL previous=gEnabled;
+            loadPrefs();
+            s=readSettings();
+            if (gUseMaia) ensureMaiaLoaded();
+            if (!s.grades) resetAccuracy();
+            [gAutoPlayer openingChanged];
+            if (previous!=gEnabled) {
+                gEnabled=previous;
+                toggleAssistant();
+            } else {
+                ++gOpponentRequest;
+                refreshAutoPlay();
+            }
+            redrawArrows();
+            updateEvalBar();
+            updateFloatBtn();
+            savePrefs();
+            return @"Global config loaded";
+        }
         case Action::Review:
             PresentGameReview(gMenuWin.rootViewController);
             return nil;

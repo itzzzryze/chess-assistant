@@ -101,15 +101,10 @@ void Panel::render(CGRect safe) {
         timing=model.player.timingPreview;
         nextRead=GetTime()+.25;
     }
-    if (!CGRectEqualToRect(safe,viewport)) {
-        viewport=safe;
-        gui::centerWindow=true;
-    }
-    gui::viewportCenter={float(CGRectGetMidX(safe))/zoom,float(CGRectGetMidY(safe))/zoom};
     gui::viewport=ImRect(CGRectGetMinX(safe)/zoom,CGRectGetMinY(safe)/zoom,
                          CGRectGetMaxX(safe)/zoom,CGRectGetMaxY(safe)/zoom);
     anim::reduced=s.reduceMotion || UIAccessibilityIsReduceMotionEnabled();
-    style::scale=.75f+ImClamp(s.scale,0,5)*.25f;
+    style::scale=1.f;
     ksd::searchEnabled=s.search;
     targets.clear();
     collecting=this;
@@ -257,7 +252,7 @@ void Panel::engines() {
     for (int i=1;i<int(std::size(levels));i++)
         if (abs(levels[i]-s.elo)<abs(levels[index]-s.elo)) index=i;
     if (s.maia) index = ImClamp((s.elo-550)/100,0,23);
-    int next=slider(s.maia ? @"Strength (human-like)" : @"Strength (Elo)",@(s.elo).stringValue,index,
+    int next=slider(s.maia ? @"Maia strength" : @"Strength (Elo)",@(s.elo).stringValue,index,
                     0,s.maia ? 23 : int(std::size(levels))-1);
     if (index!=next) { s.elo=s.maia ? 600+next*100 : levels[next]; act(Action::Analysis); }
     metric(@"Level",tier(s.elo));
@@ -353,7 +348,6 @@ void Panel::tools() {
     ksd::BeginColumnBox("Interface",.5f);
     static const char *sizes[]={"75%","100%","125%","150%","175%","200%"};
     if (ksd::Combo("Menu scale",&s.scale,sizes,IM_ARRAYSIZE(sizes))) {
-        gui::centerWindow=true;
         act(Action::Appearance);
     }
     if (ksd::MatchesSearch("Accent color")) {
@@ -368,14 +362,31 @@ void Panel::tools() {
     if (button(@"Reset appearance")) {
         auto defaults=Settings{};
         s.scale=defaults.scale;
+        s.layout[0]=s.layout[1]=CGRectZero;
         s.search=s.reduceMotion=false;
         std::copy_n(defaults.accent,4,s.accent);
         style::ResetToDefault();
-        gui::centerWindow=true;
         act(Action::Appearance);
     }
     ksd::EndGroupBox();
     ksd::BeginColumnBox("Assistant");
+    if (button(@"Save global config")) {
+        if (draft && ![draft isEqual:model.player.options.repertoire ?: @{}])
+            notify(@"Save or cancel your opening edits first");
+        else act(Action::SaveGlobal);
+    }
+    if (button(@"Load global config")) {
+        if (draft && ![draft isEqual:model.player.options.repertoire ?: @{}])
+            notify(@"Save or cancel your opening edits first");
+        else {
+            act(Action::RestoreGlobal);
+            draft=nil;
+            style::ResetToDefault();
+            style::ApplyAccent(s.accent);
+            ksd::ClearSearch();
+        }
+    }
+    Spacing();
     if (button(s.enabled ? @"Pause assistant" : @"Enable assistant")) act(Action::Power);
     if (button(@"Preferred settings")) act(Action::Preset);
     note(@"The Maia preset disables Auto Play and resets move grades.");

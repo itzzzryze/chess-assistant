@@ -1,5 +1,6 @@
 #include "gui/framework/colorswatch/colorswatch.hpp"
 
+#include "gui/gui.hpp"
 #include "gui/framework/anim.hpp"
 #include "gui/framework/layout/layout.hpp"
 #include "gui/framework/search/search.hpp"
@@ -209,7 +210,9 @@ namespace ksd
         drawList->AddRect(bb.Min, bb.Max, anim::Tint(style::accent, glow));
         if (IsPopupOpen(id))
         {
-            SetNextWindowPos(ImVec2(bb.Max.x, bb.Max.y + style::Scaled(2.f)), ImGuiCond_Always, ImVec2(1.f, 0.f));
+            float left=ImMax(gui::viewport.Min.x,bb.Max.x-style::Scaled(kPickerWidth));
+            float top=ImClamp(bb.Max.y+2,gui::viewport.Min.y,gui::viewport.Max.y-195);
+            SetNextWindowPos(ImVec2(left,top));
             SetNextWindowSize(ImVec2(style::Scaled(kPickerWidth), 0.f), ImGuiCond_Always);
             PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(style::Scaled(6.f), style::Scaled(6.f)));
             if (BeginPopup(id, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))

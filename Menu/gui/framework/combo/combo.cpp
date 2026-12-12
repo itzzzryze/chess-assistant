@@ -1,5 +1,6 @@
 #include "gui/framework/combo/combo.hpp"
 
+#include "gui/gui.hpp"
 #include "gui/framework/anim.hpp"
 #include "gui/framework/search/search.hpp"
 #include "gui/framework/style/style.hpp"
@@ -86,8 +87,10 @@ namespace ksd
         bool hasChanged = false;
         const float itemHeight = style::Scaled(kItemHeight);
 
-        SetNextWindowPos(ImVec2(bb.Min.x, bb.Max.y));
-        SetNextWindowSize(ImVec2(boxWidth, itemHeight * itemCount + style::Scaled(4.f)));
+        const float height=itemHeight * itemCount + style::Scaled(4.f);
+        const float top=bb.Max.y+height>gui::viewport.Max.y ? bb.Min.y-height : bb.Max.y;
+        SetNextWindowPos(ImVec2(bb.Min.x, ImMax(gui::viewport.Min.y,top)));
+        SetNextWindowSize(ImVec2(boxWidth, height));
         PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.f, style::Scaled(2.f)));
         PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.f, 0.f));
 

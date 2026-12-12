@@ -18,7 +18,6 @@ struct Panel {
     NSMutableArray<id<MTLTexture>> *badges = nil;
     std::vector<Target> targets;
     float zoom = 1;
-    CGRect viewport = CGRectZero;
     int slot = 0, adjustment = 0;
     NSMutableDictionary *draft = nil;
     char query[96]{};

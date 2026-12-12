@@ -9,6 +9,7 @@
 
 // Let the iOS host expose the actual ImGui hit regions to VoiceOver.
 namespace gui {
+    inline bool stacked = false;
     enum Role { Button, Toggle, Selected, Slider, Search, Option };
     inline void (*onItem)(const char*, ImRect, Role, const char*) = nullptr;
     inline void Record(const char *label, ImRect rect, Role role=Button, const char *value=nullptr) {

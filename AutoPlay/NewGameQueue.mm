@@ -1,4 +1,5 @@
 #import "NewGameQueue.h"
+#import "BoardInput.h"
 #import "ResultReader.h"
 #include <initializer_list>
 
@@ -110,6 +111,8 @@ UIView *resultButton(UIView *root, UIWindow *window, BOOL allowFallback, NSStrin
         UIView *v = stack.lastObject;
         [stack removeLastObject];
         if (v.hidden || v.alpha < .05) continue;
+        if ([v.accessibilityIdentifier isEqual:@"AutoNewGameCancel"] ||
+            [NSStringFromClass(v.class) containsString:@"WebView"]) continue;
         if (CHIsGameResultHost(v)) {
             UIControl *button = nativeButton(v);
             if (button) {
@@ -178,7 +181,20 @@ BOOL activate(UIView *button, UIView *dialog) {
                     return [UIApplication.sharedApplication sendAction:action to:dialog from:control forEvent:nil];
             }
         }
-        for (UIControlEvents event : {UIControlEventTouchUpInside, UIControlEventPrimaryActionTriggered}) {
+        // The paired live-game button may be wired to a controller, not
+        // the dialog. Prefer the actual selector over visual feedback.
+        for (UIControlEvents event : {UIControlEventPrimaryActionTriggered, UIControlEventTouchUpInside}) {
+            for (id target in control.allTargets) {
+                if (target==NSNull.null) continue;
+                for (NSString *name in [control actionsForTarget:target forControlEvent:event]) {
+                    if (![@[@"newGameTapped", @"newGame:", @"newGameButtonPressed:"] containsObject:name]) continue;
+                    SEL action=NSSelectorFromString(name);
+                    if ([target respondsToSelector:action])
+                        return [UIApplication.sharedApplication sendAction:action to:target from:control forEvent:nil];
+                }
+            }
+        }
+        for (UIControlEvents event : {UIControlEventPrimaryActionTriggered, UIControlEventTouchUpInside}) {
             if (control.allControlEvents & event) {
                 [control sendActionsForControlEvents:event];
                 return YES;
@@ -186,6 +202,31 @@ BOOL activate(UIView *button, UIView *dialog) {
         }
     }
     return [button accessibilityActivate];
+}
+
+BOOL activateScreen(CHScreenResult *screen) {
+    if (!screen.stillVisible) return NO;
+    UIView *button=screen.button;
+    UIWindow *window=button.window;
+    if ([button isKindOfClass:UIControl.class]) {
+        if (!actionable(button,window)) return NO;
+        if (activate(button,nil)) return YES;
+    }
+    // A rendered label may have an activation handler without the Button
+    // trait. It can also be the child of a separate accessible button.
+    NSObject *element=screen.element;
+    for (int i=0; element && i<6; ++i) {
+        if (element!=button && [CHNewGameTime(element.accessibilityLabel) isEqual:screen.time] &&
+            !(element.accessibilityTraits & UIAccessibilityTraitNotEnabled) &&
+            [element accessibilityActivate]) return YES;
+        if (![element isKindOfClass:UIAccessibilityElement.class]) break;
+        element=((UIAccessibilityElement *)element).accessibilityContainer;
+    }
+    if ([button isKindOfClass:UIControl.class] || !screen.stillVisible) return NO;
+    if ([CHNewGameTime(button.accessibilityLabel) isEqual:screen.time] && [button accessibilityActivate]) return YES;
+    // OCR-only sheets can draw both choices inside one view. Use the
+    // verified right-hand label center, never the center of the whole sheet.
+    return screen.stillVisible && CHTapResultView(button,screen.center);
 }
 } // namespace
 
@@ -197,6 +238,9 @@ NSString *CHNewGameTime(NSString *title) { return timeControl(compact(title)); }
     NSString *_position, *_handledPosition, *_time, *_lastStatus;
     UIButton *_cancelButton;
     NSTimeInterval _due;
+    NSString *_outcome;
+    CGPoint _center;
+    int _attempts;
 }
 @synthesize resultView = _resultView;
 
@@ -239,7 +283,8 @@ NSString *CHNewGameTime(NSString *title) { return timeControl(compact(title)); }
     _cancelButton = nil;
     _pendingDialog = nil;
     _target = nil;
-    _time = nil;
+    _time = _outcome = nil;
+    _attempts = 0;
 }
 
 - (void)pollAt:(NSTimeInterval)now enabled:(BOOL)enabled {
@@ -304,6 +349,8 @@ NSString *CHNewGameTime(NSString *title) { return timeControl(compact(title)); }
         _pendingDialog = native;
         _target = button;
         _time = [time copy];
+        _outcome = screen.outcome;
+        _center = screen.center;
         _due = now + 3;
         [self status:@"New Game countdown started"];
         _cancelButton = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -316,7 +363,11 @@ NSString *CHNewGameTime(NSString *title) { return timeControl(compact(title)); }
         [_cancelButton addTarget:self action:@selector(cancel) forControlEvents:UIControlEventTouchUpInside];
         [window addSubview:_cancelButton];
     }
-    if (button != _target || ![_time isEqual:time] || _cancelButton.window != window ||
+    // Animating sheets may recreate the hit view between OCR samples.
+    // Only keep the countdown for the same host, outcome and label position.
+    BOOL stable = screen ? ([_outcome isEqual:screen.outcome] &&
+        hypot(_center.x-screen.center.x,_center.y-screen.center.y)<9) : (!_outcome && button==_target);
+    if (!stable || ![_time isEqual:time] || _cancelButton.window != window ||
         _pendingDialog != native || now > _due + 1.5) {
         [self pause];
         [self status:@"Result layout changed, waiting for a stable button"];
@@ -333,17 +384,17 @@ NSString *CHNewGameTime(NSString *title) { return timeControl(compact(title)); }
         [_cancelButton setTitle:label forState:UIControlStateNormal];
         return;
     }
-    _handledDialog = native;
-    _handledPosition = _position;
-    [self pause];
-    BOOL sent = NO;
-    if (!screen) sent = activate(button, native);
-    else if ([button isKindOfClass:UIControl.class] && actionable(button, window))
-        sent = activate(button, nil);
-    else if (screen.element && (screen.element.accessibilityTraits & UIAccessibilityTraitButton))
-        sent = [screen.element accessibilityActivate];
-    else if ([CHNewGameTime(button.accessibilityLabel) isEqual:time])
-        sent = [button accessibilityActivate];
+    BOOL sent = screen ? activateScreen(screen) : activate(button,native);
+    if (!sent && _cancelButton && _attempts++<2) {
+        [self status:@"Waiting for New Game action to become available"];
+        [_cancelButton setTitle:@"Checking New Game   ·   Cancel" forState:UIControlStateNormal];
+        return;
+    }
+    if (_cancelButton) {
+        _handledDialog = native;
+        _handledPosition = _position;
+        [self pause];
+    }
     [self status:sent ? @"New Game action sent" : @"New Game action unavailable"];
     if (!sent && self.notice) self.notice(@"Tap New Game to continue");
 }

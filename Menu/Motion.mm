@@ -1,4 +1,5 @@
 #import "Panel.h"
+#import "Geometry.h"
 #import "imgui_impl_metal.h"
 #import <dlfcn.h>
 #import <mach-o/getsect.h>
@@ -64,6 +65,8 @@ NSMutableArray *gradeTextures(id<MTLDevice> device) {
     CFTimeInterval _lastFrame;
     __weak UITouch *_finger;
     CGPoint _down, _last;
+    Geometry _geometry, _original;
+    int _handle;
     ImGuiWindow *_scrollWindow;
     BOOL _outside, _scrolling, _finished;
 }
@@ -219,6 +222,11 @@ NSMutableArray *gradeTextures(id<MTLDevice> device) {
     _scrolling=NO;
     _scrollWindow=nullptr;
     if (_outside) return;
+    if (!_context->OpenPopupStack.Size && !_panel.keyboard.isFirstResponder) {
+        _handle=_geometry.handle(_down,_panel.model.settings.search);
+        _original=_geometry;
+        if (_handle) return;
+    }
     for (auto *w:_context->Windows)
         if (w->Active && w->ScrollMax.y>0 && (w->Flags & ImGuiWindowFlags_ChildWindow)
             && w->InnerClipRect.Contains(pos) && !_context->OpenPopupStack.Size) _scrollWindow=w;
@@ -228,6 +236,10 @@ NSMutableArray *gradeTextures(id<MTLDevice> device) {
     if (!_finger || ![touches containsObject:_finger] || _outside) return;
     Scope scope(_context);
     CGPoint point=[_finger locationInView:self];
+    if (_handle) {
+        _panel.model.settings.layout[_original.orientation]=_original.edited(_handle,point.x-_down.x,point.y-_down.y);
+        return;
+    }
     CGFloat dx=fabs(point.x-_down.x), dy=fabs(point.y-_down.y);
     if (_scrollWindow && !_scrolling && MAX(dx,dy)>5) {
         if (dx>=dy) _scrollWindow=nullptr;
@@ -239,15 +251,27 @@ NSMutableArray *gradeTextures(id<MTLDevice> device) {
     }
     if (_scrolling) {
         auto w=_scrollWindow;
-        float start=w->ScrollTarget.y==FLT_MAX ? w->Scroll.y : w->ScrollTarget.y;
-        ImGui::SetScrollY(w,ImClamp(start+float(_last.y-point.y)/_panel.zoom,0.f,w->ScrollMax.y));
+        float delta=float(_last.y-point.y)/_panel.zoom;
+        // Let the page continue scrolling at the end of a nested list.
+        for (;w && (w->Flags & ImGuiWindowFlags_ChildWindow);w=w->ParentWindow) {
+            if (w->ScrollMax.y<=0) continue;
+            float start=w->ScrollTarget.y==FLT_MAX ? w->Scroll.y : w->ScrollTarget.y;
+            float next=ImClamp(start+delta,0.f,w->ScrollMax.y);
+            ImGui::SetScrollY(w,next);
+            if (fabs(next-start-delta)<.01f) break;
+            delta-=next-start;
+        }
     } else [self pointer:point down:-1];
     _last=point;
 }
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     if (!_finger || ![touches containsObject:_finger]) return;
     CGPoint point=[_finger locationInView:self];
-    if (_outside) {
+    if (_handle) {
+        _panel.model.settings.layout[_original.orientation]=_original.edited(_handle,point.x-_down.x,point.y-_down.y);
+        _panel.act(Action::Appearance);
+        _handle=0;
+    } else if (_outside) {
         if (!gui::windowRect.Contains({float(point.x/_panel.zoom),float(point.y/_panel.zoom)})) {
             if (_panel.keyboard.isFirstResponder) [self textFieldShouldReturn:_panel.keyboard];
             else [self closeMenu];
@@ -259,7 +283,8 @@ NSMutableArray *gradeTextures(id<MTLDevice> device) {
 - (void)interrupt {
     Scope scope(_context);
     ImGui::ClearActiveID();
-    if (_finger) [self pointer:_last down:0];
+    if (_handle) { _panel.act(Action::Appearance); _handle=0; }
+    else if (_finger) [self pointer:_last down:0];
     _finger=nil;
     _scrollWindow=nullptr;
     _lastFrame=0;
@@ -272,10 +297,11 @@ NSMutableArray *gradeTextures(id<MTLDevice> device) {
     auto& io=ImGui::GetIO();
     // Keep MenuMotion's logical coordinate system intact, including its font sizes.
     // The Metal viewport and touch coordinates use inverse transforms.
-    float scale=.75f+_panel.model.settings.scale*.25f;
-    float fitWidth=(float(area.size.width)-6)/gui::menuSize.x;
-    float fitHeight=(float(area.size.height)-6)/gui::menuSize.y;
-    _panel.zoom=ImMin(1.f,ImMin(fitWidth,fitHeight/ImMax(1.f,scale)));
+    _geometry=Geometry::fit(area,self.bounds.size.height>self.bounds.size.width,_panel.model.settings);
+    _panel.zoom=_geometry.zoom;
+    CGRect box=_geometry.frame;
+    gui::surface=ImRect(ceil(CGRectGetMinX(box)/_panel.zoom),ceil(CGRectGetMinY(box)/_panel.zoom),
+                        floor(CGRectGetMaxX(box)/_panel.zoom),floor(CGRectGetMaxY(box)/_panel.zoom));
     io.DisplaySize=ImVec2(self.bounds.size.width/_panel.zoom,self.bounds.size.height/_panel.zoom);
     id<MTLTexture> texture=pass.colorAttachments[0].texture;
     io.DisplayFramebufferScale=ImVec2(texture.width/io.DisplaySize.x,texture.height/io.DisplaySize.y);

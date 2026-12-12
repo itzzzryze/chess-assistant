@@ -2,6 +2,9 @@
 #import <UIKit/UIKit.h>
 #include "Tempo.h"
 
+// Only for a verified rendered control with no UIControl action.
+BOOL CHTapResultView(UIView *view, CGPoint windowPoint);
+
 typedef NS_ENUM(NSInteger, CHGestureResult) {
     CHGestureStopped, CHGestureCovered, CHGestureUnconfirmed, CHGesturePromotion, CHGestureFailed
 };

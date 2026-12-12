@@ -1,4 +1,6 @@
 #include "gui/gui.hpp"
+#import "Menu/Geometry.h"
+#import "Menu/Preferences.h"
 
 // Exercise the actual Metal renderer and ImGui input queue, with a deterministic
 // offscreen target so screenshots include the contents of the CAMetalLayer.
@@ -22,13 +24,30 @@ static void checkMotion(CHAutoPlayer *player, UILabel *clock) {
     model.game.totals[Q_GREAT]=4;
     model.game.totals[Q_EXCELLENT]=7;
     auto defaults=[[NSUserDefaults alloc] initWithSuiteName:@"dev.chess.BoardSmoke.openings"];
+    [defaults removePersistentDomainForName:@"dev.chess.BoardSmoke.openings"];
     __block int saves=0;
     __block int scale=1;
     __block bool reduced=false;
     model.perform=^NSString *(motion::Action action,motion::Settings& s){
         ++saves;
         if (action==motion::Action::Power) s.enabled=!s.enabled;
-        if (action==motion::Action::Appearance) { scale=s.scale; reduced=s.reduceMotion; }
+        if (action==motion::Action::Appearance) {
+            motion::storeAppearance(defaults,s);
+            scale=s.scale;
+            reduced=s.reduceMotion;
+        }
+        if (action==motion::Action::SaveGlobal) {
+            motion::storeAppearance(defaults,s);
+            [player.options save:defaults];
+            motion::saveGlobal(defaults);
+        }
+        if (action==motion::Action::RestoreGlobal) {
+            CHECK(motion::restoreGlobal(defaults));
+            motion::loadAppearance(defaults,s);
+            [player.options load:defaults];
+            scale=s.scale;
+            reduced=s.reduceMotion;
+        }
         [player.options save:defaults];
         return nil;
     };
@@ -108,7 +127,8 @@ static void checkMotion(CHAutoPlayer *player, UILabel *clock) {
     for (int w : {320,390,430}) {
         view.frame=CGRectMake(0,0,w,w==320 ? 540 : 800);
         screenshot(@(w).stringValue);
-        CHECK(gui::windowRect.GetWidth()==458 && gui::windowRect.GetHeight()==373);
+        CHECK(gui::windowRect.GetHeight()>gui::windowRect.GetWidth() && !gui::stacked);
+        CHECK(gui::viewport.Contains(gui::windowRect));
         auto close=find(@"Close");
         CHECK(close && CGRectContainsRect(view.bounds,close.accessibilityFrameInContainerSpace));
         if (w==320) {
@@ -117,6 +137,31 @@ static void checkMotion(CHAutoPlayer *player, UILabel *clock) {
             tap(@"Auto Play");
         }
     }
+    // Drag both sides, persist the width, and exercise the extreme DPI presets.
+    auto drag=[&](CGPoint from,CGPoint to){
+        TestFinger *finger=[TestFinger new];
+        finger.point=from;
+        NSSet *touches=[NSSet setWithObject:finger];
+        [view touchesBegan:touches withEvent:nil];
+        finger.point=to;
+        [view touchesMoved:touches withEvent:nil];
+        frame(2);
+        [view touchesEnded:touches withEvent:nil];
+        frame(2);
+    };
+    drag({425,400},{337,400});
+    motion::Settings edited;
+    motion::loadAppearance(defaults,edited);
+    CHECK(edited.layout[1].size.width>.75 && edited.layout[1].size.width<.85);
+    CHECK(gui::viewport.Contains(gui::windowRect));
+    drag({5,400},{-300,400});
+    CHECK(gui::viewport.Contains(gui::windowRect));
+    tap(@"Config");
+    tap(@"Menu scale"); tap(@"200%");
+    screenshot(@"zoom");
+    CHECK(gui::stacked && gui::viewport.Contains(gui::windowRect) && find(@"Close"));
+    tap(@"Reset appearance");
+    tap(@"Auto Play");
     view.frame=CGRectMake(0,0,490,405);
     screenshot(@"native");
     CHECK(gui::windowRect.Min.x==16 && gui::windowRect.Min.y==16);
@@ -198,6 +243,15 @@ static void checkMotion(CHAutoPlayer *player, UILabel *clock) {
     tap(@"Menu scale"); tap(@"75%");
     tap(@"Reduce motion");
     CHECK(scale==0 && reduced);
+    [defaults setBool:YES forKey:@"ChessAssist_CreditShown"];
+    tap(@"Save global config");
+    [defaults setBool:NO forKey:@"ChessAssist_CreditShown"];
+    o.repertoire=@{};
+    tap(@"Reset appearance");
+    CHECK(scale==1 && !reduced);
+    tap(@"Load global config");
+    CHECK(scale==0 && reduced && o.repertoire.count==3);
+    CHECK(![defaults boolForKey:@"ChessAssist_CreditShown"]);
     tap(@"Reset appearance");
     CHECK(scale==1 && !reduced);
     tap(@"Debug log");
@@ -211,4 +265,5 @@ static void checkMotion(CHAutoPlayer *player, UILabel *clock) {
     frame(4);
     CHECK(gui::hidden);
     o.repertoire=@{};
+    [defaults removePersistentDomainForName:@"dev.chess.BoardSmoke.openings"];
 }

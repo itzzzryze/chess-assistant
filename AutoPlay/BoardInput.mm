@@ -63,6 +63,23 @@
 }
 @end
 
+BOOL CHTapResultView(UIView *view, CGPoint point) {
+    UIWindow *window=view.window;
+    if (!window || view==window || [window hitTest:point withEvent:nil]!=view ||
+        [view methodForSelector:@selector(touchesEnded:withEvent:)]==
+        [UIView instanceMethodForSelector:@selector(touchesEnded:withEvent:)]) return NO;
+    CHBoardEvent *event=[CHBoardEvent new];
+    event.contact=[CHBoardTouch new];
+    event.contact.receiver=view;
+    event.contact.boardWindow=window;
+    if (![event sendPhase:UITouchPhaseBegan at:point]) return NO;
+    if (view.window!=window || [window hitTest:point withEvent:nil]!=view) {
+        [event sendPhase:UITouchPhaseCancelled at:point];
+        return YES; // A touch-down may already have dismissed this result.
+    }
+    return [event sendPhase:UITouchPhaseEnded at:point];
+}
+
 using AutoStep = AutoPlaySequence::Step;
 
 @implementation CHBoardInput {

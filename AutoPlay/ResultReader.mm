@@ -73,7 +73,15 @@ static CHScreenResult *resolve(UIWindow *window, CHScreenResult *result) {
     result.button = hit;
     for (UIView *v = hit; v && v != window; v = v.superview) {
         if ([NSStringFromClass(v.class) containsString:@"WebView"]) return nil;
-        if ([v isKindOfClass:UIControl.class]) { result.button = v; break; }
+        if ([v isKindOfClass:UIControl.class]) {
+            // A disabled control or an unrelated ad must never receive this action.
+            NSString *label = v.accessibilityLabel;
+            NSString *buttonTitle = [v isKindOfClass:UIButton.class] ? ((UIButton *)v).currentTitle : nil;
+            if (label.length && ![CHNewGameTime(label) isEqual:result.time] &&
+                ![CHNewGameTime(buttonTitle) isEqual:result.time]) return nil;
+            result.button = v;
+            break;
+        }
     }
     result.readAt = NSProcessInfo.processInfo.systemUptime;
     return result;
@@ -90,6 +98,7 @@ CHScreenResult *CHAccessibleResult(UIWindow *window, NSInteger player) {
         if ([seen containsObject:item]) continue;
         [seen addObject:item];
         UIView *v = [item isKindOfClass:UIView.class] ? (UIView *)item : nil;
+        if (v && [v.accessibilityIdentifier isEqual:@"AutoNewGameCancel"]) continue;
         if (v && (v.hidden || v.alpha < .05 || v.accessibilityElementsHidden ||
                   [NSStringFromClass(v.class) containsString:@"WebView"])) continue;
         if (v) [stack addObjectsFromArray:v.subviews];
