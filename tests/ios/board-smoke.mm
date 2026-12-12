@@ -241,7 +241,53 @@ static void checkLabels(UIView *v, CGFloat width) {
     layer.string = [[NSAttributedString alloc] initWithString:@"0:08,2"];
     [timer.layer addSublayer:layer];
     CHECK(fabs([reader readBoard:board player:0 flipped:NO side:ClockSide::Auto] - 8.2) < .001);
+    [layer removeFromSuperlayer];
+    // A named wrapper can have a delayed spoken value. Prefer its visible digits.
+    timer.accessibilityValue = @"2 minutes, 5 seconds";
+    UILabel *digits = [[UILabel alloc] initWithFrame:timer.bounds];
+    digits.text = @"0:38";
+    [timer addSubview:digits];
+    CHECK([reader readBoard:board player:0 flipped:NO side:ClockSide::Auto] == 38);
     [timer removeFromSuperview];
+
+    // A custom-drawn timer may be represented by an accessibility element
+    // inside a larger view. The container's center is on the wrong side here.
+    self.top.hidden = YES;
+    UIView *owner = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 350, 470)];
+    [self.window.rootViewController.view addSubview:owner];
+    auto makeTimer = ^(NSString *value) {
+        UIAccessibilityElement *item = [[UIAccessibilityElement alloc] initWithAccessibilityContainer:owner];
+        item.accessibilityLabel = @"Your time remaining";
+        item.accessibilityValue = value;
+        item.accessibilityFrameInContainerSpace = self.bottom.frame;
+        return item;
+    };
+    UIAccessibilityElement *item = makeTimer(@"2 minutes, 5 seconds");
+    owner.accessibilityElements = @[item];
+    CHECK([reader readBoard:board player:0 flipped:NO side:ClockSide::Auto] == 125);
+    item.accessibilityValue = @"0:06.1";
+    CHECK(fabs([reader readBoard:board player:0 flipped:NO side:ClockSide::Auto] - 6.1) < .001);
+    item = makeTimer(@"0:04");
+    owner.accessibilityElements = @[item];
+    CHECK([reader readBoard:board player:0 flipped:NO side:ClockSide::Auto] == 4);
+    item.accessibilityFrameInContainerSpace = self.top.frame;
+    CHECK([reader readBoard:board player:0 flipped:NO side:ClockSide::Auto] == NoClock);
+    CHECK([reader readBoard:board player:1 flipped:NO side:ClockSide::Auto] == 4);
+    owner.accessibilityElementsHidden = YES;
+    CHECK([reader readBoard:board player:1 flipped:NO side:ClockSide::Auto] == NoClock);
+    [owner removeFromSuperview];
+
+    // A generic accessibility value must be paired or explicitly selected.
+    auto single = [[UIView alloc] initWithFrame:self.bottom.frame];
+    single.isAccessibilityElement = YES;
+    single.accessibilityValue = @"0:17";
+    [self.window.rootViewController.view addSubview:single];
+    CHECK([reader readBoard:board player:0 flipped:NO side:ClockSide::Auto] == NoClock);
+    CHECK([reader readBoard:board player:0 flipped:NO side:ClockSide::Below] == 17);
+    single.accessibilityLabel = @"Time left";
+    CHECK([reader readBoard:board player:0 flipped:NO side:ClockSide::Auto] == 17);
+    [single removeFromSuperview];
+    self.top.hidden = NO;
     self.bottom.hidden = NO;
     self.bottom.text = @"10:00";
     CHECK([reader readBoard:board player:0 flipped:NO side:ClockSide::Auto] == 600);
