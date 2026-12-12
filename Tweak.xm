@@ -826,10 +826,9 @@ static void setupFloatingButton(void) {
     [gFloatBtn addGestureRecognizer:lp];
 
     [gBtnWin.rootViewController.view addSubview:gFloatBtn];
+    // The floating control can receive taps without taking keyboard and
+    // board focus from the app's window.
     gBtnWin.hidden = NO;
-    [gBtnWin makeKeyAndVisible];
-
-    [[UIApplication sharedApplication].delegate.window makeKeyWindow];
 }
 
 %hook UIWindow
@@ -857,6 +856,7 @@ static void setupFloatingButton(void) {
 %end
 
 static UIWindow *gMenuWin = nil;
+static __weak UIWindow *gWindowBeforeMenu;
 
 static UIWindow *menuWin(void) {
     if (gMenuWin) return gMenuWin;
@@ -877,17 +877,32 @@ static UIWindow *menuWin(void) {
     return gMenuWin;
 }
 
+static UIWindow *presentMenuWindow(void) {
+    [gAutoPlayer menuOpened];
+    UIWindow *w = menuWin();
+    if (w.hidden) {
+        UIWindow *current = w.windowScene.keyWindow;
+        if (!current || current == w || current == gBtnWin) current = activeBoard().window;
+        gWindowBeforeMenu = current;
+    }
+    [w makeKeyAndVisible];
+    return w;
+}
+
 static void hideMenu(void) {
     gMenuWin.hidden = YES;
-    [[UIApplication sharedApplication].delegate.window makeKeyWindow];
+    UIWindow *key = gMenuWin.windowScene.keyWindow;
+    UIWindow *previous = gWindowBeforeMenu ?: activeBoard().window;
+    gWindowBeforeMenu = nil;
+    // Multiple-scene apps need not implement the app delegate's window
+    // property. Restore focus before scheduling a pending move.
+    if ((!key || key == gMenuWin || key == gBtnWin) && previous && !previous.hidden &&
+        previous.windowScene == gMenuWin.windowScene) [previous makeKeyWindow];
     [gAutoPlayer menuClosed];
 }
 
 static void showAC(UIAlertController *ac) {
-    [gAutoPlayer menuOpened];
-    UIWindow *w = menuWin();
-    w.hidden = NO;
-    [w makeKeyAndVisible];
+    UIWindow *w = presentMenuWindow();
     UIViewController *r = w.rootViewController;
     if (r.presentedViewController)
         [r dismissViewControllerAnimated:NO completion:^{ [r presentViewController:ac animated:YES completion:nil]; }];
@@ -1261,9 +1276,7 @@ static void clampGeloToActiveRange(void) {
 @implementation CHSettingsPanel
 
 + (void)show {
-    [gAutoPlayer menuOpened];
-    UIWindow *w = menuWin();
-    w.hidden = NO; [w makeKeyAndVisible];
+    UIWindow *w = presentMenuWindow();
     UIView *root = w.rootViewController.view;
     for (UIView *v in [root.subviews copy])
         if ([v isKindOfClass:[CHSettingsPanel class]]) [v removeFromSuperview];

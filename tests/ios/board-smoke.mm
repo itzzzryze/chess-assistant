@@ -68,13 +68,14 @@ enum Scenario {
     ConfirmBeforeRetry, FastReply, Resume, EarlyHandoff, Hurry, ClockOff, WrongClockZero,
     OnlyOneInOpening, MissedTurn, ManualBeforeOffer, Transient, Unsettled, BusyRetry,
     Takeback, Syncing, LateClock, MissingClock, BypassMissingClock, OffWithoutClock,
-    EstimatedClock, ManualDuringClockWait, Total
+    EstimatedClock, ManualDuringClockWait, CoveredDestination, CoveredDrag, CoveredPlace, Total
 };
 
 @interface TestBoard : UIView
 @property(nonatomic, strong) CHAutoPlayer *player;
 @property(nonatomic, strong) NSMutableArray<UITouch *> *contacts;
 @property(nonatomic, strong) UIView *highlight;
+@property(nonatomic, strong) UIView *cover;
 @property(nonatomic, strong) NSString *position;
 @property(nonatomic) NSInteger releases;
 @property(nonatomic) NSInteger moves;
@@ -118,6 +119,7 @@ enum Scenario {
     // Selection redraws the square before the tap ends.
     _highlight = [[UIView alloc] initWithFrame:CGRectMake(_previous.x - 8, _previous.y - 8, 16, 16)];
     [self addSubview:_highlight];
+    if (_test == CoveredPlace && _contacts.count == 2) [self.superview addSubview:_cover];
     if (_test == CancelTouch) later(1, ^{ [self.player manualTouch:self]; });
 }
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
@@ -126,6 +128,7 @@ enum Scenario {
     CHECK(CGPointEqualToPoint(_previous, [touch previousLocationInView:self]));
     _previous = [touch locationInView:self];
     ++_moves;
+    if (_test == CoveredDrag && _moves == 2) [self.superview addSubview:_cover];
 }
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     CHECK(touches.anyObject.phase == UITouchPhaseCancelled);
@@ -437,7 +440,7 @@ static void checkLabels(UIView *v, CGFloat width) {
         test == OnlyOneInOpening ? 5 : 0;
     o.hideOpeningHints = o.openingMoves > 0;
     o.alternateEnabled = o.jitterEnabled = NO;
-    o.input = test == DirectDrag ? Input::Drag : test == TapOnly ? Input::Tap : Input::Automatic;
+    o.input = (test == DirectDrag || test == CoveredDrag) ? Input::Drag : test == TapOnly ? Input::Tap : Input::Automatic;
     self.top.text = test == WrongClockZero ? @"0:00" : @"15:30";
     self.bottom.text = test == ClockZero || test == ClockOff ? @"0:00" : test == Hurry ? @"0:20" : @"10:00";
     self.bottom.hidden = o.requireClock && test != EstimatedClock;
@@ -481,7 +484,10 @@ static void checkLabels(UIView *v, CGFloat width) {
     if (test == Takeback) candidate = @"g1f3";
     UIView *cover = (test == Covered || test == CoveredAfterSelection)
         ? [[UIView alloc] initWithFrame:board.frame] : nil;
-    if (test == Covered) [self.window.rootViewController.view addSubview:cover];
+    if (test == CoveredDestination || test == CoveredDrag || test == CoveredPlace)
+        cover = [[UIView alloc] initWithFrame:[board convertRect:CGRectMake(160, 160, 40, 40) toView:board.superview]];
+    board.cover = cover;
+    if (test == Covered || test == CoveredDestination) [self.window.rootViewController.view addSubview:cover];
     [player offer:candidate alternative:nil fen:position board:board choices:Choices{}];
     if (test == Transient) CHECK(!board.contacts.count && polls == 1);
     if (test == LateClock || test == MissingClock || test == ManualDuringClockWait)
@@ -579,6 +585,12 @@ static void checkLabels(UIView *v, CGFloat width) {
             case CancelTouch:
                 CHECK(board.contacts.count == 1 && !board.releases && board.cancelled == 1);
                 break;
+            case CoveredDrag:
+                CHECK(board.contacts.count == 1 && board.moves && !board.releases && board.cancelled == 1 && player.skipped);
+                break;
+            case CoveredPlace:
+                CHECK(board.contacts.count == 2 && board.releases == 1 && board.cancelled == 1 && player.skipped);
+                break;
             case Syncing:
                 CHECK(!board.contacts.count && !player.canPlayOnce && [player.status containsString:@"confirm the turn"]);
                 break;
@@ -586,7 +598,7 @@ static void checkLabels(UIView *v, CGFloat width) {
                 CHECK(!board.contacts.count && player.skipped && [player.status containsString:@"Takeback"]);
                 break;
             case Skip: case Hold: case ClockZero: case Illegal: case Covered: case ManualBeforeOffer: case Unsettled:
-            case ManualDuringClockWait:
+            case ManualDuringClockWait: case CoveredDestination:
                 CHECK(!board.contacts.count && player.skipped);
                 break;
             case Menu: case NotForced: case Replaced: case WrongTurn: case Preflight: case CorrectedFEN: case MissedTurn:

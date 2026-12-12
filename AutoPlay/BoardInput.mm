@@ -116,6 +116,9 @@ using AutoStep = AutoPlaySequence::Step;
 - (BOOL)ready {
     UIView *board = _board;
     if (_ended || !board.window || board.window != _window || !_canContinue || !_canContinue()) return NO;
+    UIWindowScene *scene = _window.windowScene;
+    if (scene && (scene.activationState != UISceneActivationStateForegroundActive ||
+                  (scene.keyWindow && scene.keyWindow != _window))) return NO;
     CGRect now = [board convertRect:board.bounds toView:_window];
     return CGRectEqualToRect(_frame, now);
 }
@@ -127,6 +130,11 @@ using AutoStep = AutoPlaySequence::Step;
     CGFloat x = CGRectGetMinX(b) + ((_flipped ? 7 - file : file) + 0.5) * CGRectGetWidth(b) / 8;
     CGFloat y = CGRectGetMinY(b) + ((_flipped ? rank : 7 - rank) + 0.5) * CGRectGetHeight(b) / 8;
     return [board convertPoint:CGPointMake(x, y) toView:_window];
+}
+
+- (BOOL)destinationOpen {
+    UIView *target = [_window hitTest:[self point:_to] withEvent:nil];
+    return target && ([target isDescendantOfView:_board] || target == _contact.contact.receiver);
 }
 
 // Never guess a row on the board. Only choose an unambiguous labeled control
@@ -181,6 +189,8 @@ using AutoStep = AutoPlaySequence::Step;
         return;
     }
 
+    // Avoid selecting a piece when a partial overlay already blocks the drop.
+    if (_sequence.step != AutoStep::Place && ![self destinationOpen]) { [self stop:CHGestureCovered]; return; }
     CGPoint point = [self point:_sequence.step == AutoStep::Place ? _to : _from];
     UIView *target = [_window hitTest:point withEvent:nil];
     if (!target || ![target isDescendantOfView:_board]) { [self stop:CHGestureCovered]; return; }
@@ -202,6 +212,9 @@ using AutoStep = AutoPlaySequence::Step;
             [self stop:CHGestureStopped];
             return;
         }
+        // A sheet or alert can cover the board after touchesBegan. Cancel
+        // rather than releasing through it, including during a continuous drag.
+        if (![self destinationOpen]) { [self stop:CHGestureCovered]; return; }
         CGPoint point = event.contact.currentPoint;
         if (remaining > 0) {
             CGPoint end = [self point:_to];
