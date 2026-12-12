@@ -148,6 +148,7 @@ static NSInteger gOpponentCount = 1;
 static NSString *gOpponentFen;
 static __weak UIView *gOpponentBoard;
 static NSUInteger gOpponentRequest;
+static UIView *activeBoard(void);
 static void predictOpponent(NSString *fen);
 static void refreshOpponentSettings(void);
 
@@ -293,10 +294,15 @@ static int classifyMove(double winLoss, BOOL playedBest, BOOL onlyGood, BOOL sac
     return Q_BLUNDER;
 }
 
+static void discardQualitySample(void) {
+    gQualFen = nil;
+    gQualHave = NO; gQualHave2nd = NO; gLastQualDone = nil;
+}
+
 static void resetAccuracy(void) {
     gAccSum = 0; gAccCount = 0; gLastMoveQuality = nil;
     for (int i = 0; i < Q_COUNT; i++) gQ[i] = 0;
-    gQualHave = NO; gQualHave2nd = NO; gLastQualDone = nil;
+    discardQualitySample();
 }
 
 static void noteUserEval(NSString *fen, double whiteEval, BOOL valid,
@@ -310,12 +316,18 @@ static void noteUserEval(NSString *fen, double whiteEval, BOOL valid,
 
 static void analyzeUserMove(NSString *oppFen) {
     predictOpponent(oppFen);
-    if (!gTrackQuality || !oppFen.length) return;
+    if (!gEnabled || !gTrackQuality || !oppFen.length || ![oppFen isEqual:gOpponentFen]) return;
     if ([oppFen isEqualToString:gLastQualDone]) return;
-    if (!gQualHave) return;
-    if ([oppFen isEqualToString:gQualFen]) return;
-    if (gMyColor < 0) return;
+    if (!gQualHave || gMyColor < 0 || !gSearchBoard.window || gSearchBoard != gOpponentBoard) return;
+    // A quick manual move or forced reply can beat the score calculation.
+    // Consume a sample once and only for its immediate legal successor.
+    gQualHave = NO;
+    if (![gQualFen containsString:gMyColor ? @" b " : @" w "] ||
+        ![oppFen containsString:gMyColor ? @" w " : @" b "]) return;
+    NSString *placement = [oppFen componentsSeparatedByString:@" "].firstObject;
+    if (chess::nextPosition(gQualFen.UTF8String, placement.UTF8String).empty()) return;
 
+    const NSUInteger generation = gSearchGeneration;
     gLastQualDone = [oppFen copy];
     double beforeWhite = gQualWhiteEval;
     double secondWhite = gQual2ndWhite;
@@ -333,6 +345,8 @@ static void analyzeUserMove(NSString *oppFen) {
         if (!hs || mate) return;
         double afterWhite = (sc / 100.0) * (stmWhite ? 1 : -1);
         dispatch_async(dispatch_get_main_queue(), ^{
+            if (!gEnabled || !gTrackQuality || generation != gSearchGeneration ||
+                userColor != gMyColor || ![gLastQualDone isEqual:oppFen] || activeBoard() != gSearchBoard) return;
             double beforeUs = (userColor == 1) ? -beforeWhite : beforeWhite;
             double afterUs  = (userColor == 1) ? -afterWhite  : afterWhite;
             double secondUs = (userColor == 1) ? -secondWhite : secondWhite;
@@ -467,6 +481,7 @@ static void clearArrow(void);
 static void discardPosition(void) {
     // A partial update is not a license to finish a move on the old board.
     [gAutoPlayer invalidateSuggestion];
+    discardQualitySample();
     if (gLastFen || gOpponentFen) {
         ++gSearchGeneration;
         ++gOpponentRequest;
@@ -2013,7 +2028,7 @@ static void setMyColor(NSInteger c, NSString *src) {
         ++gOpponentRequest;
         EngineCancel();
         gLastFen = gLastEngineFEN = gLastEncoded = gOpponentFen = nil;
-        gQualHave = NO;
+        discardQualitySample();
         clearArrow();
     }
     gMyColor = c;
@@ -2392,7 +2407,7 @@ static int humanizedPickIndex(const EngineLine *lines, int count, int elo) {
 
 static void predictOpponent(NSString *fen) {
     observeAutoPlay(fen, YES);
-    UIView *board = gDrawBoard ?: gBoardView;
+    UIView *board = activeBoard();
     if (!gEnabled || !board.window || !fen.length) return;
     if ([fen isEqual:gOpponentFen] && board == gOpponentBoard) return;
     gOpponentFen = [fen copy];
@@ -2409,7 +2424,7 @@ static void predictOpponent(NSString *fen) {
     void (^display)(NSArray *) = ^(NSArray *arrows) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (request != gOpponentRequest || !gEnabled || !gOpponentEnabled || gAutoPlayer.hidingHints ||
-                board != (gDrawBoard ?: gBoardView) || !isBoardOnScreen(board)) return;
+                board != activeBoard() || !isBoardOnScreen(board)) return;
             clearArrow();
             gCurrentArrows = [arrows copy];
             gArrowFlipped = detectBoardFlipped(board);
@@ -2458,6 +2473,7 @@ static void fetchMove(NSString *fen) {
     }
     observeAutoPlay(fen, YES);
     if ([fen isEqualToString:gLastFen] && drawBoard == gSearchBoard) return;
+    discardQualitySample();
     gLastFen = [fen copy];
     gSearchBoard = drawBoard;
     NSUInteger generation = ++gSearchGeneration;
@@ -2531,7 +2547,8 @@ static void fetchMove(NSString *fen) {
                     else { double cp = lscore / 100.0; rawWhite = stmWhite ? cp : -cp; }
                 }
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    if (generation != gSearchGeneration) return;
+                    if (!gTrackQuality || generation != gSearchGeneration || drawBoard != activeBoard() ||
+                        ![snap isEqualToString:gLastFen]) return;
                     noteUserEval(snap, mate ? 0 : rawWhite, !mate && hasScore, secondWhite, have2nd);
                 });
             });
@@ -2950,7 +2967,7 @@ static void toggleAssistant(void) {
     ++gSearchGeneration;
     EngineCancel();
     gLastFen = nil;
-    gQualHave = NO;
+    discardQualitySample();
     if (gEnabled) refreshCurrentBoard();
     else clearArrow();
 }
