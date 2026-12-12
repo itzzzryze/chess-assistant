@@ -14,7 +14,7 @@ done
 
 if [[ $# == 0 ]]; then exit 0; fi
 if [[ $1 != --engine ]]; then
-    echo "Usage: $0 [--engine [games depth seed [match|tournament]]]" >&2
+    echo "Usage: $0 [--engine [games depth seed [match|tournament] | --compare games seed]]" >&2
     exit 2
 fi
 shift
@@ -32,4 +32,9 @@ check_engine() {
     "$build/$source" "$@"
 }
 check_engine engine
-if [[ $# -gt 0 ]]; then check_engine soak "$@"; fi
+if [[ ${1:-} == --compare ]]; then
+    shift
+    node tests/autoplay/positions.cjs "$@" | check_engine compare
+elif [[ $# -gt 0 ]]; then
+    check_engine soak "$@"
+fi

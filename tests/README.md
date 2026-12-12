@@ -20,11 +20,14 @@ git clone --depth 1 --branch sf_18 https://github.com/official-stockfish/Stockfi
 make -C sf/src net
 tests/autoplay/run.sh --engine
 tests/autoplay/run.sh --engine 24 6 738217 tournament
+tests/autoplay/run.sh --engine --compare 48 28198
 ```
 
 The optional arguments are game count, search depth, random seed and mode. The default opponent mixes engine choices with random moves. `match` uses stronger replies. `tournament` also decodes the complete move record after each ply, periodically skips an observation to simulate a fast bot reply and varies timing settings.
 
 The engine measures real search time. The player clock and gesture durations are simulated. `flags` counts expired clocks, including turns where the engine or gesture consumed the last fraction of a second. `flagged_with_wait` must stay at zero. The timing columns are mean seconds and move counts for forced, routine, normal, complex and critical positions. A seed fixes the random draws. Search results can still differ when the engine reaches a wall-time limit.
+
+The separate `--compare` check generates positions with chess.js using a game count and seed. It compares all legal moves, reconstructed histories, both opening counters and one- and two-ply updates against the native rules. Five short cases cover special moves and repeated positions before the random games.
 
 For a longer local run, use `tests/autoplay/run.sh --engine 144 10 7811 match`. A full overnight run uses `tests/autoplay/run.sh --engine 936 16 883942 tournament` and can take several hours on one CPU core.
 
