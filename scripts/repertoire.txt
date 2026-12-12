@@ -1,0 +1,216 @@
+# Stable preference ID | Name | Search aliases | Main line (SAN)
+# Indented lines are additional replies. The first declared move at a position wins.
+[White]
+italian|Italian Game|Giuoco Piano Pianissimo|e4 e5 Nf3 Nc6 Bc4 Bc5 c3 Nf6 d3 d6 O-O O-O Re1 a6 Bb3 Ba7 Nbd2
+  e4 e5 Nf3 Nc6 Bc4 Nf6 d3 Bc5 O-O d6 c3 O-O Re1
+  e4 e5 Nf3 Nc6 Bc4 Be7 d4 exd4 Nxd4
+  e4 e5 Nf3 Nc6 Bc4 d6 d4 exd4 Nxd4
+spanish|Ruy López|Spanish Berlin Morphy|e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7 Re1 b5 Bb3 d6 c3 O-O h3
+  e4 e5 Nf3 Nc6 Bb5 Nf6 d3 Bc5 O-O d6 c3 O-O Re1
+  e4 e5 Nf3 Nc6 Bb5 d6 d4 Bd7 Nc3
+  e4 e5 Nf3 Nc6 Bb5 f5 d3
+scotch|Scotch Game|Scotch|e4 e5 Nf3 Nc6 d4 exd4 Nxd4 Nf6 Nxc6 bxc6 e5 Qe7 Qe2 Nd5 c4
+  e4 e5 Nf3 Nc6 d4 exd4 Nxd4 Bc5 Be3 Qf6 c3 Nge7 Bc4
+  e4 e5 Nf3 Nc6 d4 exd4 Nxd4 Qh4 Nc3 Bb4 Be2
+vienna|Vienna Game|Vienna Gambit|e4 e5 Nc3 Nf6 f4 d5 fxe5 Nxe4 Nf3 Be7 Qe2
+  e4 e5 Nc3 Nf6 f4 exf4 e5 Qe7 Qe2
+  e4 e5 Nc3 Nc6 Bc4 Bc5 d3 d6 f4
+kings-gambit|King’s Gambit|King's Gambit KGA|e4 e5 f4 exf4 Nf3 g5 h4 g4 Ne5 Nf6 Bc4
+  e4 e5 f4 Bc5 Nf3 d6 c3
+  e4 e5 f4 d5 exd5 e4 d3
+four-knights|Four Knights Game|Scotch Four Knights|e4 e5 Nf3 Nc6 Nc3 Nf6 d4 exd4 Nxd4 Bb4 Nxc6 bxc6 Bd3 O-O O-O
+  e4 e5 Nf3 Nf6 Nc3 Nc6 d4
+  e4 e5 Nf3 Nc6 Nc3 Bc5 Nxe5 Nxe5 d4
+evans|Evans Gambit|Italian|e4 e5 Nf3 Nc6 Bc4 Bc5 b4 Bxb4 c3 Ba5 d4 exd4 O-O
+  e4 e5 Nf3 Nc6 Bc4 Bc5 b4 Bb6 a4
+  e4 e5 Nf3 Nc6 Bc4 Nf6 d3
+london|London System|Accelerated London|d4 d5 Bf4 Nf6 e3 e6 Nf3 Bd6 Bg3 O-O Bd3 c5 c3 Nc6 Nbd2
+  d4 d5 Bf4 Nf6 e3 c5 c3 Nc6 Nd2 e6 Ngf3 Bd6 Bg3
+  d4 d5 Bf4 e6 e3 Bd6 Bg3 Nf6 Nf3
+  d4 d5 Bf4 c5 e3 Nc6 c3 Nf6 Nd2
+  d4 d5 Bf4 Nc6 e3 Bf5 Nf3
+  d4 d5 Bf4 Bf5 e3 e6 Nf3
+  d4 d5 Bf4 c6 e3 Bf5 Nf3
+  d4 d5 Bf4 g6 e3 Bg7 Nf3
+  d4 Nf6 Bf4 g6 e3 Bg7 Nf3 O-O Be2 d6 O-O
+  d4 Nf6 Bf4 e6 e3 b6 Nf3 Bb7 Bd3
+  d4 Nf6 Bf4 d5 e3 Bf5 Nf3 e6 Bd3
+  d4 Nf6 Bf4 c5 e3 Qb6 Nc3
+  d4 Nf6 Bf4 d6 Nf3 g6 e3
+  d4 e6 Bf4 d5 e3
+  d4 c6 Bf4 d5 e3
+  d4 g6 Bf4 Bg7 e3 d6 Nf3
+  d4 d6 Bf4 Nf6 Nf3
+  d4 f5 Bf4 Nf6 e3
+  d4 b6 Bf4 Bb7 e3
+jobava|Jobava London|Rapport Veresov|d4 d5 Nc3 Nf6 Bf4 e6 e3 Bd6 Bxd6 Qxd6 Nf3
+  d4 Nf6 Nc3 d5 Bf4 c5 e3 Nc6 Nb5
+  d4 Nf6 Nc3 g6 Bf4 Bg7 e4
+  d4 d5 Nc3 e6 Bf4 Nf6 e3
+queens-gambit|Queen’s Gambit|Queen's Gambit QGD QGA Slav|d4 d5 c4 e6 Nc3 Nf6 Bg5 Be7 e3 O-O Nf3 Nbd7 Rc1
+  d4 d5 c4 dxc4 Nf3 Nf6 e3 e6 Bxc4 c5 O-O
+  d4 d5 c4 c6 Nf3 Nf6 Nc3 dxc4 a4 Bf5 e3
+  d4 d5 c4 Nc6 Nc3 Nf6 Nf3
+  d4 d5 c4 e5 dxe5 d4 Nf3
+  d4 Nf6 c4 e6 Nc3 d5 Bg5
+  d4 e6 c4 d5 Nc3
+  d4 c6 c4 d5 Nf3
+catalan|Catalan Opening|Open Catalan|d4 Nf6 c4 e6 g3 d5 Bg2 Be7 Nf3 O-O O-O dxc4 Qc2
+  d4 d5 c4 e6 g3 Nf6 Bg2 dxc4 Nf3
+  d4 Nf6 c4 g6 g3 Bg7 Bg2 O-O Nf3
+  d4 d5 c4 c6 Nf3 Nf6 g3
+  d4 e6 c4 d5 g3
+colle|Colle System|Colle Zukertort|d4 d5 Nf3 Nf6 e3 e6 Bd3 c5 O-O Nc6 b3 Bd6 Bb2
+  d4 Nf6 Nf3 e6 e3 b6 Bd3
+  d4 d5 Nf3 e6 e3 Nf6 Bd3
+  d4 Nf6 Nf3 g6 e3 Bg7 Bd3
+trompowsky|Trompowsky Attack|Tromp|d4 Nf6 Bg5 Ne4 Bf4 d5 e3 c5 Bd3
+  d4 Nf6 Bg5 e6 e4 Be7 e5
+  d4 Nf6 Bg5 d5 e3
+  d4 d5 Bg5 Nf6 e3
+english|English Opening|Four Knights Reversed Sicilian|c4 e5 Nc3 Nf6 Nf3 Nc6 g3 d5 cxd5 Nxd5 Bg2
+  c4 c5 Nc3 Nc6 g3 g6 Bg2 Bg7 Nf3
+  c4 Nf6 Nc3 e6 Nf3 d5 d4
+  c4 e6 Nc3 d5 d4
+  c4 c6 Nf3 d5 g3
+reti|Réti Opening|Reti|Nf3 d5 c4 c6 g3 Nf6 Bg2 Bf5 O-O
+  Nf3 d5 c4 d4 b4
+  Nf3 d5 c4 e6 g3 Nf6 Bg2
+  Nf3 Nf6 c4 g6 Nc3 Bg7 e4
+  Nf3 c5 c4 Nc6 Nc3
+kia|King’s Indian Attack|King's Indian Attack KIA|Nf3 d5 g3 Nf6 Bg2 e6 O-O Be7 d3 O-O Nbd2
+  Nf3 Nf6 g3 g6 Bg2 Bg7 O-O O-O d3
+  Nf3 c5 g3 Nc6 Bg2 g6 O-O
+  Nf3 d5 g3 c5 Bg2 Nc6 O-O
+bird|Bird’s Opening|Bird Dutch|f4 d5 Nf3 Nf6 e3 g6 b3 Bg7 Bb2
+  f4 e5 fxe5 d6 exd6 Bxd6 Nf3
+  f4 Nf6 Nf3 g6 g3
+larsen|Nimzo-Larsen Attack|Larsen b3|b3 e5 Bb2 Nc6 e3 Nf6 Bb5 Bd6 Na3
+  b3 d5 Bb2 Nf6 Nf3
+  b3 Nf6 Bb2 g6 Bxf6
+[E4]
+sicilian|Sicilian Defense|Classical Richter Rauzer|e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 Nc6 Bg5 e6 Qd2 a6
+najdorf|Sicilian · Najdorf|Sicilian Defense|e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6 Bg5 e6 f4 Be7 Qf3 Qc7
+  e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6 Be3 e5 Nb3 Be6
+  e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6 Be2 e5 Nb3 Be7
+dragon|Sicilian · Dragon|Sicilian Defense Yugoslav|e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 g6 Be3 Bg7 f3 O-O Qd2 Nc6
+sveshnikov|Sicilian · Sveshnikov|Sicilian Defense Pelikan|e4 c5 Nf3 Nc6 d4 cxd4 Nxd4 Nf6 Nc3 e5 Ndb5 d6 Bg5 a6 Na3 b5
+taimanov|Sicilian · Taimanov|Sicilian Defense|e4 c5 Nf3 e6 d4 cxd4 Nxd4 Nc6 Nc3 Qc7 Be3 a6
+caro|Caro-Kann Defense|Caro Kann|e4 c6 d4 d5 Nc3 dxe4 Nxe4 Bf5 Ng3 Bg6 h4 h6
+  e4 c6 d4 d5 e5 Bf5 Nf3 e6 Be2 c5
+  e4 c6 d4 d5 exd5 cxd5 Bd3 Nc6 c3 Nf6
+  e4 c6 d4 d5 Nd2 dxe4 Nxe4 Bf5
+  e4 c6 Nf3 d5 Nc3 Bg4
+  e4 c6 d3 d5
+  e4 c6 c4 d5
+french|French Defense|Winawer|e4 e6 d4 d5 Nc3 Bb4 e5 c5 a3 Bxc3+ bxc3 Ne7
+  e4 e6 d4 d5 e5 c5 c3 Nc6 Nf3 Qb6
+  e4 e6 d4 d5 exd5 exd5 Nf3 Nf6
+  e4 e6 d4 d5 Nd2 c5
+  e4 e6 Nf3 d5
+  e4 e6 d3 d5
+scandi|Scandinavian Defense|Center Counter|e4 d5 exd5 Qxd5 Nc3 Qa5 d4 Nf6 Nf3 c6
+  e4 d5 e5 c5
+  e4 d5 Nc3 d4
+pirc|Pirc Defense|Austrian Attack|e4 d6 d4 Nf6 Nc3 g6 f4 Bg7 Nf3 O-O
+  e4 d6 d4 Nf6 Nc3 g6 Nf3 Bg7
+  e4 d6 Nf3 Nf6
+modern|Modern Defense|Robatsch|e4 g6 d4 Bg7 Nc3 d6 Nf3 a6
+  e4 g6 Nf3 Bg7 d4 d6
+alekhine|Alekhine Defense|Alekhine's|e4 Nf6 e5 Nd5 d4 d6 Nf3 Bg4 Be2 e6
+  e4 Nf6 Nc3 e5
+open-game|Open Game|King's Pawn Italian Spanish Ruy Lopez|e4 e5 Nf3 Nc6 Bc4 Bc5 c3 Nf6 d3 d6
+  e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7
+  e4 e5 Nf3 Nc6 d4 exd4 Nxd4 Nf6
+petroff|Petrov Defense|Petroff Russian|e4 e5 Nf3 Nf6 Nxe5 d6 Nf3 Nxe4 d4 d5 Bd3 Bd6
+  e4 e5 Nf3 Nf6 Nc3 Nc6
+philidor|Philidor Defense|Philidor|e4 e5 Nf3 d6 d4 exd4 Nxd4 Nf6 Nc3 Be7
+[D4]
+qgd|Queen’s Gambit Declined|QGD Orthodox|d4 d5 c4 e6 Nc3 Nf6 Bg5 Be7 e3 O-O Nf3 Nbd7
+  d4 d5 c4 e6 Nf3 Nf6 Nc3 Be7
+qga|Queen’s Gambit Accepted|QGA|d4 d5 c4 dxc4 Nf3 Nf6 e3 e6 Bxc4 c5 O-O a6
+  d4 d5 c4 dxc4 e4 e5
+slav|Slav Defense|Slav|d4 d5 c4 c6 Nf3 Nf6 Nc3 dxc4 a4 Bf5 e3 e6
+  d4 d5 c4 c6 Nc3 Nf6 Nf3 dxc4
+  d4 d5 c4 c6 cxd5 cxd5 Nc3 Nf6
+semi-slav|Semi-Slav Defense|Semi Slav Meran|d4 d5 c4 c6 Nf3 Nf6 Nc3 e6 e3 Nbd7 Bd3 dxc4
+  d4 d5 c4 c6 Nc3 Nf6 Nf3 e6
+  d4 d5 c4 c6 cxd5 cxd5
+kid|King’s Indian Defense|King's Indian KID|d4 Nf6 c4 g6 Nc3 Bg7 e4 d6 Nf3 O-O Be2 e5 O-O Nc6
+  d4 Nf6 c4 g6 Nf3 Bg7 Nc3 O-O e4 d6
+  d4 Nf6 Nf3 g6 c4 Bg7
+grunfeld|Grünfeld Defense|Grunfeld|d4 Nf6 c4 g6 Nc3 d5 cxd5 Nxd5 e4 Nxc3 bxc3 Bg7
+  d4 Nf6 c4 g6 Nf3 d5
+  d4 Nf6 Nf3 g6 c4 d5
+nimzo|Nimzo-Indian Defense|Nimzo Indian|d4 Nf6 c4 e6 Nc3 Bb4 e3 O-O Bd3 d5 Nf3 c5
+  d4 Nf6 c4 e6 Nc3 Bb4 Qc2 O-O
+  d4 Nf6 c4 e6 Nf3 b6
+queens-indian|Queen’s Indian Defense|Queen's Indian QID|d4 Nf6 c4 e6 Nf3 b6 g3 Ba6 b3 Bb4+ Bd2 Be7
+  d4 Nf6 c4 e6 Nc3 Bb4
+bogo|Bogo-Indian Defense|Bogo Indian|d4 Nf6 c4 e6 Nf3 Bb4+ Bd2 Qe7 g3 Nc6
+  d4 Nf6 c4 e6 Nc3 Bb4
+benoni|Modern Benoni|Benoni|d4 Nf6 c4 c5 d5 e6 Nc3 exd5 cxd5 d6 e4 g6
+  d4 Nf6 c4 c5 Nf3 cxd4
+benko|Benko Gambit|Volga Gambit|d4 Nf6 c4 c5 d5 b5 cxb5 a6 bxa6 Bxa6 Nc3 d6
+dutch|Dutch Defense|Leningrad|d4 f5 g3 Nf6 Bg2 g6 Nf3 Bg7 O-O O-O c4 d6
+  d4 f5 c4 Nf6 Nc3 g6
+  d4 f5 Nf3 Nf6 g3 g6
+  d4 f5 Bf4 Nf6
+  d4 f5 e4 fxe4
+[C4]
+symmetrical|Symmetrical English|English|c4 c5 Nc3 Nc6 g3 g6 Bg2 Bg7 Nf3 Nf6
+  c4 c5 Nf3 Nf6 Nc3 Nc6
+  c4 c5 g3 Nc6 Bg2 g6
+reversed|Reversed Sicilian|English Four Knights|c4 e5 Nc3 Nf6 Nf3 Nc6 g3 d5 cxd5 Nxd5
+  c4 e5 g3 Nf6 Bg2 d5
+  c4 e5 Nf3 e4
+anglo-indian|Anglo-Indian Defense|English King's Indian|c4 Nf6 Nc3 g6 g3 Bg7 Bg2 O-O
+  c4 Nf6 Nf3 g6 g3 Bg7
+  c4 Nf6 g3 g6
+anglo-slav|Anglo-Slav Defense|English Slav|c4 c6 Nf3 d5 g3 Nf6 Bg2 Bf5
+  c4 c6 Nc3 d5 d4 Nf6
+[Nf3]
+reti-classical|Réti · Classical|Reti Queen's Pawn|Nf3 d5 c4 e6 g3 Nf6 Bg2 Be7 O-O O-O
+  Nf3 d5 g3 Nf6 Bg2 e6
+  Nf3 d5 d4 Nf6 c4 e6
+reti-indian|Réti · Indian|Reti King's Indian|Nf3 Nf6 g3 g6 Bg2 Bg7 O-O O-O d3 d6
+  Nf3 Nf6 c4 g6 Nc3 Bg7
+  Nf3 Nf6 d4 g6 c4 Bg7
+reti-sicilian|Réti · Sicilian|Reti Symmetrical|Nf3 c5 c4 Nc6 Nc3 g6 g3 Bg7
+  Nf3 c5 e4 d6 d4 cxd4 Nxd4 Nf6
+  Nf3 c5 g3 Nc6 Bg2 g6
+reti-slav|Réti · Slav|Reti Slav|Nf3 d5 c4 c6 g3 Nf6 Bg2 Bf5 O-O e6
+  Nf3 d5 g3 Nf6 Bg2 c6
+  Nf3 d5 d4 Nf6 c4 c6
+# Shared Black responses apply only if the main line starts with the given prefix.
+@e4 c5
+  e4 c5 Nc3 Nc6 g3 g6 Bg2 Bg7
+  e4 c5 c3 Nf6 e5 Nd5 d4 cxd4
+  e4 c5 d4 cxd4 c3 Nf6
+  e4 c5 Bc4 e6 Nf3 Nc6
+  e4 c5 f4 d5
+  e4 c5 d3 Nc6
+  e4 c5 Ne2 Nc6
+@e4 c5 Nf3 d6
+  e4 c5 Nf3 d6 Bc4 Nf6
+  e4 c5 Nf3 d6 Nc3 Nf6
+  e4 c5 Nf3 d6 Bb5+ Bd7 Bxd7+ Qxd7
+  e4 c5 Nf3 d6 d4 cxd4 Qxd4 Nc6
+  e4 c5 Nf3 d6 c3 Nf6
+@e4 e5
+  e4 e5 Bc4 Nf6 d3 Nc6
+  e4 e5 Nc3 Nf6
+  e4 e5 f4 exf4 Nf3 d5
+  e4 e5 d4 exd4
+  e4 e5 Qh5 Nc6 Bc4 g6
+@d4 d5
+  d4 d5 Bf4 Nf6 e3 c5 c3 Nc6
+  d4 d5 Nf3 Nf6 Bf4 c5
+  d4 d5 e3 Nf6
+  d4 d5 Nc3 Nf6 Bf4 c5
+@d4 Nf6
+  d4 Nf6 Bf4 d5 e3 c5
+  d4 Nf6 Nf3 e6 Bf4 d5
+  d4 Nf6 Nc3 d5
+  d4 Nf6 Bg5 Ne4
+  d4 Nf6 e3 d5

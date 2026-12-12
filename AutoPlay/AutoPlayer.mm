@@ -1,4 +1,5 @@
 #import "AutoPlayer.h"
+#import "OpeningPicker.h"
 #import "BoardInput.h"
 #import "PlayerClock.h"
 #include "Position.h"
@@ -40,6 +41,8 @@ NSString *durationText(double seconds) {
     BOOL _flipped;
     NSString *_fen;
     Game _game;
+    book::Slot _slot;
+    NSString *_bookStatus;
     CHPlayerClock *_reader;
     TurnClock _clock;
     ClockGains _gains;
@@ -169,6 +172,7 @@ NSString *durationText(double seconds) {
     return playerSearchMs(remaining, [self turnInfo], int(_options.hurrySeconds), _options.pace, _options.typicalTime);
 }
 
+- (BOOL)playingBlack { return _game.player == 1; }
 - (BOOL)canPlayOnce { return _primary.length && !_input && [self eligible]; }
 - (BOOL)canSkip { return _options.enabled && !_input && !self.inOpening && [self eligible]; }
 - (BOOL)canTakeOver { return _options.enabled && self.inOpening && _board.window && _game.player >= 0; }
@@ -198,6 +202,7 @@ NSString *durationText(double seconds) {
     }
     if (_options.requireClock && _options.clockSide != ClockSide::Off && [self remaining] < 0)
         return @"Waiting for your clock";
+    if (_bookStatus) return _bookStatus;
     return _menu ? @"Ready when you close settings" : @"Your turn";
 }
 
@@ -214,6 +219,7 @@ NSString *durationText(double seconds) {
 
 - (void)invalidateSuggestion {
     [self stopInput];
+    _bookMove = _bookStatus = nil;
     _primary = _alternative = _planned = nil;
     _noMove = NO;
     _decision = {};
@@ -227,6 +233,7 @@ NSString *durationText(double seconds) {
     [_heldTouches removeAllObjects];
     _board = nil;
     _game = {};
+    _slot = book::Slot::Unknown;
     _clock = {};
     _gains = {};
     _beforeGesture = NoClock;
@@ -289,6 +296,9 @@ NSString *durationText(double seconds) {
     const BOOL wasOurTurn = _game.ourTurn();
     if (orientationChanged || takeback || b.initial()) _gains = {};
     if (_game.observe(b, int(player))) {
+        if (!player) _slot = book::Slot::White;
+        else if (b.initial()) _slot = book::Slot::Unknown;
+        else if (b.turn == 1 && !_game.completed) _slot = book::firstMove(b);
         if (wasOurTurn || b.initial() || takeback) _spentHeavily = NO;
         if (b.initial()) {
             _startingClock = NoClock;
@@ -313,6 +323,7 @@ NSString *durationText(double seconds) {
             }
             if (_deadline.extraFraction > 0 && elapsed >= 2. * _options.typicalTime)
                 reason = [reason stringByAppendingString:@" · Long think"];
+            if (_bookMove) reason = _bookStatus;
             _lastMove = [NSString stringWithFormat:@"%@ · %.1f s · %@%@%@", _planned, _input.deliveredAt - _turnStart,
                          reason, _deadline.limited ? @" · Clock limited" : @"",
                          _input.retried ? @" · Drag retry" : @""];
@@ -348,12 +359,31 @@ NSString *durationText(double seconds) {
     }
 }
 
+- (BOOL)offerOpening:(NSString *)fen board:(UIView *)board {
+    if (!_options.enabled || self.inOpening || !_game.ourTurn() || _input ||
+        _board != board || ![_fen isEqualToString:fen] || _game.completed >= 10) return NO;
+    auto opening = CHOpening(_options.repertoire, _slot);
+    if (!opening) return NO;
+    auto reply = book::lookup(*opening, fen.UTF8String);
+    Decision decision{};
+    std::string after;
+    if (!reply || !chess::inspectMove(fen.UTF8String, reply->uci, decision, after)) {
+        _bookStatus = @"Out of book · Engine move";
+        return NO;
+    }
+    _bookMove = @(reply->uci);
+    _bookStatus = [NSString stringWithFormat:@"%@ · %@", @(opening->name), @(reply->san)];
+    [self offer:_bookMove alternative:nil fen:fen board:board choices:Choices{0}];
+    return YES;
+}
+
 - (void)offer:(NSString *)move alternative:(NSString *)alt fen:(NSString *)fen
         board:(UIView *)board choices:(Choices)choices {
     if (board != _board || ![_fen isEqualToString:fen] || !_game.ourTurn() || _input) return;
+    if (_bookMove && ![_bookMove isEqualToString:move]) return;
     if (!move.length) { [self noSuggestion]; return; }
     _primary = [move copy];
-    _alternative = [alt copy];
+    _alternative = _bookMove ? nil : [alt copy];
     _choices = choices;
     _noMove = NO;
     if (!_waiting) [self schedule];

@@ -9,7 +9,22 @@ Live move suggestions and game recording run on-device. Tapping **Game review** 
 
 ## Auto Play for practice
 
-To choose the opening yourself, open **♟ → Auto Play**, turn it on, choose **Natural**, then enable **Play my opening**. The first setting is five moves. As White, play through White’s fifth move. Auto Play waits for Black’s reply and starts on White’s sixth move. As Black, it starts on Black’s sixth move. You can set 1–40 moves, turn on **Hide opening hints** to practice without arrows or scores, or tap **Take over now** to end the opening early for this game.
+### Pick an opening
+
+Tap **♟ → Pick opening**. Choose **White**, search for a name or moves, and tap the opening to preview its main line. Under **Black**, choose a separate defense for each of **1.e4**, **1.d4**, **1.c4** and **1.Nf3**. Tap **Save**, enable **Auto Play** and close settings. Pick **Engine choice** to clear just one selection.
+
+For example, set **London System** as White, **Sicilian · Najdorf** against 1.e4 and **Slav Defense** against 1.d4. White opens with 1.d4 and usually follows with Bf4. As Black the assistant answers 1.e4 with c5 and 1.d4 with d5. The Najdorf needs White to play into the Open Sicilian. Other replies may lead to a different line.
+
+- Choices persist between games and work with both Maia and Stockfish. Auto Play stays off until you enable it.
+- The book matches the current position for up to ten moves per side. It can recognize a position reached in a different move order. With no match, an unassigned defense or an unknown first move as Black, the configured engine chooses the move.
+- **Second choice** applies only to engine moves. **Forced moves only**, clock requirements, manual skips and pauses still apply.
+- Saving a repertoire turns off **Play my opening** so the assistant can move immediately. You can turn it back on for manual moves first. The book can resume if the resulting position matches.
+
+The [offline repertoire](docs/repertoire.md) includes 18 White openings and 34 Black defenses.
+
+### Play the first moves yourself
+
+Enable **Play my opening** in Auto Play. The first setting is five moves. As White, play through White’s fifth move. Auto Play waits for Black’s reply and starts on White’s sixth move. As Black, it starts on Black’s sixth move. You can set 1–40 moves, turn on **Hide opening hints** to practice without arrows or scores, or tap **Take over now** to end the opening early for this game.
 
 ### Timing
 
@@ -83,7 +98,7 @@ Stockfish 18 uses embedded NNUE networks and a configurable strength. Maia 3 run
 - Up to 3 candidate arrows, each labeled with its own eval
 - The evaluation strip and floating button both show the score or win percentage from White’s perspective. Positive favors White and negative favors Black. The strip sits above the board or below it if space is tight. The button shows **WIN**, **LOSS**, **DRAW** or **ABORT** on recognized English and German result screens.
 - Move Analysis marks the latest move by either side with the app’s own icons. Accuracy and the breakdown in settings count only your moves. Book moves, forced replies and moves with a cached score can show a badge as soon as the position changes. Other moves use a short Stockfish search. Grades are local estimates and can differ from Chess.com Game Review.
-- Auto Play with clock-aware timing, optional manual openings and per-turn overrides
+- Auto Play with clock-aware timing, a selectable opening repertoire, manual openings and per-turn overrides
 - Long-press the floating ♟ button to pause or resume the assistant right away
 - Live detection of about 40 openings, including the Ruy Lopez, Najdorf, Caro-Kann and Queen's Gambit, shown in the panel
 - One tap copies the current FEN to your clipboard

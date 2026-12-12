@@ -8,7 +8,7 @@ include $(THEOS)/makefiles/common.mk
 TWEAK_NAME = Chess
 
 Chess_FILES      = Tweak.xm GameReview.mm engine.mm StockfishBridge.cpp maia.mm
-Chess_FILES      += AutoPlay/AutoPlayer.mm AutoPlay/BoardInput.mm AutoPlay/Options.mm AutoPlay/Panel.mm AutoPlay/PlayerClock.mm
+Chess_FILES      += AutoPlay/AutoPlayer.mm AutoPlay/BoardInput.mm AutoPlay/Options.mm AutoPlay/Panel.mm AutoPlay/OpeningPicker.mm AutoPlay/PlayerClock.mm
 Chess_FILES      += AutoPlay/NewGameQueue.mm AutoPlay/PromotionPicker.mm AutoPlay/BoardHUD.mm AutoPlay/ResultReader.mm
 Chess_FRAMEWORKS = UIKit Foundation QuartzCore Vision CoreML JavaScriptCore SafariServices
 Chess_LIBRARIES  = substrate

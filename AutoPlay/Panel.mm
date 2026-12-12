@@ -1,9 +1,11 @@
 #import "Panel.h"
+#import "OpeningPicker.h"
 
 using namespace autoplay;
 
 namespace {
 UIColor *accent() { return [UIColor colorWithRed:0.49 green:0.66 blue:0.32 alpha:1.0]; }
+UIColor *highlight() { return [UIColor colorWithRed:0.68 green:0.85 blue:0.48 alpha:1]; }
 UIColor *secondary() { return [UIColor colorWithWhite:1 alpha:0.67]; }
 
 UILabel *label(NSString *text, BOOL detail = NO) {
@@ -18,7 +20,7 @@ UILabel *label(NSString *text, BOOL detail = NO) {
 UILabel *valueLabel() {
     auto l = label(@"");
     l.font = [UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightSemibold];
-    l.textColor = [UIColor colorWithRed:0.68 green:0.85 blue:0.48 alpha:1];
+    l.textColor = highlight();
     return l;
 }
 
@@ -146,6 +148,48 @@ NSString *secondsText(double seconds) {
         [self addArrangedSubview:label(@"Queue the same time control after a game. Tap Cancel within 3 seconds to stay.", YES)];
 }
 
+- (void)addPicker {
+    auto pick = [self button:@"Pick opening" action:@selector(pickOpening)];
+    [pick setImage:[UIImage systemImageNamed:@"book"] forState:UIControlStateNormal];
+    pick.tintColor = highlight();
+    [pick setTitle:@"  Pick opening" forState:UIControlStateNormal];
+    [self addArrangedSubview:pick];
+    if (!_o.repertoire.count) return;
+    NSMutableArray *lines = [NSMutableArray array];
+    for (int i = 0; i < int(book::Slot::Unknown); ++i) {
+        auto slot = book::Slot(i);
+        auto opening = CHOpening(_o.repertoire, slot);
+        if (!opening) continue;
+        NSString *side = i ? [@"Black vs " stringByAppendingString:CHOpeningKey(slot)] : @"White";
+        [lines addObject:[NSString stringWithFormat:@"%@  ·  %@", side, @(opening->name)]];
+    }
+    if (!_o.enabled) [lines addObject:@"Enable Auto Play to use these openings."];
+    else if (_o.forcedOnly) [lines addObject:@"Forced moves only is on. Other moves stay yours."];
+    else if (_o.openingMoves) [lines addObject:@"Your manual moves come first."];
+    [self addArrangedSubview:label([lines componentsJoinedByString:@"\n"], YES)];
+}
+
+- (void)pickOpening {
+    UIViewController *root = self.window.rootViewController;
+    if (!root || root.presentedViewController) return;
+    __weak CHAutoPlayPanel *weakSelf = self;
+    auto picker = [[CHOpeningPicker alloc] initWithChoices:_o.repertoire black:_player.playingBlack
+        manual:_o.openingMoves > 0 apply:^(CHOpeningChoices choices) {
+            CHAutoPlayPanel *panel = weakSelf;
+            if (!panel) return;
+            panel->_o.repertoire = choices;
+            if (choices.count) panel->_o.openingMoves = 0;
+            [panel->_player openingChanged];
+            [panel rebuild];
+            if (panel.analysisChanged) panel.analysisChanged();
+        }];
+    auto nav = [[UINavigationController alloc] initWithRootViewController:picker];
+    nav.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    nav.navigationBar.tintColor = highlight();
+    nav.modalPresentationStyle = UIModalPresentationPageSheet;
+    [root presentViewController:nav animated:YES completion:nil];
+}
+
 - (void)buildControls {
     for (UIView *v in self.arrangedSubviews.copy) [v removeFromSuperview];
     _turn = nil;
@@ -162,6 +206,7 @@ NSString *secondsText(double seconds) {
     _once = [self button:@"Play once" action:@selector(playOnce)];
     if (!_o.enabled) {
         [self addArrangedSubview:_once];
+        [self addPicker];
         [self addNewGameControls];
         [self refresh];
         return;
@@ -200,6 +245,7 @@ NSString *secondsText(double seconds) {
     [self addArrangedSubview:_clock];
     [self addArrangedSubview:divider()];
 
+    [self addPicker];
     [self addToggle:@"Play my opening" on:_o.openingMoves > 0 action:@selector(openingOn:)];
     if (_o.openingMoves > 0) {
         _opening = label(@"");
@@ -288,7 +334,7 @@ NSString *secondsText(double seconds) {
     _o.enabled = s.on;
     if (!s.on) _advanced = NO;
     [self rebuild];
-    if ((s.on || hidden) && _analysisChanged) _analysisChanged();
+    if ((s.on || hidden || _o.repertoire.count) && _analysisChanged) _analysisChanged();
 }
 - (void)playOnce {
     if (!_player.canPlayOnce) return;
@@ -296,10 +342,10 @@ NSString *secondsText(double seconds) {
     if (_dismiss) _dismiss();
 }
 - (void)turnAction {
-    BOOL hidden = _player.hidingHints;
+    BOOL refresh = _player.hidingHints || (_player.inOpening && _o.repertoire.count);
     if (_player.inOpening) [_player takeOver];
     else [_player toggleSkip];
-    if (hidden && _analysisChanged) _analysisChanged();
+    if (refresh && _analysisChanged) _analysisChanged();
     if (_dismiss) _dismiss();
 }
 - (void)advanced { _advanced = !_advanced; [self buildControls]; }
@@ -342,14 +388,14 @@ NSString *secondsText(double seconds) {
     _o.openingMoves = s.on ? _o.preferredOpening : 0;
     [_player openingChanged];
     [self rebuild];
-    if (hidden != _player.hidingHints && _analysisChanged) _analysisChanged();
+    if ((hidden != _player.hidingHints || _o.repertoire.count) && _analysisChanged) _analysisChanged();
 }
 - (void)openingCount:(UIStepper *)step {
     BOOL hidden = _player.hidingHints;
     _o.openingMoves = _o.preferredOpening = NSInteger(step.value);
     [_player openingChanged];
     [self save];
-    if (hidden != _player.hidingHints && _analysisChanged) _analysisChanged();
+    if ((hidden != _player.hidingHints || _o.repertoire.count) && _analysisChanged) _analysisChanged();
 }
 - (void)hideHints:(UISwitch *)s {
     _o.hideOpeningHints = s.on;

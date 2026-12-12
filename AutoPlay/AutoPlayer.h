@@ -14,6 +14,7 @@
 @property(nonatomic) double typicalTime;
 @property(nonatomic) NSInteger openingMoves;
 @property(nonatomic) NSInteger preferredOpening;
+@property(nonatomic, copy) NSDictionary<NSString *, NSString *> *repertoire;
 @property(nonatomic) BOOL hideOpeningHints;
 @property(nonatomic) BOOL forcedOnly;
 @property(nonatomic) BOOL showCountdown;
@@ -54,6 +55,9 @@
 
 - (void)observe:(NSString *)fen board:(UIView *)board player:(NSInteger)player
         flipped:(BOOL)flipped fresh:(BOOL)fresh;
+@property(nonatomic, readonly) BOOL playingBlack;
+@property(nonatomic, readonly) NSString *bookMove;
+- (BOOL)offerOpening:(NSString *)fen board:(UIView *)board;
 - (void)offer:(NSString *)move alternative:(NSString *)alt fen:(NSString *)fen
         board:(UIView *)board choices:(autoplay::Choices)choices;
 - (void)noSuggestion;

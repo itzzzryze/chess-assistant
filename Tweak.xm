@@ -2086,6 +2086,12 @@ static void applyEngineResult(NSString *bestmove, NSArray *extraMoves, BOOL isMa
     dbg([NSString stringWithFormat:@"suggest: %@ %@", bestmove, currentEvalText()]);
     updateFloatBtn();
 
+    // A book move already owns this turn. Keep the position evaluation and
+    // grading search, without replacing the arrow or scheduling an alternate.
+    if (gAutoPlayer.bookMove) {
+        updateEvalBar();
+        return;
+    }
     UIView *board = drawBoard;
     NSString *altMove = nil;
     if (extraMoves.count > 0) {
@@ -2156,7 +2162,7 @@ static BOOL sMaiaFailed = NO;
 static void opponentMaiaReady(BOOL loaded) {
     dispatch_async(dispatch_get_main_queue(), ^{
         sMaiaFailed = !loaded;
-        if (gEnabled && gUseMaia && !gOpponentFen && gLastFen) refreshAutoPlay();
+        if (gEnabled && gUseMaia && !gOpponentFen && gLastFen && !gAutoPlayer.bookMove) refreshAutoPlay();
         if (!gEnabled || !gOpponentEnabled || !gOpponentMaia || !gOpponentFen || !isBoardOnScreen(gOpponentBoard)) return;
         if (!loaded) { showQualityToast(@"Opponent Maia unavailable", UIColor.systemOrangeColor); return; }
         NSString *fen = gOpponentFen;
@@ -2399,14 +2405,19 @@ static void fetchMove(NSString *fen) {
     BOOL stmWhite = [fen containsString:@" w "];
     int rating = (int)gElo;
     int myColor = (int)gMyColor;
-    // A forced reply is known from the rules immediately. A deep search or
-    // cold model load can still supply an evaluation without delaying it.
-    bool forced = false;
-    if (gAutoPlayer.options.enabled && gAutoPlayer.options.pace == autoplay::Pace::Natural &&
+    // The opening and forced replies are available before a cold engine
+    // finishes loading. A later evaluation must not cancel an offered move.
+    bool readyMove = !gPuzzleCtx && [gAutoPlayer offerOpening:fen board:drawBoard];
+    if (generation != gSearchGeneration) return;
+    if (readyMove) {
+        if (!gAutoPlayer.bookMove) return;
+        drawArrowsOnBoard(@[@{@"move":gAutoPlayer.bookMove, @"rank":@0, @"eval":@0, @"label":@"Book"}],
+                          drawBoard, detectBoardFlipped(drawBoard));
+    } else if (gAutoPlayer.options.enabled && gAutoPlayer.options.pace == autoplay::Pace::Natural &&
         !gPuzzleCtx && !gAutoPlayer.inOpening && !gAutoPlayer.skipped && myColor == (stmWhite ? 0 : 1)) {
         char choices[2 * 6]{};
-        forced = StockfishLegalMoves(fen.UTF8String, choices, 2) == 1;
-        if (forced) {
+        readyMove = StockfishLegalMoves(fen.UTF8String, choices, 2) == 1;
+        if (readyMove) {
             [gAutoPlayer offer:@(choices) alternative:nil fen:fen board:drawBoard choices:autoplay::Choices{0}];
             if (generation != gSearchGeneration) return;
         }
@@ -2414,7 +2425,7 @@ static void fetchMove(NSString *fen) {
     if (gUseMaia) {
         ensureMaiaLoaded();
         if (!MaiaAvailable()) {
-            if (sMaiaFailed && !forced) {
+            if (sMaiaFailed && !readyMove) {
                 [gAutoPlayer noSuggestion];
                 showQualityToast(@"Maia unavailable", UIColor.systemOrangeColor);
             }
@@ -2435,7 +2446,7 @@ static void fetchMove(NSString *fen) {
                     if (generation != gSearchGeneration || ![snap isEqualToString:gLastFen] ||
                         drawBoard != activeBoard() || !gEnabled || gOpponentFen) return;
                     if (!bm.length) {
-                        if (!forced) [gAutoPlayer noSuggestion];
+                        if (!readyMove) [gAutoPlayer noSuggestion];
                         dbg(@"maia no move");
                         return;
                     }
@@ -2491,8 +2502,8 @@ static void fetchMove(NSString *fen) {
             if (generation != gSearchGeneration || ![snap isEqualToString:gLastFen] ||
                 drawBoard != activeBoard() || !gEnabled || gOpponentFen) return;
             if (!bm.length || [bm isEqualToString:@"(none)"]) {
-                if (!forced) [gAutoPlayer noSuggestion];
-                clearArrow();
+                if (!readyMove) [gAutoPlayer noSuggestion];
+                if (!gAutoPlayer.bookMove) clearArrow();
                 return;
             }
             double rawWhite = 0; int mateIn = 0; BOOL mate = NO;

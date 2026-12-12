@@ -1,3 +1,4 @@
+#include "../../AutoPlay/Repertoire.h"
 #include "../../StockfishBridge.h"
 #include "../../AutoPlay/Position.h"
 #include "../../AutoPlay/BoardHistory.h"
@@ -81,6 +82,63 @@ static void checkGrades() {
     }
 }
 
+static void checkRepertoire() {
+    using namespace autoplay::book;
+    std::set<std::string> ids;
+    const std::string start(autoplay::Initial);
+    int count = 0;
+    for (const auto& item : catalog) {
+        CHECK(ids.insert(item.id).second && find(item.slot, item.id) == &item);
+        CHECK(item.begin == count && item.end > count && item.end <= int(std::size(replies)));
+        bool starts = false;
+        for (; count < item.end; ++count) {
+            const Reply& move = replies[count];
+            std::string fen = std::string(move.position) + " 0 1", after;
+            CHECK(lookup(item, fen) == &move && lookup(item, move.position) == &move);
+            autoplay::Decision decision;
+            CHECK(inspectMove(fen.c_str(), move.uci, decision, after));
+            autoplay::Board board;
+            CHECK(autoplay::readBoard(fen, board));
+            starts |= item.slot == Slot::White ? fen == start : firstMove(board) == item.slot;
+        }
+        CHECK(starts);
+    }
+    CHECK(count == int(std::size(replies)));
+    auto advance = [](const std::string& fen, const char *move) {
+        autoplay::Decision decision;
+        std::string after;
+        CHECK(inspectMove(fen.c_str(), move, decision, after));
+        return after;
+    };
+    auto expect = [](const Opening& item, const std::string& fen, std::string_view uci) {
+        auto result = lookup(item, fen);
+        CHECK(result && result->uci == uci);
+    };
+    const auto& london = *find(Slot::White, "london");
+    const auto& italian = *find(Slot::White, "italian");
+    const auto& sicilian = *find(Slot::E4, "sicilian");
+    CHECK(!find(Slot::White, "sicilian") && !find(Slot::D4, "missing"));
+    expect(london, start, "d2d4");
+    expect(italian, start, "e2e4");
+    auto d4 = advance(start, "d2d4"), e4 = advance(start, "e2e4");
+    expect(london, advance(d4, "d7d5"), "c1f4");
+    expect(london, advance(d4, "g8f6"), "c1f4");
+    CHECK(!lookup(sicilian, d4) && !lookup(london, e4) && !lookup(italian, advance(e4, "c7c5")));
+    CHECK(!lookup(london, "bad fen"));
+    expect(sicilian, e4, "c7c5");
+    expect(sicilian, e4.substr(0, e4.find(" - ")) + " e3 0 1", "c7c5");
+    CHECK(!lookup(sicilian, e4.substr(0, e4.find(" KQkq")) + " - - 0 1"));
+    CHECK(!lookup(sicilian, e4.substr(0, e4.rfind(' ')) + " 11"));
+    auto open = advance(advance(e4, "e7e5"), "g1f3");
+    expect(italian, advance(open, "b8c6"), "f1c4");
+    for (auto move : {"c7c5","g1f3","d7d6","d2d4","c5d4","f3d4","g8f6","b1c3"})
+        e4 = advance(e4, move);
+    expect(sicilian, e4, "b8c6");
+    expect(*find(Slot::E4, "najdorf"), e4, "a7a6");
+    expect(*find(Slot::E4, "dragon"), e4, "g7g6");
+    std::printf("Verified %zu openings and %d legal book replies\n", ids.size(), count);
+}
+
 int main() {
     CHECK(currentTicket() != 0); // zero is reserved for an idle player search
     const std::string start(autoplay::Initial);
@@ -88,6 +146,7 @@ int main() {
     CHECK(!validPosition("8/8/8/8/8/8/8/k6K b q - 0 1"));
     CHECK(!validPosition("8/8/8/8/8/8/8/kK6 w - - 0 1"));
     CHECK(validPosition(start.c_str()));
+    checkRepertoire();
     checkSnapshots();
     checkGrades();
     {

@@ -1,3 +1,4 @@
+#import "AutoPlay/OpeningPicker.h"
 #import <UIKit/UIKit.h>
 #import "AutoPlay/Panel.h"
 #import "AutoPlay/NewGameQueue.h"
@@ -11,6 +12,8 @@ using namespace autoplay;
 
 static NSString *const start = @"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 static NSString *const e4 = @"rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1";
+static NSString *const d4 = @"rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR b KQkq d3 0 1";
+static NSString *const sicilian = @"rnbqkbnr/pp1ppppp/8/2p5/4P3/8/PPPP1PPP/RNBQKBNR w KQkq c6 0 2";
 static NSString *const e5 = @"rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq e6 0 2";
 static NSString *const promotion = @"4k3/6P1/8/8/8/8/8/4K3 w - - 0 32";
 static NSString *const promoted = @"4k1N1/8/8/8/8/8/8/4K3 b - - 0 32";
@@ -52,6 +55,8 @@ bool chess::inspectMove(const char *fen, const char *move, Decision& d, std::str
     d.pieces = board.pieces;
     if (std::string(move) == "e2e4" && !board.turn)
         after = board.moveNumber == 9 ? escaped.UTF8String : e4.UTF8String;
+    else if (std::string(move) == "d2d4" && !board.turn) after = d4.UTF8String;
+    else if (std::string(move) == "c7c5" && board.turn) after = sicilian.UTF8String;
     else if (std::string(move) == "e7e5" && board.turn) after = e5.UTF8String;
     else if (std::string(move) == "g7g8n" && !board.turn) {
         after = promoted.UTF8String;
@@ -82,7 +87,7 @@ enum Scenario {
     HeldForTurn, ReleasedBeforeTurn, ExternalAtSelection, LateDuringRetry,
     DetachedSource, DetachedDestination, DetachedUnverified, LatePromotion,
     GridQueen, GridRook, GridBishop, GridKnight, GermanQueen, IncompleteGrid,
-    PixelShift, TemporaryLayout, MovedBoard, ResumeDelay, ResumeGesture,
+    LondonBook, SicilianBook, PixelShift, TemporaryLayout, MovedBoard, ResumeDelay, ResumeGesture,
     ResumeAfterDelivery, ResumeChanged, ResumeManual, ResumeDisabled, ResumeStale, ResumeSearch, Total
 };
 
@@ -163,6 +168,8 @@ static bool gridTest(Scenario s) { return s >= GridQueen && s <= IncompleteGrid;
     }
 }
 - (CGPoint)expected:(BOOL)destination {
+    if (_test == LondonBook || _test == SicilianBook)
+        return CGPointMake(_test == LondonBook ? 140 : 220, destination ? 180 : 260);
     if (gridTest(_test)) return CGPointMake(300, destination ? 20 : 60);
     if (_test == Promote || _test == UnclearPromotion || _test == LatePromotion)
         return CGPointMake(260, destination ? 20 : 60);
@@ -229,7 +236,9 @@ static bool gridTest(Scenario s) { return s >= GridQueen && s <= IncompleteGrid;
         if (_test == Delayed) later(550, ^{ [self observe:e4]; });
         return;
     }
-    if (_test == WhiteOpening) [self observe:[e4 stringByReplacingOccurrencesOfString:@"0 1" withString:@"0 6"]];
+    if (_test == LondonBook) [self observe:d4];
+    else if (_test == SicilianBook) [self observe:sicilian];
+    else if (_test == WhiteOpening) [self observe:[e4 stringByReplacingOccurrencesOfString:@"0 1" withString:@"0 6"]];
     else if (_test == BlackOpening) [self observe:[e5 stringByReplacingOccurrencesOfString:@"0 2" withString:@"0 7"]];
     else if (_test == Stuck && _releases == 4) [self observe:[e5 stringByReplacingOccurrencesOfString:@"0 2" withString:@"0 3"]];
     else [self observe:_playerColor ? e5 : e4];
@@ -244,6 +253,69 @@ static UIControl *control(UIView *root, NSString *name) {
         if (found) return found;
     }
     return nil;
+}
+
+static void checkOpeningPicker() {
+    __block CHOpeningChoices saved = nil;
+    auto picker = [[CHOpeningPicker alloc] initWithChoices:@{} black:NO manual:NO
+        apply:^(CHOpeningChoices draft) { saved = draft; }];
+    auto nav = [[UINavigationController alloc] initWithRootViewController:picker];
+    nav.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    nav.view.frame = CGRectMake(0,0,375,720);
+    [nav.view layoutIfNeeded];
+    UISegmentedControl *side = (UISegmentedControl *)control(picker.view, @"Playing as");
+    UISegmentedControl *reply = (UISegmentedControl *)control(picker.view, @"White’s first move");
+    UITableView *table = nil;
+    UISearchBar *search = nil;
+    for (UIView *v in picker.view.subviews) {
+        if ([v isKindOfClass:UITableView.class]) table = (UITableView *)v;
+        if ([v isKindOfClass:UISearchBar.class]) search = (UISearchBar *)v;
+    }
+    CHECK(side && reply.hidden && table && search);
+    if (!table || !search || !side || !reply) return;
+    auto select = [&](NSString *query, NSString *expected) {
+        search.text = query;
+        [search.delegate searchBar:search textDidChange:query];
+        CHECK([table numberOfRowsInSection:0] > 0);
+        NSIndexPath *index = [NSIndexPath indexPathForRow:0 inSection:0];
+        if (![table numberOfRowsInSection:0]) return;
+        auto cell = [table.dataSource tableView:table cellForRowAtIndexPath:index];
+        CHECK([cell.accessibilityIdentifier isEqual:expected]);
+        [table.delegate tableView:table didSelectRowAtIndexPath:index];
+        CHECK([table.dataSource tableView:table cellForRowAtIndexPath:index].accessoryType == UITableViewCellAccessoryCheckmark);
+    };
+    select(@"London", @"london");
+    side.selectedSegmentIndex = 1;
+    [side sendActionsForControlEvents:UIControlEventValueChanged];
+    CHECK(!reply.hidden && !search.text.length);
+    select(@"Sicilian", @"sicilian");
+    search.text = @"";
+    [search.delegate searchBar:search textDidChange:@""];
+    [nav.view layoutIfNeeded];
+    auto renderer = [[UIGraphicsImageRenderer alloc] initWithSize:nav.view.bounds.size];
+    [[renderer PNGDataWithActions:^(UIGraphicsImageRendererContext *context) {
+        [nav.view.layer renderInContext:context.CGContext];
+    }] writeToFile:document(@"controls-openings.png") atomically:YES];
+    reply.selectedSegmentIndex = 1;
+    [reply sendActionsForControlEvents:UIControlEventValueChanged];
+    select(@"Grunfeld", @"grunfeld");
+    CHECK(!saved);
+    auto button = picker.navigationItem.rightBarButtonItem;
+    [UIApplication.sharedApplication sendAction:button.action to:button.target from:button forEvent:nil];
+    CHECK(saved.count == 3 && [saved[@"White"] isEqual:@"london"] &&
+          [saved[@"e4"] isEqual:@"sicilian"] && [saved[@"d4"] isEqual:@"grunfeld"]);
+    NSString *suite = @"dev.chess.BoardSmoke.openings";
+    auto defaults = [[NSUserDefaults alloc] initWithSuiteName:suite];
+    auto options = [CHAutoOptions new];
+    options.repertoire = saved;
+    [options save:defaults];
+    auto restored = [CHAutoOptions new];
+    [restored load:defaults];
+    CHECK([restored.repertoire isEqual:saved]);
+    [defaults setObject:@{@"White":@"sicilian", @"d4":@4, @"e4":@"unknown"} forKey:@"ChessAssist_APRepertoire"];
+    [restored load:defaults];
+    CHECK(!restored.repertoire.count);
+    [defaults removePersistentDomainForName:suite];
 }
 
 static void checkLabels(UIView *v, CGFloat width) {
@@ -768,6 +840,8 @@ static void checkLabels(UIView *v, CGFloat width) {
     CHAutoPlayer *player = board.player;
     [player menuOpened];
     auto panel = [[CHAutoPlayPanel alloc] initWithPlayer:player dismiss:^{}];
+    CHECK(control(panel, @"Pick opening"));
+    checkOpeningPicker();
     UISwitch *opening = (UISwitch *)control(panel, @"Play my opening");
     CHECK(opening);
     opening.on = YES;
@@ -939,7 +1013,7 @@ static void checkLabels(UIView *v, CGFloat width) {
     board.contacts = [NSMutableArray array];
     board.test = test;
     board.player = player;
-    board.playerColor = board.flipped = gridTest(test) || test == Stuck || test == BlackOpening ||
+    board.playerColor = board.flipped = gridTest(test) || test == Stuck || test == BlackOpening || test == SicilianBook ||
         test == HeldForTurn || test == ReleasedBeforeTurn;
     [self.window.rootViewController.view addSubview:board];
     __weak TestBoard *weakBoard = board;
@@ -1004,7 +1078,23 @@ static void checkLabels(UIView *v, CGFloat width) {
     board.cover = cover;
     if (test == Covered || test == CoveredDestination) [self.window.rootViewController.view addSubview:cover];
     if (test == ResumeSearch) [player resignActive];
-    [player offer:candidate alternative:nil fen:position board:board choices:Choices{}];
+    if (test == LondonBook || test == SicilianBook) {
+        [player menuOpened];
+        o.repertoire = @{@"White":@"london", @"e4":@"sicilian", @"d4":@"slav"};
+        o.alternateEnabled = YES;
+        o.alternatePercent = 100;
+        o.enabled = NO;
+        CHECK(![player offerOpening:position board:board]);
+        o.enabled = YES;
+        o.openingMoves = 5;
+        CHECK(![player offerOpening:position board:board]);
+        o.openingMoves = 0;
+        CHECK([player offerOpening:position board:board]);
+        [player offer:candidate alternative:candidate fen:position board:board choices:Choices{}];
+        CHECK([player.bookMove isEqual:(test == LondonBook ? @"d2d4" : @"c7c5")]);
+        CHECK(!board.contacts.count);
+        [player menuClosed];
+    } else [player offer:candidate alternative:nil fen:position board:board choices:Choices{}];
     if (test >= ResumeDelay && test != ResumeGesture && test != ResumeAfterDelivery) {
         if (test == ResumeManual) [player manualTouch:board];
         [player resignActive];
