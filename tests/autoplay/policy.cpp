@@ -178,6 +178,8 @@ static void testPacing() {
     assert(thinkTime(t, Difficulty::Critical, .99, .99) == 8);
     t.jitter = 2;
     assert(thinkTime(t, Difficulty::Normal, .25, 0) == 7);
+    t.seconds = 0;
+    assert(thinkTime(t, Difficulty::Normal, .99, 1) == 0);
     for (int i = 0; i <= 1000; ++i) {
         double seconds = secondsFromSlider(i / 1000.);
         assert(std::abs(secondsFromSlider(sliderFromSeconds(seconds)) - seconds) < 1e-8);

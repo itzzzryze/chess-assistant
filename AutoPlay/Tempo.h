@@ -102,6 +102,7 @@ struct Timing {
 // thinks, with less spread for forced replies.
 inline double thinkTime(const Timing& t, Difficulty level, double u, double v) {
     const double seconds = std::clamp(t.seconds, 0.0, MaxThink);
+    if (seconds == 0) return 0;
     u = std::clamp(u, 0.0, 1.0);
     v = std::clamp(v, 0.0, 1.0);
     if (t.pace == Pace::Fixed)
