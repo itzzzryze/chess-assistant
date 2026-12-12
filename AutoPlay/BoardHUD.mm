@@ -46,10 +46,17 @@ NSString *CHScoreText(double whitePawns, int whiteMate, BOOL percent, double whi
     return [NSString stringWithFormat:@"%+.1f", fabs(whitePawns) < .05 ? 0. : whitePawns];
 }
 
+static NSString *resultKey(NSString *text) {
+    if (!text.length || text.length > 128) return nil;
+    return [[text.lowercaseString componentsSeparatedByCharactersInSet:
+             NSCharacterSet.letterCharacterSet.invertedSet] componentsJoinedByString:@""];
+}
+
 static NSString *resultTitle(NSString *text, NSInteger player) {
-    if (!text.length || text.length > 64) return nil;
-    NSString *key = [[text.lowercaseString componentsSeparatedByCharactersInSet:
-                      NSCharacterSet.letterCharacterSet.invertedSet] componentsJoinedByString:@""];
+    // VoiceOver can combine a title and reason in one accessibility element.
+    NSString *key = resultKey([text componentsSeparatedByCharactersInSet:
+        [NSCharacterSet characterSetWithCharactersInString:@"\n,"]].firstObject);
+    if (!key.length) return nil;
     if ([@[@"duhastgewonnen", @"dugewinnst", @"youwon", @"youwin", @"victory"] containsObject:key]) return @"WIN";
     if ([@[@"duhastverloren", @"duverlierst", @"youlost", @"youlose", @"defeat"] containsObject:key]) return @"LOSS";
     if ([@[@"remis", @"unentschieden", @"draw", @"drawngame", @"gamedrawn"] containsObject:key]) return @"DRAW";
@@ -63,6 +70,60 @@ static NSString *resultTitle(NSString *text, NSInteger player) {
     return nil;
 }
 
+static NSString *viewText(UIView *v) {
+    if ([v isKindOfClass:UILabel.class]) {
+        UILabel *label = (UILabel *)v;
+        return label.text.length ? label.text : label.attributedText.length ? label.attributedText.string : label.accessibilityLabel;
+    }
+    if ([v isKindOfClass:UIButton.class]) {
+        UIButton *button = (UIButton *)v;
+        return button.currentTitle ?: button.currentAttributedTitle.string ?: button.accessibilityLabel;
+    }
+    return v.isAccessibilityElement ? v.accessibilityLabel : nil;
+}
+
+// Some game-over sheets are hosted by a different view class or window.
+// Find their common container from the visible title and a result-specific
+// action. A lone "Draw" control or a history row is not a game result.
+UIView *CHFindResultDialog(UIWindow *window, NSInteger player) {
+    if (!window || window.hidden || window.alpha < .05) return nil;
+    Class native = NSClassFromString(@"CHStandardGameOverView");
+    NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithObject:window];
+    UIView *heading = nil, *action = nil, *timed = nil;
+    BOOL aborted = NO;
+    for (int count = 0; stack.count && count < 3500; ++count) {
+        UIView *v = stack.lastObject;
+        [stack removeLastObject];
+        if (v.hidden || v.alpha < .05) continue;
+        BOOL host = (native && [v isKindOfClass:native]) ||
+                    ([v respondsToSelector:@selector(headerTitleLabel)] &&
+                     [v respondsToSelector:NSSelectorFromString(@"createNewGameButton")]);
+        if (host && CGRectIntersectsRect(window.bounds, [v convertRect:v.bounds toView:window])) return v;
+        if ([NSStringFromClass(v.class) containsString:@"WebView"]) continue;
+        [stack addObjectsFromArray:v.subviews];
+        NSString *text = viewText(v);
+        if (!text.length || text.length > 128) continue;
+        NSString *key = resultKey(text);
+        if (!key.length || !CGRectIntersectsRect(window.bounds, [v convertRect:v.bounds toView:window])) continue;
+        if ([key isEqual:@"revanche"] || [key isEqual:@"rematch"] ||
+            [key isEqual:@"partieanalyse"] || [key isEqual:@"gamereview"]) action = v;
+        if (([key hasPrefix:@"neue"] || [key hasPrefix:@"new"]) &&
+            [text rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet].location != NSNotFound)
+            timed = v;
+        if (!heading && !(v.accessibilityTraits & UIAccessibilityTraitButton) &&
+            ![v isKindOfClass:UIControl.class] && ![v.superview isKindOfClass:UIControl.class]) {
+            NSString *title = resultTitle(text, player);
+            if (title) { heading = v; aborted = [title isEqual:@"ABORT"]; }
+        }
+    }
+    UIView *anchor = action ?: (aborted ? timed : nil);
+    if (!heading || !anchor || CGRectGetMidY([heading convertRect:heading.bounds toView:window]) >=
+        CGRectGetMidY([anchor convertRect:anchor.bounds toView:window])) return nil;
+    for (UIView *parent = heading.superview; parent && parent != window; parent = parent.superview)
+        if ([anchor isDescendantOfView:parent]) return parent;
+    return nil;
+}
+
 NSString *CHResultText(UIView *dialog, NSInteger player) {
     if (!dialog || dialog.hidden || dialog.alpha < .05) return nil;
     // Prefer the host's own header. A score or a coach message is never a result.
@@ -72,16 +133,17 @@ NSString *CHResultText(UIView *dialog, NSInteger player) {
     UILabel *titles[] = {header, popup};
     for (UILabel *label : titles) {
         if (![label isKindOfClass:UILabel.class] || label.hidden) continue;
-        NSString *result = resultTitle(label.text, player);
+        NSString *result = resultTitle(viewText(label), player);
         if (result) return result;
     }
     NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithObject:dialog];
-    for (int count = 0; stack.count && count < 160; ++count) {
+    for (int count = 0; stack.count && count < 3500; ++count) {
         UIView *v = stack.lastObject;
         [stack removeLastObject];
-        if (v.hidden || v.alpha < .05 || [v isKindOfClass:UIControl.class]) continue;
-        if ([v isKindOfClass:UILabel.class]) {
-            NSString *result = resultTitle(((UILabel *)v).text, player);
+        if (v.hidden || v.alpha < .05 || [v isKindOfClass:UIControl.class] ||
+            [NSStringFromClass(v.class) containsString:@"WebView"]) continue;
+        if (!(v.accessibilityTraits & UIAccessibilityTraitButton)) {
+            NSString *result = resultTitle(viewText(v), player);
             if (result) return result;
         }
         [stack addObjectsFromArray:v.subviews];

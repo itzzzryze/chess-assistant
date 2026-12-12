@@ -16,16 +16,32 @@ static void checkBudget(dispatch_group_t work, chess::Ticket ticket, double star
     });
 }
 
-// Only the current turn can deliver results. The next player search skips
-// obsolete work in the serial Stockfish queue.
+static dispatch_queue_t engineQueue() {
+    static dispatch_queue_t queue = dispatch_queue_create("chess.assistant.stockfish", DISPATCH_QUEUE_SERIAL);
+    return queue;
+}
+
+void EngineGradePreview(const char *fen, const char *missingPrevious,
+                        void (^done)(chess::Lines, chess::Lines)) {
+    auto ticket = chess::currentTicket();
+    std::string position = fen, baseline = missingPrevious ?: "";
+    dispatch_async(engineQueue(), ^{
+        if (ticket != chess::currentTicket()) return;
+        chess::Lines prior;
+        if (!baseline.empty()) prior = chess::search(ticket, baseline, 7, 3500, 3, 35);
+        if (ticket != chess::currentTicket()) return;
+        auto current = chess::search(ticket, position, 7, 3500, 3, 35);
+        if (ticket == chess::currentTicket()) done(prior, current);
+    });
+}
+
 static void enqueue(chess::Ticket ticket, const char *fen, int depth, int elo, int multipv,
                     EngineTimeLimit limit, EngineResultBlock done) {
-    static dispatch_queue_t queue = dispatch_queue_create("chess.assistant.stockfish", DISPATCH_QUEUE_SERIAL);
     std::string position = fen ?: "";
     int millis = limit ? limit() : 0;
     double started = NSProcessInfo.processInfo.systemUptime;
     dispatch_group_t work = dispatch_group_create();
-    dispatch_group_async(work, queue, ^{
+    dispatch_group_async(work, engineQueue(), ^{
         @autoreleasepool {
             if (ticket != chess::currentTicket()) return;
             auto result = chess::search(ticket, position, depth, elo, multipv, millis, limit != nil);
@@ -45,7 +61,7 @@ void EngineGo(const char *fen, int depth, int elo, int multipv, EngineResultBloc
 }
 
 void EngineGoPlayer(const char *fen, int depth, int elo, int multipv, EngineTimeLimit limit, EngineResultBlock done) {
-    enqueue(chess::interrupt(), fen, depth, elo, multipv, limit, done);
+    enqueue(chess::currentTicket(), fen, depth, elo, multipv, limit, done);
 }
 
 void EngineCancel(void) { chess::interrupt(); }

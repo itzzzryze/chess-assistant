@@ -67,7 +67,16 @@ bool validPolicy(NSString *fen, const MaiaResult& result) {
                     bool ok = count == 3 && lines[0].hasScore;
                     dispatch_async(dispatch_get_main_queue(), ^{
                         if (!ok) { [self finish:@"Stockfish warm-up returned no lines"]; return; }
-                        [self beginSide:NO];
+                        NSString *after = apply(firstPosition, @"d2d4");
+                        double began = NSProcessInfo.processInfo.systemUptime;
+                        EngineGradePreview(after.UTF8String, firstPosition.UTF8String, ^(chess::Lines before, chess::Lines next) {
+                            bool scored = before.count && next.count && before.lines[0].hasScore && next.lines[0].hasScore;
+                            NSLog(@"Two-position grading preview %.1f ms", (NSProcessInfo.processInfo.systemUptime - began) * 1000.);
+                            dispatch_async(dispatch_get_main_queue(), ^{
+                                if (!scored) { [self finish:@"Missing move grade scores"]; return; }
+                                [self beginSide:NO];
+                            });
+                        });
                     });
                 });
             });

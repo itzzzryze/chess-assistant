@@ -311,6 +311,25 @@ static void checkLabels(UIView *v, CGFloat width) {
     UIButton *rematch = action(@"Revanche", CGRectMake(10, 130, 145, 50), false);
     UIButton *next = action(@"Neue 3 + 2", CGRectMake(165, 130, 145, 50), true);
     UIButton *ad = action(@"Play Now", CGRectMake(10, 240, 300, 50), false);
+    // No class hook or queue instance. Find an already presented German
+    // sheet solely by its visible title and actions.
+    result.text = @"Schwarz gewinnt";
+    CHECK(CHFindResultDialog(self.window, 0) == dialog);
+    CHECK([CHResultText(CHFindResultDialog(self.window, 0), 0) isEqual:@"LOSS"]);
+    CHECK([CHResultText(CHFindResultDialog(self.window, 1), 1) isEqual:@"WIN"]);
+    result.text = @"Du hast gewonnen!";
+    CHECK([CHResultText(CHFindResultDialog(self.window, 0), 0) isEqual:@"WIN"]);
+    result.text = nil;
+    result.accessibilityLabel = @"Schwarz gewinnt, durch Aufgabe";
+    CHECK([CHResultText(CHFindResultDialog(self.window, 0), 0) isEqual:@"LOSS"]);
+    result.accessibilityLabel = nil;
+    result.text = @"Weiß gewinnt";
+    dialog.hidden = YES;
+    CHECK(!CHFindResultDialog(self.window, 0));
+    dialog.hidden = NO;
+    rematch.hidden = review.hidden = YES;
+    CHECK(!CHFindResultDialog(self.window, 0));
+    rematch.hidden = review.hidden = NO;
     auto cancelButton = [&]() -> UIButton * {
         for (UIView *v in self.window.subviews)
             if ([v.accessibilityIdentifier isEqual:@"AutoNewGameCancel"]) return (UIButton *)v;
@@ -400,6 +419,7 @@ static void checkLabels(UIView *v, CGFloat width) {
     result.text = @"Spiel abgebrochen";
     rematch.hidden = YES;
     next.frame = CGRectMake(10, 70, 300, 50);
+    CHECK([CHResultText(CHFindResultDialog(self.window, 0), 0) isEqual:@"ABORT"]);
     poll(40);
     CHECK([cancelButton().currentTitle containsString:@"3+2"]);
     poll(43);
@@ -418,6 +438,7 @@ static void checkLabels(UIView *v, CGFloat width) {
         game.frame = CGRectMake(10, 70, 300, 50);
         [modal addSubview:game];
         native.resultView = modal;
+        CHECK(CHFindResultDialog(self.window, 0) == modal);
         if (!i) modal.createNewGameButton = game;
         [game addTarget:modal action:@selector(newGame:) forControlEvents:UIControlEventTouchUpInside];
         [native pollAt:50 + 10*i enabled:YES];

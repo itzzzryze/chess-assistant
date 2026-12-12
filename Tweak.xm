@@ -60,10 +60,9 @@ static const CGFloat arrowThickness[] = {0.35, 0.7, 1.0, 1.4};
 static CGFloat   gArrowThick = 1.0;
 static BOOL      gArrowEvalColor = YES;
 static BOOL      gTrackQuality = YES;
-static NSString *gQualFen = nil;
-static double    gQualWhiteEval = 0;
-static BOOL      gQualHave = NO;
-static NSString *gLastQualDone = nil;
+static grading::Tracker gGrades;
+static __weak UIView *gGradeBoard;
+static NSUInteger gGradeGeneration;
 static double    gAccSum = 0;
 static int       gAccCount = 0;
 static NSString *gLastMoveQuality = nil;
@@ -79,13 +78,13 @@ static void clearGrade(void) {
     gGradeSquare = -1;
 }
 static int    gQ[Q_COUNT] = {0};
-static double gQual2ndWhite = 0;
-static BOOL   gQualHave2nd = NO;
 static CGFloat gEvalLabelAlpha = 1.0;
 static BOOL gShowEvalLabels = YES;
 static BOOL gUseMaia = NO;
 static CHAutoPlayer *gAutoPlayer;
 static CHNewGameQueue *gNewGameQueue;
+static BOOL gShowingResult;
+static NSInteger gResultPlayer = -1;
 // Swift property callbacks can run off the main thread. Publish the entire
 // snapshot and its freshness together. UIKit consumes it on the main queue.
 struct BoardSnapshot {
@@ -248,8 +247,9 @@ static double moveAccuracy(double winBefore, double winAfter) {
 }
 
 static void discardQualitySample(void) {
-    gQualFen = nil;
-    gQualHave = NO; gQualHave2nd = NO; gLastQualDone = nil;
+    ++gGradeGeneration;
+    gGrades = {};
+    gGradeBoard = nil;
 }
 
 static void resetAccuracy(void) {
@@ -259,75 +259,60 @@ static void resetAccuracy(void) {
     discardQualitySample();
 }
 
-// Treat forced mate as a decisive result for move accuracy. Engine scores
-// are relative to the side to move, which changes between samples.
-static double gradeEvalWhite(const EngineLine &line, BOOL stmWhite) {
-    double score = line.isMate ? (line.score > 0 ? 100. : -100.) : line.score / 100.;
-    return stmWhite ? score : -score;
+static void presentGrade(const grading::Move& move, grading::Grade grade, UIView *board) {
+    if (grade.category < 0 || !gEnabled || !gTrackQuality || !board.window ||
+        board != activeBoard() || gNewGameQueue.resultView.window) return;
+    if (move.player == gMyColor) {
+        double acc = moveAccuracy(grade.before, grade.after);
+        ++gQ[grade.category];
+        gAccSum += acc;
+        ++gAccCount;
+        gLastMoveQuality = [NSString stringWithFormat:@"%@  ·  %.1f%% accuracy", qName(grade.category), acc];
+        [[NSNotificationCenter defaultCenter] postNotificationName:CHMoveGraded object:nil];
+    }
+    if (gAutoPlayer.hidingHints) return;
+    clearGrade();
+    gGradeSquare = move.destination;
+    gGradeBadge = CHGradeBadge(grade.category, MIN(32., MAX(17., round(board.bounds.size.width * .46 / 8))));
+    CHPlaceBadge(gGradeBadge, board, gGradeSquare, detectBoardFlipped(board));
 }
 
-static void noteUserEval(NSString *fen, double whiteEval, BOOL valid,
-                         double secondWhite, BOOL have2nd) {
-    gQualFen = [fen copy];
-    gQualWhiteEval = whiteEval;
-    gQualHave = valid;
-    gQual2ndWhite = secondWhite;
-    gQualHave2nd = have2nd;
-}
-
-static void analyzeUserMove(NSString *oppFen) {
-    predictOpponent(oppFen);
-    if (!gEnabled || !gTrackQuality || !oppFen.length || ![oppFen isEqual:gOpponentFen]) return;
-    if ([oppFen isEqualToString:gLastQualDone]) return;
-    if (!gQualHave || gMyColor < 0 || !gSearchBoard.window || gSearchBoard != gOpponentBoard) return;
-    // A quick manual move or forced reply can beat the score calculation.
-    // Consume a sample once and only for its immediate legal successor.
-    gQualHave = NO;
-    if (![gQualFen containsString:gMyColor ? @" b " : @" w "] ||
-        ![oppFen containsString:gMyColor ? @" w " : @" b "]) return;
-    NSString *placement = [oppFen componentsSeparatedByString:@" "].firstObject;
-    std::string played, after;
-    autoplay::Decision facts;
-    if (chess::nextPosition(gQualFen.UTF8String, placement.UTF8String, false, &played).empty() ||
-        !chess::inspectMove(gQualFen.UTF8String, played.c_str(), facts, after)) return;
-    int destination = autoplay::square(played[2], played[3]);
-
-    const NSUInteger generation = gSearchGeneration;
-    gLastQualDone = [oppFen copy];
-    double beforeWhite = gQualWhiteEval;
-    double secondWhite = gQual2ndWhite;
-    BOOL   have2nd     = gQualHave2nd;
-    int    userColor   = gMyColor;
-    BOOL   stmWhite    = ([oppFen rangeOfString:@" w "].location != NSNotFound);
-    NSInteger depth    = MAX(14, eloToDepth(gElo)); // stable evals matter more than speed here
-
-    EngineGo([oppFen UTF8String], (int)depth, (int)gElo, 1,
-             ^(const EngineLine *lines, int count) {
-        if (!count || !lines[0].hasScore) return;
-        double afterWhite = gradeEvalWhite(lines[0], stmWhite);
+// The first search on either turn is a short, full-strength grading pass.
+// The position's normal search can replace its cached lines for the next move.
+static void gradePosition(NSString *fen, UIView *board) {
+    if (!gTrackQuality || !board.window || gPuzzleCtx || gMyColor < 0) {
+        clearGrade();
+        discardQualitySample();
+        return;
+    }
+    if (board != gGradeBoard) {
+        discardQualitySample();
+        gGradeBoard = board;
+    }
+    if (gGrades.fen == fen.UTF8String) return;
+    clearGrade();
+    NSUInteger generation = ++gGradeGeneration;
+    // The first board callback can arrive just after White moves. Only a
+    // verified one-ply successor of the starting position can be graded.
+    if (gGrades.fen.empty() && [fen containsString:@" b "] && [fen hasSuffix:@" 1"])
+        gGrades.fen = autoplay::Initial;
+    std::string previous = gGrades.fen;
+    grading::Move move = gGrades.advance(fen.UTF8String);
+    grading::Grade instant = move.assess();
+    if (instant.category >= 0) presentGrade(move, instant, board);
+    // A very fast manual move can interrupt the previous preview before
+    // it has returned any score. Reconstruct that baseline on the worker.
+    BOOL missing = move.destination >= 0 && instant.category < 0 && !move.prior.count;
+    EngineGradePreview(fen.UTF8String, missing ? previous.c_str() : nullptr,
+                       ^(chess::Lines baseline, chess::Lines current) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (!gEnabled || !gTrackQuality || generation != gSearchGeneration ||
-                userColor != gMyColor || ![gLastQualDone isEqual:oppFen] || activeBoard() != gSearchBoard) return;
-            double beforeUs = (userColor == 1) ? -beforeWhite : beforeWhite;
-            double afterUs  = (userColor == 1) ? -afterWhite  : afterWhite;
-            double secondUs = (userColor == 1) ? -secondWhite : secondWhite;
-
-            double winBefore = evalToWinPct(beforeUs, NO, 0);
-            double winAfter  = evalToWinPct(afterUs, NO, 0);
-
-            int cat = CHGradeMove(winBefore, winAfter, have2nd ? beforeUs - secondUs : 0, facts);
-            gQ[cat]++;
-            double acc = moveAccuracy(winBefore, winAfter);
-            gAccSum += acc; gAccCount++;
-            gLastMoveQuality = [NSString stringWithFormat:@"%@  ·  %.1f%% accuracy", qName(cat), acc];
-            [[NSNotificationCenter defaultCenter] postNotificationName:CHMoveGraded object:nil];
-            clearGrade();
-            if (!gAutoPlayer.hidingHints && !gNewGameQueue.resultView.window) {
-                UIView *board = activeBoard();
-                gGradeSquare = destination;
-                gGradeBadge = CHGradeBadge(cat, MIN(32., MAX(17., round(board.bounds.size.width * .46 / 8))));
-                CHPlaceBadge(gGradeBadge, board, destination, detectBoardFlipped(board));
-            }
+            if (generation != gGradeGeneration || !gTrackQuality || board != gGradeBoard ||
+                board != activeBoard() || !board.window || gNewGameQueue.resultView.window) return;
+            gGrades.lines = current;
+            if (instant.category >= 0 || move.destination < 0) return;
+            grading::Move pending = move;
+            if (missing) pending.prior = baseline;
+            presentGrade(pending, pending.assess(current.count ? &current.lines[0] : nullptr), board);
         });
     });
 }
@@ -1840,8 +1825,9 @@ static void updateFloatBtn(void) {
         if (!gFloatBtn) return;
         UIView *result = gNewGameQueue.resultView;
         NSString *face = @"♟";
-        if (result.window) face = CHResultText(result, gMyColor) ?: @"♟";
+        if (result.window) face = CHResultText(result, gResultPlayer) ?: @"♟";
         else if (gEnabled && gBarHave && !gAutoPlayer.hidingHints) face = currentEvalText();
+        gFloatFace.alpha = result.window ? MAX(gButtonAlpha, .95) : gButtonAlpha;
         if (!gCountdownRing) gFloatBtn.accessibilityValue = face;
         if ([face isEqual:gFloatFace.text]) return;
         gFloatFace.text = face;
@@ -2337,7 +2323,6 @@ static void predictOpponent(NSString *fen) {
     UIView *board = activeBoard();
     if (!gEnabled || !board.window || !fen.length) return;
     if ([fen isEqual:gOpponentFen] && board == gOpponentBoard) return;
-    clearGrade();
     gOpponentFen = [fen copy];
     gOpponentBoard = board;
     NSUInteger request = ++gOpponentRequest;
@@ -2346,6 +2331,7 @@ static void predictOpponent(NSString *fen) {
     EngineCancel();
     gLastFen = nil;
     clearArrow();
+    gradePosition(fen, board);
     if (!gOpponentEnabled || gPuzzleCtx || gMyColor < 0 || gAutoPlayer.hidingHints ||
         !fenHasBothKings(fen) || !StockfishFenLegal(fen.UTF8String)) return;
     int count = (int)gOpponentCount;
@@ -2402,8 +2388,8 @@ static void fetchMove(NSString *fen) {
     }
     observeAutoPlay(fen, YES);
     if ([fen isEqualToString:gLastFen] && drawBoard == gSearchBoard) return;
-    clearGrade();
-    discardQualitySample();
+    EngineCancel();
+    gradePosition(fen, drawBoard);
     gLastFen = [fen copy];
     gSearchBoard = drawBoard;
     NSUInteger generation = ++gSearchGeneration;
@@ -2424,7 +2410,6 @@ static void fetchMove(NSString *fen) {
         }
     }
     if (gUseMaia) {
-        EngineCancel();
         ensureMaiaLoaded();
         if (!MaiaAvailable()) {
             if (sMaiaFailed && !forced) {
@@ -2458,21 +2443,6 @@ static void fetchMove(NSString *fen) {
             });
         });
 
-        if (gTrackQuality) {
-            NSInteger gdepth = MAX(14, eloToDepth(gElo));
-            EngineGo([fen UTF8String], (int)gdepth, (int)gElo, 2,
-                     ^(const EngineLine *lines, int count) {
-                BOOL hasScore = count > 0 && lines[0].hasScore;
-                BOOL have2nd = count >= 2 && lines[1].hasScore;
-                double rawWhite = hasScore ? gradeEvalWhite(lines[0], stmWhite) : 0;
-                double secondWhite = have2nd ? gradeEvalWhite(lines[1], stmWhite) : 0;
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    if (!gTrackQuality || generation != gSearchGeneration || drawBoard != activeBoard() ||
-                        ![snap isEqualToString:gLastFen]) return;
-                    noteUserEval(snap, rawWhite, hasScore, secondWhite, have2nd);
-                });
-            });
-        }
         return;
     }
 
@@ -2512,9 +2482,9 @@ static void fetchMove(NSString *fen) {
             [extras addObject:@{@"move": mv, @"label": formatEvalLabel(evUs, cm, mateUs)}];
         }
 
-        BOOL have2nd = count >= 2 && lines[1].hasScore;
-        double gradeWhite = hasScore ? gradeEvalWhite(lines[0], stmWhite) : 0;
-        double secondWhite = have2nd ? gradeEvalWhite(lines[1], stmWhite) : 0;
+        chess::Lines analyzed;
+        for (int i = 0; i < count && i < (int)analyzed.lines.size(); ++i)
+            if (lines[i].hasScore) analyzed.lines[analyzed.count++] = lines[i];
         dispatch_async(dispatch_get_main_queue(), ^{
             if (generation != gSearchGeneration || ![snap isEqualToString:gLastFen] ||
                 drawBoard != activeBoard() || !gEnabled || gOpponentFen) return;
@@ -2529,7 +2499,8 @@ static void fetchMove(NSString *fen) {
                 else { double cp = lscore / 100.0; rawWhite = stmWhite ? cp : -cp; }
             }
             applyEngineResult(bm, extras, mate, mateIn, rawWhite, drawBoard, choices);
-            if (gTrackQuality) noteUserEval(snap, gradeWhite, hasScore, secondWhite, have2nd);
+            if (gTrackQuality && analyzed.count && gGrades.fen == snap.UTF8String && gGradeBoard == drawBoard)
+                gGrades.lines = analyzed;
         });
     });
 }
@@ -2687,7 +2658,7 @@ static void consumeBoardPosition(NSString *fen, BOOL fresh) {
     gLastEngineFEN = [fen copy];
     parseFEN(fen);
     if (!gPuzzleCtx) ReviewRecordPosition(fen, gMyColor, gBoardView);
-    if (gMyColor >= 0 && gMyColor != gSide) { analyzeUserMove(fen); return; }
+    if (gMyColor >= 0 && gMyColor != gSide) { predictOpponent(fen); return; }
     gForcedFlip = -1;
     fetchMove(fen);
 }
@@ -2746,7 +2717,7 @@ static void enginePollTick(void) {
                         gForcedFlip = -1;
                         fetchMove(fen);
                     } else {
-                        analyzeUserMove(fen);
+                        predictOpponent(fen);
                     }
                 }
             }
@@ -3115,7 +3086,7 @@ static BOOL processBotBoard(UIView *board) {
     if (gBotSide == userColor) {
         fetchMove(fen);
     } else {
-        analyzeUserMove(fen);
+        predictOpponent(fen);
     }
     return YES;
 }
@@ -3282,7 +3253,7 @@ static void hook_layoutSubviews(id self, SEL _cmd) {
     updateEvalBar();
 
     NSDate *now = [NSDate date];
-    if (gLastLayoutCheck && [now timeIntervalSinceDate:gLastLayoutCheck] < 0.5) return;
+    if (gLastLayoutCheck && [now timeIntervalSinceDate:gLastLayoutCheck] < (gTrackQuality ? .08 : .5)) return;
     gLastLayoutCheck = now;
 
     BOOL handledBotBoard = processBotBoard(boardSelf);
@@ -3574,7 +3545,7 @@ static void hook_layoutSubviews(id self, SEL _cmd) {
                 ReviewRecordPosition(currentFEN, gMyColor, boardSelf);
             if (gMyColor >= 0 && gMyColor != gSide) {
 
-                analyzeUserMove(currentFEN);
+                predictOpponent(currentFEN);
                 return;
             }
             dbg([NSString stringWithFormat:@"FEN: %@", [currentFEN substringToIndex:MIN(currentFEN.length, 55)]]);
@@ -3618,7 +3589,7 @@ static void consumeEncodedMoves(id self, NSString *encoded) {
         if (currentFEN.length) {
             parseFEN(currentFEN);
             if (gMyColor >= 0 && gMyColor != gSide) {
-                analyzeUserMove(currentFEN);
+                predictOpponent(currentFEN);
                 return;
             }
             dbg([NSString stringWithFormat:@"FEN(setter): %@", [currentFEN substringToIndex:MIN(currentFEN.length, 55)]]);
@@ -3644,22 +3615,55 @@ static void hook_setEncodedMoves(id self, SEL _cmd, NSString *encoded) {
 - (void)applicationDidBecomeActive:(id)app;
 @end
 
+static NSInteger resultPlayer(void) {
+    if (gMyColor == 0 || gMyColor == 1) return gMyColor;
+    UIView *board = activeBoard();
+    return board.window ? (detectBoardFlipped(board) ? 1 : 0) : -1;
+}
+
+static void setResultDialog(UIView *dialog) {
+    if (dialog == gNewGameQueue.resultView && gShowingResult == (dialog != nil)) {
+        if (dialog && gResultPlayer < 0) gResultPlayer = resultPlayer();
+        return;
+    }
+    gShowingResult = dialog != nil;
+    gNewGameQueue.resultView = dialog;
+    if (dialog) {
+        gResultPlayer = resultPlayer();
+        // Even a zero-move abort can be followed by the identical start FEN.
+        // Drop the old search and the old turn's skip and gesture state.
+        discardPosition();
+        [gAutoPlayer reset];
+    } else {
+        gResultPlayer = -1;
+        gBarHave = NO;
+        updateFloatBtn();
+    }
+}
+
+// Keep result detection independent of the queue switch and class hook.
+// A sheet can be attached before its heading is populated or live in a
+// separate window. Polling also clears the result when a reused sheet hides.
+static void refreshResultDialog(void) {
+    if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+    UIWindowScene *scene = activeBoard().window.windowScene ?: gBtnWin.windowScene;
+    NSArray *windows = scene ? scene.windows : UIApplication.sharedApplication.windows;
+    NSInteger player = gShowingResult && gResultPlayer >= 0 ? gResultPlayer : resultPlayer();
+    for (UIWindow *window in windows.reverseObjectEnumerator) {
+        if (window == gBtnWin || window == gMenuWin) continue;
+        UIView *dialog = CHFindResultDialog(window, player);
+        if (dialog) { setResultDialog(dialog); return; }
+    }
+    setResultDialog(nil);
+}
+
 @interface CHStandardGameOverView : UIView
 @end
 %hook CHStandardGameOverView
 - (void)didMoveToWindow {
     %orig;
-    if (self.window) {
-        gNewGameQueue.resultView = self;
-        // Even a zero-move abort can be followed by the identical start FEN.
-        // Drop the old search and the old turn's skip and gesture state.
-        discardPosition();
-        [gAutoPlayer reset];
-    } else if (gNewGameQueue.resultView == self) {
-        gNewGameQueue.resultView = nil;
-        gBarHave = NO;
-        updateFloatBtn();
-    }
+    if (self.window) setResultDialog(self);
+    else if (gNewGameQueue.resultView == self) setResultDialog(nil);
 }
 %end
 
@@ -3853,8 +3857,30 @@ static void installBoardHooks(void) {
 
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
+        // Some boards publish changes without invoking the move setter.
+        // Check just the move record here, leaving hierarchy scans and
+        // unchanged-position processing on the slower maintenance timer.
+        [NSTimer scheduledTimerWithTimeInterval:.06 repeats:YES block:^(NSTimer *t) {
+            if (!gEnabled || !gTrackQuality || gShowingResult || gPuzzleCtx ||
+                UIApplication.sharedApplication.applicationState != UIApplicationStateActive ||
+                !activeBoard().window) return;
+            static __weak id previousGame;
+            static NSString *previousMoves;
+            id game = gOnlineGame;
+            SEL moves = NSSelectorFromString(@"encodedMoves");
+            if (![game respondsToSelector:moves]) return;
+            @try {
+                NSString *encoded = ((NSString *(*)(id, SEL))objc_msgSend)(game, moves);
+                if (![encoded isKindOfClass:NSString.class] ||
+                    (game == previousGame && [encoded isEqual:previousMoves])) return;
+                previousGame = game;
+                previousMoves = [encoded copy];
+                consumeEncodedMoves(game, previousMoves);
+            } @catch (NSException *exception) {}
+        }];
         [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *t) {
             [gAutoPlayer updateIdleTimer:gEnabled];
+            if (gEnabled || gShowingResult) refreshResultDialog();
             if (gNewGameQueue.resultView.window) updateFloatBtn();
             else enginePollTick();
             [gNewGameQueue pollAt:NSProcessInfo.processInfo.systemUptime

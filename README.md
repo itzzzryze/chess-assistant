@@ -80,7 +80,7 @@ Stockfish 18 uses embedded NNUE networks and a configurable strength. Maia 3 run
 - ELO slider from 400 to 3500, mapped to search depth plus skill level and UCI_LimitStrength
 - Up to 3 candidate arrows, each labeled with its own eval
 - The evaluation strip and floating button both show the score or win percentage from White’s perspective. Positive favors White and negative favors Black. The strip sits above the board or below it if space is tight. The button shows **WIN**, **LOSS**, **DRAW** or **ABORT** on recognized English and German result screens.
-- Move Analysis marks the destination square with the app’s own move icons and shows accuracy and a breakdown in settings. Grades are local estimates based on engine scores and the position. They can differ from Chess.com Game Review.
+- Move Analysis marks the latest move by either side with the app’s own icons. Accuracy and the breakdown in settings count only your moves. Book moves, forced replies and moves with a cached score can show a badge as soon as the position changes. Other moves use a short Stockfish search. Grades are local estimates and can differ from Chess.com Game Review.
 - Auto Play with clock-aware timing, optional manual openings and per-turn overrides
 - Long-press the floating ♟ button to pause or resume the assistant right away
 - Live detection of about 40 openings, including the Ruy Lopez, Najdorf, Caro-Kann and Queen's Gambit, shown in the panel

@@ -1,6 +1,7 @@
 #include "../../StockfishBridge.h"
 #include "../../AutoPlay/Position.h"
 #include "../../AutoPlay/BoardHistory.h"
+#include "../../AutoPlay/MoveGrade.h"
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -40,6 +41,46 @@ static void checkSnapshots() {
     CHECK(late.observe(placement(e5), 0, 1) == e5 && !late.newGame);
 }
 
+static void checkGrades() {
+    grading::Tracker tracker;
+    std::string start(autoplay::Initial), d4, d5;
+    autoplay::Decision facts;
+    CHECK(inspectMove(start.c_str(), "d2d4", facts, d4));
+    CHECK(inspectMove(d4.c_str(), "d7d5", facts, d5));
+    CHECK(tracker.advance(start).destination < 0);
+    auto white = tracker.advance(d4);
+    CHECK(white.player == 0 && white.destination == 27 && white.assess().category == Q_BOOK);
+    CHECK(tracker.advance(d4).destination < 0);
+    auto black = tracker.advance(d5);
+    CHECK(black.player == 1 && black.destination == 35 && black.assess().category == Q_BOOK);
+    CHECK(tracker.advance(d4).destination < 0);
+    tracker.advance(start);
+    CHECK(tracker.advance(d5).destination < 0);
+
+    // Both sides can hang their queen. Cached scores should grade without
+    // any reply search. An unlisted move needs a score from the other side.
+    for (int color = 0; color < 2; ++color) {
+        std::string position = color ? "4k3/3q4/8/8/8/8/8/4K3 b - - 0 24" :
+                                       "4k3/8/8/8/8/8/3Q4/4K3 w - - 0 24";
+        const char *move = color ? "d7d2" : "d2d7";
+        std::string after;
+        CHECK(inspectMove(position.c_str(), move, facts, after));
+        tracker.advance(position);
+        tracker.lines.count = 2;
+        tracker.lines.lines[0] = {"d2d3", true, false, 900};
+        tracker.lines.lines[1] = color ? EngineLine{"d7d2", true, false, -600} :
+                                         EngineLine{"d2d7", true, false, -600};
+        auto played = tracker.advance(after);
+        CHECK(played.player == color && played.assess().category == Q_BLUNDER);
+        played.prior.count = 1;
+        CHECK(played.assess().category == -1);
+        EngineLine reply{"e8d7", true, false, 600};
+        CHECK(played.assess(&reply).category == Q_BLUNDER);
+        reply.isMate = true;
+        CHECK(played.assess(&reply).category == Q_BLUNDER);
+    }
+}
+
 int main() {
     const std::string start(autoplay::Initial);
     CHECK(!validPosition(nullptr));
@@ -47,6 +88,7 @@ int main() {
     CHECK(!validPosition("8/8/8/8/8/8/8/kK6 w - - 0 1"));
     CHECK(validPosition(start.c_str()));
     checkSnapshots();
+    checkGrades();
     {
         const char *position = "4k3/5p2/8/8/2B5/8/8/4K3 w - - 0 16";
         autoplay::Decision move;
