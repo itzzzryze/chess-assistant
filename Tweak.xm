@@ -8,6 +8,7 @@
 #import "engine.h"
 #import "AutoPlay/Panel.h"
 #import "AutoPlay/NewGameQueue.h"
+#import "AutoPlay/BoardHUD.h"
 #include "AutoPlay/BoardHistory.h"
 #include <mutex>
 #import "GameReview.h"
@@ -68,7 +69,15 @@ static int       gAccCount = 0;
 static NSString *gLastMoveQuality = nil;
 static BOOL      gPuzzleCtx = NO;
 
-enum { Q_BRILLIANT, Q_GREAT, Q_BEST, Q_EXCELLENT, Q_GOOD, Q_INACC, Q_MISS, Q_MISTAKE, Q_BLUNDER, Q_COUNT };
+static UIView *gGradeBadge;
+static int gGradeSquare = -1;
+static CHScoreStrip *gScoreStrip;
+static BOOL detectBoardFlipped(UIView *board);
+static void clearGrade(void) {
+    [gGradeBadge removeFromSuperview];
+    gGradeBadge = nil;
+    gGradeSquare = -1;
+}
 static int    gQ[Q_COUNT] = {0};
 static double gQual2ndWhite = 0;
 static BOOL   gQualHave2nd = NO;
@@ -218,6 +227,7 @@ static NSInteger eloToDepth(NSInteger elo) {
 }
 
 static void showQualityToast(NSString *text, UIColor *color);
+static void updateFloatBtn(NSString *text);
 static void ensureMaiaLoaded(void);
 static NSString *buildPGN(void);
 static void updateEvalBar(void);
@@ -229,71 +239,11 @@ static NSString *formatEvalLabel(double evalUs, BOOL isMate, int mateIn) {
     return [NSString stringWithFormat:@"%+.1f", evalUs];
 }
 
-static NSString *qName(int i) {
-    switch (i) {
-        case Q_BRILLIANT: return @"Brilliant";  case Q_GREAT:   return @"Great";
-        case Q_BEST:      return @"Best";        case Q_EXCELLENT: return @"Excellent";
-        case Q_GOOD:      return @"Good";        case Q_INACC:   return @"Inaccuracy";
-        case Q_MISS:      return @"Miss";        case Q_MISTAKE: return @"Mistake";
-        default:          return @"Blunder";
-    }
-}
-static NSString *qSymbol(int i) {
-    switch (i) {
-        case Q_BRILLIANT: return @"!!";  case Q_GREAT:   return @"!";
-        case Q_BEST:      return @"★";    case Q_EXCELLENT: return @"✓";
-        case Q_GOOD:      return @"•";    case Q_INACC:   return @"?!";
-        case Q_MISS:      return @"✗";    case Q_MISTAKE: return @"?";
-        default:          return @"??";
-    }
-}
-static UIColor *qColor(int i) {
-    switch (i) {
-        case Q_BRILLIANT: return [UIColor colorWithRed:0.0 green:0.78 blue:0.78 alpha:1];
-        case Q_GREAT:     return [UIColor colorWithRed:0.30 green:0.55 blue:0.95 alpha:1];
-        case Q_BEST:      return [UIColor systemGreenColor];
-        case Q_EXCELLENT: return [UIColor colorWithRed:0.40 green:0.73 blue:0.42 alpha:1];
-        case Q_GOOD:      return [UIColor systemTealColor];
-        case Q_INACC:     return [UIColor systemYellowColor];
-        case Q_MISS:      return [UIColor colorWithRed:0.95 green:0.45 blue:0.20 alpha:1];
-        case Q_MISTAKE:   return [UIColor systemOrangeColor];
-        default:          return [UIColor systemRedColor];
-    }
-}
-
 static double moveAccuracy(double winBefore, double winAfter) {
     double wl = winBefore - winAfter; if (wl < 0) wl = 0;
     double a = 103.1668 * exp(-0.04354 * wl) - 3.1669;
     if (a < 0) a = 0; if (a > 100) a = 100;
     return a;
-}
-
-static int fenMaterial(NSString *fen, int color ) {
-    NSString *place = [[fen componentsSeparatedByString:@" "] firstObject];
-    int sum = 0;
-    for (NSUInteger i = 0; i < place.length; i++) {
-        unichar ch = [place characterAtIndex:i];
-        BOOL isW = (ch >= 'A' && ch <= 'Z'), isB = (ch >= 'a' && ch <= 'z');
-        if (!isW && !isB) continue;
-        unichar u = isW ? ch : (unichar)(ch - 32);
-        int v = (u=='P')?1 : (u=='N'||u=='B')?3 : (u=='R')?5 : (u=='Q')?9 : 0;
-        if ((color == 0 && isW) || (color == 1 && isB)) sum += v;
-    }
-    return sum;
-}
-
-// Grade on win-% loss (chess.com-style) instead of raw centipawns — far more
-// stable across shallow searches, so genuinely best moves stop showing as
-// "Inaccuracy" from ±30cp eval noise.
-static int classifyMove(double winLoss, BOOL playedBest, BOOL onlyGood, BOOL sacrificed) {
-    if (playedBest && sacrificed) return Q_BRILLIANT;
-    if (playedBest && onlyGood)   return Q_GREAT;
-    if (winLoss <= 0.5)  return Q_BEST;
-    if (winLoss <= 2.0)  return Q_EXCELLENT;
-    if (winLoss <= 5.0)  return Q_GOOD;
-    if (winLoss <= 10.0) return Q_INACC;
-    if (winLoss <= 20.0) return Q_MISTAKE;
-    return Q_BLUNDER;
 }
 
 static void discardQualitySample(void) {
@@ -302,9 +252,17 @@ static void discardQualitySample(void) {
 }
 
 static void resetAccuracy(void) {
+    clearGrade();
     gAccSum = 0; gAccCount = 0; gLastMoveQuality = nil;
     for (int i = 0; i < Q_COUNT; i++) gQ[i] = 0;
     discardQualitySample();
+}
+
+// Treat forced mate as a decisive result for move accuracy. Engine scores
+// are relative to the side to move, which changes between samples.
+static double gradeEvalWhite(const EngineLine &line, BOOL stmWhite) {
+    double score = line.isMate ? (line.score > 0 ? 100. : -100.) : line.score / 100.;
+    return stmWhite ? score : -score;
 }
 
 static void noteUserEval(NSString *fen, double whiteEval, BOOL valid,
@@ -327,25 +285,25 @@ static void analyzeUserMove(NSString *oppFen) {
     if (![gQualFen containsString:gMyColor ? @" b " : @" w "] ||
         ![oppFen containsString:gMyColor ? @" w " : @" b "]) return;
     NSString *placement = [oppFen componentsSeparatedByString:@" "].firstObject;
-    if (chess::nextPosition(gQualFen.UTF8String, placement.UTF8String).empty()) return;
+    std::string played, after;
+    autoplay::Decision facts;
+    if (chess::nextPosition(gQualFen.UTF8String, placement.UTF8String, false, &played).empty() ||
+        !chess::inspectMove(gQualFen.UTF8String, played.c_str(), facts, after)) return;
+    int destination = autoplay::square(played[2], played[3]);
 
     const NSUInteger generation = gSearchGeneration;
     gLastQualDone = [oppFen copy];
     double beforeWhite = gQualWhiteEval;
     double secondWhite = gQual2ndWhite;
     BOOL   have2nd     = gQualHave2nd;
-    NSString *beforeFen = [gQualFen copy];
     int    userColor   = gMyColor;
     BOOL   stmWhite    = ([oppFen rangeOfString:@" w "].location != NSNotFound);
     NSInteger depth    = MAX(14, eloToDepth(gElo)); // stable evals matter more than speed here
 
     EngineGo([oppFen UTF8String], (int)depth, (int)gElo, 1,
              ^(const EngineLine *lines, int count) {
-        BOOL hs   = count > 0 && lines[0].hasScore;
-        BOOL mate = count > 0 && lines[0].isMate;
-        int  sc   = count > 0 ? lines[0].score : 0;
-        if (!hs || mate) return;
-        double afterWhite = (sc / 100.0) * (stmWhite ? 1 : -1);
+        if (!count || !lines[0].hasScore) return;
+        double afterWhite = gradeEvalWhite(lines[0], stmWhite);
         dispatch_async(dispatch_get_main_queue(), ^{
             if (!gEnabled || !gTrackQuality || generation != gSearchGeneration ||
                 userColor != gMyColor || ![gLastQualDone isEqual:oppFen] || activeBoard() != gSearchBoard) return;
@@ -355,24 +313,20 @@ static void analyzeUserMove(NSString *oppFen) {
 
             double winBefore = evalToWinPct(beforeUs, NO, 0);
             double winAfter  = evalToWinPct(afterUs, NO, 0);
-            double winLoss   = winBefore - winAfter;
-            if (winLoss < 0) winLoss = 0;
 
-            BOOL playedBest = winLoss <= 0.5;
-            BOOL onlyGood   = have2nd && (beforeUs - secondUs) >= 1.5;
-
-            int dBefore = fenMaterial(beforeFen, userColor) - fenMaterial(beforeFen, 1 - userColor);
-            int dAfter  = fenMaterial(oppFen,    userColor) - fenMaterial(oppFen,    1 - userColor);
-            BOOL sacrificed = (dAfter <= -2) && (dAfter < dBefore);
-
-            int cat = classifyMove(winLoss, playedBest, onlyGood, sacrificed);
+            int cat = CHGradeMove(winBefore, winAfter, have2nd ? beforeUs - secondUs : 0, facts);
             gQ[cat]++;
             double acc = moveAccuracy(winBefore, winAfter);
             gAccSum += acc; gAccCount++;
-            gLastMoveQuality = [NSString stringWithFormat:@"%@ (-%.1f%%)", qName(cat), winLoss];
+            gLastMoveQuality = [NSString stringWithFormat:@"%@  ·  %.1f%% accuracy", qName(cat), acc];
             [[NSNotificationCenter defaultCenter] postNotificationName:CHMoveGraded object:nil];
-            if (!gAutoPlayer.hidingHints)
-                showQualityToast([NSString stringWithFormat:@"%@ %@", qSymbol(cat), qName(cat)], qColor(cat));
+            clearGrade();
+            if (!gAutoPlayer.hidingHints && !gNewGameQueue.resultView.window) {
+                UIView *board = activeBoard();
+                gGradeSquare = destination;
+                gGradeBadge = CHGradeBadge(cat, MIN(32., MAX(17., round(board.bounds.size.width * .46 / 8))));
+                CHPlaceBadge(gGradeBadge, board, destination, detectBoardFlipped(board));
+            }
         });
     });
 }
@@ -484,6 +438,9 @@ static void discardPosition(void) {
     // A partial update is not a license to finish a move on the old board.
     [gAutoPlayer invalidateSuggestion];
     discardQualitySample();
+    clearGrade();
+    removeEvalBar();
+    gBarHave = NO;
     if (gLastFen || gOpponentFen) {
         ++gSearchGeneration;
         ++gOpponentRequest;
@@ -656,13 +613,13 @@ static void drawArrowsCore(UIView *board, BOOL flipped) {
             CATextLayer *tl = [CATextLayer layer];
             tl.opacity = gEvalLabelAlpha;
             tl.string = label;
-            tl.fontSize = MAX(8.0, sqSize * 0.30);
+            tl.fontSize = MAX(10.0, MIN(15., sqSize * 0.28));
             tl.alignmentMode = kCAAlignmentCenter;
             tl.foregroundColor = [UIColor whiteColor].CGColor;
-            tl.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.6].CGColor;
-            tl.cornerRadius = 3; tl.masksToBounds = YES;
+            tl.backgroundColor = [UIColor colorWithWhite:.075 alpha:.93].CGColor;
+            tl.cornerRadius = 5; tl.masksToBounds = YES;
             tl.contentsScale = [UIScreen mainScreen].scale;
-            CGFloat lw = sqSize * 0.7, lh = sqSize * 0.36;
+            CGFloat lw = MIN(sqSize - 2, MAX(sqSize * .58, label.length * tl.fontSize * .59 + 8)), lh = ceil(tl.fontSize * 1.35);
             tl.frame = CGRectMake(toPt.x - lw / 2, toPt.y - lh / 2, lw, lh);
             tl.zPosition = 10001;
             [board.layer addSublayer:tl]; [gArrowLayers addObject:tl];
@@ -793,12 +750,13 @@ static void setupFloatingButton(void) {
     gBtnWin.rootViewController.view.backgroundColor = [UIColor clearColor];
 
     gBtnWin.rootViewController.view.userInteractionEnabled = YES;
+    // Show without taking key focus so the scene's safe insets are available.
+    gBtnWin.hidden = NO;
 
     CGFloat btnSize = 40;
-    CGFloat screenW = [UIScreen mainScreen].bounds.size.width;
-    CGFloat screenH = [UIScreen mainScreen].bounds.size.height;
+    CGFloat screenW = gBtnWin.bounds.size.width - gBtnWin.safeAreaInsets.right;
     CGFloat x = screenW - btnSize - 8;
-    CGFloat y = screenH * 0.45;
+    CGFloat y = MAX(12, gBtnWin.safeAreaInsets.top + 6);
 
     gFloatBtn = [UIButton buttonWithType:UIButtonTypeCustom];
     gFloatBtn.frame = CGRectMake(x, y, btnSize, btnSize);
@@ -828,9 +786,6 @@ static void setupFloatingButton(void) {
     [gFloatBtn addGestureRecognizer:lp];
 
     [gBtnWin.rootViewController.view addSubview:gFloatBtn];
-    // The floating control can receive taps without taking keyboard and
-    // board focus from the app's window.
-    gBtnWin.hidden = NO;
 }
 
 %hook UIWindow
@@ -1163,17 +1118,6 @@ static void showSettingsMenu(void) {
 #endif
 
 
-@interface CHPad : UILabel @end
-@implementation CHPad
-- (void)drawTextInRect:(CGRect)r {
-    [super drawTextInRect:UIEdgeInsetsInsetRect(r, UIEdgeInsetsMake(3, 9, 3, 9))];
-}
-- (CGSize)intrinsicContentSize {
-    CGSize s = [super intrinsicContentSize];
-    return CGSizeMake(s.width + 18, s.height + 6);
-}
-@end
-
 static const NSInteger kEloLevels[] = {400,600,800,1000,1200,1400,1600,1800,2000,2200,2400,2800,3200,3500};
 static const int kEloCount = 14;
 static NSString *ecoName(void) {
@@ -1408,15 +1352,6 @@ static void clampGeloToActiveRange(void) {
     return sw;
 }
 
-- (CHPad *)chip:(NSString *)t color:(UIColor *)col {
-    CHPad *p = [[CHPad alloc] init];
-    p.text = t; p.font = [UIFont boldSystemFontOfSize:13];
-    p.textColor = UIColor.whiteColor; p.textAlignment = NSTextAlignmentCenter;
-    p.backgroundColor = [col colorWithAlphaComponent:0.9];
-    p.layer.cornerRadius = 8; p.clipsToBounds = YES;
-    return p;
-}
-
 - (UIButton *)bigBtn:(NSString *)t color:(UIColor *)col sel:(SEL)sel {
     UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
     [b setTitle:t forState:UIControlStateNormal];
@@ -1457,9 +1392,11 @@ static void clampGeloToActiveRange(void) {
         top.axis = UILayoutConstraintAxisVertical; top.alignment = UIStackViewAlignmentLeading;
 
         UIStackView *breakdown = [[UIStackView alloc] init];
-        breakdown.axis = UILayoutConstraintAxisVertical; breakdown.spacing = 6;
+        breakdown.axis = UILayoutConstraintAxisVertical; breakdown.spacing = 8;
         for (int i = 0; i < Q_COUNT; i++) {
-            CHPad *sym = [self chip:qSymbol(i) color:qColor(i)];
+            UIView *sym = CHGradeBadge(i, 22);
+            [sym.widthAnchor constraintEqualToConstant:22].active = YES;
+            [sym.heightAnchor constraintEqualToConstant:22].active = YES;
             [sym setContentHuggingPriority:1000 forAxis:UILayoutConstraintAxisHorizontal];
             UILabel *name = [self lbl:qName(i) size:13 weight:UIFontWeightMedium color:UIColor.whiteColor];
             UIStackView *left = [[UIStackView alloc] initWithArrangedSubviews:@[sym, name]];
@@ -1766,7 +1703,7 @@ static void clampGeloToActiveRange(void) {
     gOpponentCount = control.selectedSegmentIndex + 1;
     refreshOpponentSettings();
 }
-- (void)evalSeg:(UISegmentedControl *)s { gShowWinPct = (s.selectedSegmentIndex == 1); savePrefs(); redrawArrows(); }
+- (void)evalSeg:(UISegmentedControl *)s { gShowWinPct = (s.selectedSegmentIndex == 1); savePrefs(); redrawArrows(); updateEvalBar(); }
 - (void)arrSeg:(UISegmentedControl *)s { gArrowCount = s.selectedSegmentIndex + 1; savePrefs(); refreshAutoPlay(); }
 - (void)thickSeg:(UISegmentedControl *)s {
     gArrowThick = arrowThickness[s.selectedSegmentIndex];
@@ -1774,7 +1711,8 @@ static void clampGeloToActiveRange(void) {
 }
 - (void)swEvalBar:(UISwitch *)s {
     gShowEvalBar = s.on; savePrefs();
-    if (!gShowEvalBar) removeEvalBar(); else updateEvalBar();
+    updateEvalBar();
+    updateFloatBtn(gFloatBtn.accessibilityValue ?: @"♟");
     dbg([NSString stringWithFormat:@"eval bar: %@", gShowEvalBar ? @"ON" : @"OFF"]);
 }
 - (void)swOutline:(UISwitch *)s {
@@ -1890,14 +1828,15 @@ static void showSettingsMenu(void) {
 static void updateFloatBtn(NSString *text) {
     dispatch_async(dispatch_get_main_queue(), ^{
         if (!gFloatBtn) return;
-        gFloatFace.text = text;
+        NSString *face = (gScoreStrip.superview || gNewGameQueue.resultView.window) ? @"♟" : text;
+        gFloatFace.text = face;
         gFloatBtn.accessibilityValue = text;
 
-        CGFloat w = (text.length > 2) ? 56 : 40;
+        CGFloat w = (face.length > 2) ? 56 : 40;
         CGFloat h = 32;
         CGRect f = gFloatBtn.frame;
         gFloatBtn.frame = CGRectMake(MAX(0, MIN(f.origin.x, gBtnWin.bounds.size.width - w)), f.origin.y, w, h);
-        gFloatFace.font = (text.length > 2)
+        gFloatFace.font = (face.length > 2)
             ? [UIFont boldSystemFontOfSize:13]
             : [UIFont systemFontOfSize:20];
     });
@@ -1947,71 +1886,28 @@ static BOOL isBoardOnScreen(UIView *v) {
     return (visArea / ownArea) > 0.5;
 }
 
-#pragma mark - Eval Bar (horizontal, above board)
-
-static NSMutableArray *gEvalBarLayers = nil;
+#pragma mark - Evaluation strip
 
 static void removeEvalBar(void) {
-    for (CALayer *l in gEvalBarLayers) [l removeFromSuperlayer];
-    [gEvalBarLayers removeAllObjects];
+    [gScoreStrip removeFromSuperview];
 }
 
 static void updateEvalBar(void) {
-    removeEvalBar();
-    if (gAutoPlayer.hidingHints) return;
-    UIView *board = gDrawBoard ?: gBoardView ?: gBotBoard;
-    if (!gShowEvalBar || !gBarHave || !board || !board.window || !isBoardOnScreen(board)) return;
-
-    CGFloat barH = 16;
-    CGRect bF = board.bounds;
-    if (bF.size.width < 60) return;
-    BOOL masked = board.layer.masksToBounds;
-
-    // horizontal bar sitting above the board, raised by an extra bar-height so
-    // it never touches the top rank; falls back to an overlay pinned inside
-    // the top edge if the board clips its own layer
-    CGRect bar = CGRectMake(2, masked ? 3 : -(barH * 2 + 6), bF.size.width - 4, barH);
-
-    double frac = 0.5;
-    NSString *txt;
-    if (gBarIsMate) {
-        BOOL whiteMates = gBarMateWhite > 0;
-        frac = whiteMates ? 0.95 : 0.05;
-        txt = [NSString stringWithFormat:@"%@M%d", whiteMates ? @"" : @"-", abs(gBarMateWhite)];
-    } else {
-        double wp = evalToWinPct(gBarWhiteEval, NO, 0);
-        frac = MIN(0.97, MAX(0.03, wp / 100.0));
-        txt = [NSString stringWithFormat:@"%+.1f", gBarWhiteEval];
+    UIView *board = activeBoard();
+    if (!gEnabled || gAutoPlayer.hidingHints || gNewGameQueue.resultView.window || !isBoardOnScreen(board)) {
+        removeEvalBar();
+        clearGrade();
+        return;
     }
-    UIColor *txtColor = frac >= 0.5 ? UIColor.blackColor : UIColor.whiteColor;
-
-    if (!gEvalBarLayers) gEvalBarLayers = [NSMutableArray array];
-
-    CALayer *bg = [CALayer layer];
-    bg.frame = bar;
-    bg.backgroundColor = [UIColor colorWithWhite:0.13 alpha:0.94].CGColor;
-    bg.cornerRadius = 4;
-    bg.zPosition = 10005;
-
-    CALayer *fill = [CALayer layer];
-    fill.frame = CGRectMake(1, 1, MAX(2, (bar.size.width - 2) * frac), barH - 2);
-    fill.backgroundColor = [UIColor whiteColor].CGColor;
-    fill.cornerRadius = 3;
-    fill.zPosition = 10006;
-
-    CATextLayer *tl = [CATextLayer layer];
-    tl.frame = bar;
-    tl.string = txt;
-    tl.fontSize = 11;
-    tl.alignmentMode = kCAAlignmentCenter;
-    tl.foregroundColor = txtColor.CGColor;
-    tl.contentsScale = [UIScreen mainScreen].scale;
-    tl.zPosition = 10007;
-
-    [board.layer addSublayer:bg];
-    [board.layer addSublayer:fill];
-    [board.layer addSublayer:tl];
-    [gEvalBarLayers addObjectsFromArray:@[bg, fill, tl]];
+    if (gGradeBadge && gGradeBadge.superview == board)
+        CHPlaceBadge(gGradeBadge, board, gGradeSquare, detectBoardFlipped(board));
+    if (!gShowEvalBar || !gBarHave) { removeEvalBar(); return; }
+    double fraction = evalToWinPct(gBarWhiteEval, gBarIsMate, gBarMateWhite) / 100.;
+    NSString *score = gBarIsMate ? [NSString stringWithFormat:@"%@M%d", gBarMateWhite > 0 ? @"" : @"−", abs(gBarMateWhite)]
+        : gShowWinPct ? [NSString stringWithFormat:@"%.0f%%", fraction * 100]
+        : [NSString stringWithFormat:@"%+.1f", fabs(gBarWhiteEval) < .05 ? 0. : gBarWhiteEval];
+    if (!gScoreStrip) gScoreStrip = [CHScoreStrip new];
+    [gScoreStrip placeAbove:board fraction:fraction text:score];
 }
 
 static BOOL detectBoardFlipped(UIView *board) {
@@ -2133,6 +2029,7 @@ static void configureAutoPlay(void) {
     gAutoPlayer = [CHAutoPlayer new];
     gAutoPlayer.practiceRating = ^int{ return int(gElo); };
     gNewGameQueue = [CHNewGameQueue new];
+    gNewGameQueue.notice = ^(NSString *text) { showQualityToast(text, UIColor.systemOrangeColor); };
     gAutoPlayer.validBoard = ^BOOL(UIView *board, NSInteger player, BOOL flipped, NSString *fen) {
         return gEnabled && !gPuzzleCtx && !gOpponentFen && gMyColor == player && board == activeBoard() &&
                board != gPuzzleBoard && board == gSearchBoard && [fen isEqualToString:gLastFen] &&
@@ -2434,6 +2331,7 @@ static void predictOpponent(NSString *fen) {
     UIView *board = activeBoard();
     if (!gEnabled || !board.window || !fen.length) return;
     if ([fen isEqual:gOpponentFen] && board == gOpponentBoard) return;
+    clearGrade();
     gOpponentFen = [fen copy];
     gOpponentBoard = board;
     NSUInteger request = ++gOpponentRequest;
@@ -2497,6 +2395,7 @@ static void fetchMove(NSString *fen) {
     }
     observeAutoPlay(fen, YES);
     if ([fen isEqualToString:gLastFen] && drawBoard == gSearchBoard) return;
+    clearGrade();
     discardQualitySample();
     gLastFen = [fen copy];
     gSearchBoard = drawBoard;
@@ -2556,24 +2455,14 @@ static void fetchMove(NSString *fen) {
             NSInteger gdepth = MAX(14, eloToDepth(gElo));
             EngineGo([fen UTF8String], (int)gdepth, (int)gElo, 2,
                      ^(const EngineLine *lines, int count) {
-                BOOL hasScore = (count > 0) ? lines[0].hasScore : NO;
-                BOOL lmate = (count > 0) ? lines[0].isMate : NO;
-                int  lscore = (count > 0) ? lines[0].score : 0;
-                double secondWhite = 0; BOOL have2nd = NO;
-                if (count >= 2 && lines[1].hasScore && !lines[1].isMate) {
-                    double cp = lines[1].score / 100.0;
-                    secondWhite = stmWhite ? cp : -cp;
-                    have2nd = YES;
-                }
-                double rawWhite = 0; BOOL mate = NO;
-                if (hasScore) {
-                    if (lmate) mate = YES;
-                    else { double cp = lscore / 100.0; rawWhite = stmWhite ? cp : -cp; }
-                }
+                BOOL hasScore = count > 0 && lines[0].hasScore;
+                BOOL have2nd = count >= 2 && lines[1].hasScore;
+                double rawWhite = hasScore ? gradeEvalWhite(lines[0], stmWhite) : 0;
+                double secondWhite = have2nd ? gradeEvalWhite(lines[1], stmWhite) : 0;
                 dispatch_async(dispatch_get_main_queue(), ^{
                     if (!gTrackQuality || generation != gSearchGeneration || drawBoard != activeBoard() ||
                         ![snap isEqualToString:gLastFen]) return;
-                    noteUserEval(snap, mate ? 0 : rawWhite, !mate && hasScore, secondWhite, have2nd);
+                    noteUserEval(snap, rawWhite, hasScore, secondWhite, have2nd);
                 });
             });
         }
@@ -2616,12 +2505,9 @@ static void fetchMove(NSString *fen) {
             [extras addObject:@{@"move": mv, @"label": formatEvalLabel(evUs, cm, mateUs)}];
         }
 
-        double secondWhite = 0; BOOL have2nd = NO;
-        if (count >= 2 && lines[1].hasScore && !lines[1].isMate) {
-            double cp = lines[1].score / 100.0;
-            secondWhite = stmWhite ? cp : -cp;
-            have2nd = YES;
-        }
+        BOOL have2nd = count >= 2 && lines[1].hasScore;
+        double gradeWhite = hasScore ? gradeEvalWhite(lines[0], stmWhite) : 0;
+        double secondWhite = have2nd ? gradeEvalWhite(lines[1], stmWhite) : 0;
         dispatch_async(dispatch_get_main_queue(), ^{
             if (generation != gSearchGeneration || ![snap isEqualToString:gLastFen] ||
                 drawBoard != activeBoard() || !gEnabled || gOpponentFen) return;
@@ -2636,7 +2522,7 @@ static void fetchMove(NSString *fen) {
                 else { double cp = lscore / 100.0; rawWhite = stmWhite ? cp : -cp; }
             }
             applyEngineResult(bm, extras, mate, mateIn, rawWhite, drawBoard, choices);
-            if (gTrackQuality) noteUserEval(snap, mate ? 0 : rawWhite, !mate && hasScore, secondWhite, have2nd);
+            if (gTrackQuality) noteUserEval(snap, gradeWhite, hasScore, secondWhite, have2nd);
         });
     });
 }
@@ -2994,7 +2880,7 @@ static void toggleAssistant(void) {
     gLastFen = nil;
     discardQualitySample();
     if (gEnabled) refreshCurrentBoard();
-    else clearArrow();
+    else { clearArrow(); clearGrade(); removeEvalBar(); gBarHave = NO; updateFloatBtn(@"♟"); }
 }
 
 
@@ -3750,6 +3636,22 @@ static void hook_setEncodedMoves(id self, SEL _cmd, NSString *encoded) {
 @interface CHAppDelegate : NSObject
 - (void)applicationDidBecomeActive:(id)app;
 @end
+
+@interface CHStandardGameOverView : UIView
+@end
+%hook CHStandardGameOverView
+- (void)didMoveToWindow {
+    %orig;
+    if (self.window) {
+        gNewGameQueue.resultView = self;
+        clearGrade();
+        removeEvalBar();
+        updateFloatBtn(@"♟");
+    } else if (gNewGameQueue.resultView == self) {
+        gNewGameQueue.resultView = nil;
+    }
+}
+%end
 
 %hook CHAppDelegate
 - (void)applicationDidBecomeActive:(id)app {

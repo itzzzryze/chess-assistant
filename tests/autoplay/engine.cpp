@@ -77,7 +77,9 @@ int main() {
     CHECK(d.familiar);
     CHECK(d.pieces == 32 && d.legal == 20 && !d.inCheck && !d.capture);
     auto placement = after.substr(0, after.find(' '));
-    CHECK(nextPosition(start.c_str(), placement.c_str()) == after);
+    std::string played;
+    CHECK(nextPosition(start.c_str(), placement.c_str(), false, &played) == after);
+    CHECK(played == "e2e4");
     CHECK(nextPosition(start.c_str(), "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR", true) ==
           "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2");
     CHECK(nextPosition(start.c_str(), "8/8/8/8/8/8/8/8").empty());

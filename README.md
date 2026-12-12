@@ -36,7 +36,7 @@ The configured engine rating modestly adjusts familiar openings and the length o
 
 Open **♟** and enable **Auto new game** to queue another game at the time control shown on the result screen. It defaults to off and works with Auto Play off. For example, **Neue 3 + 2** queues another 3+2 game. Tap **Cancel** during the three-second countdown to stay on the result screen.
 
-The assistant must be active in the foreground. It recognizes English and German result screens with a single timed **New game** button next to **Rematch**. If the button changes or disappears, the countdown stops. Each result gets at most one attempt.
+Keep the assistant active in the foreground. It uses the app’s own **New game** button on finished and aborted games, including games canceled before the first move. If the native control is unavailable, it can also recognize the English and German layouts with a timed button alongside **Rematch** or below an aborted-game heading. Covering, changing or dismissing the button stops the countdown. Each result gets at most one attempt.
 
 ### Staying in control
 
@@ -78,8 +78,8 @@ Stockfish 18 uses embedded NNUE networks and a configurable strength. Maia 3 run
 
 - ELO slider from 400 to 3500, mapped to search depth plus skill level and UCI_LimitStrength
 - Up to 3 candidate arrows, each labeled with its own eval
-- Centipawn or win percentage on the floating button
-- Move Analysis grades every move you play from Brilliant to Blunder, tracks accuracy, and shows the full breakdown in the settings panel
+- A high-contrast evaluation strip above the board (below it if space is tight) shows the score or win percentage from White’s perspective. The floating button shows the evaluation when the strip is off.
+- Move Analysis marks the destination square with the app’s own move icons and shows accuracy and a breakdown in settings. Grades are local estimates based on engine scores and the position. They can differ from Chess.com Game Review.
 - Auto Play with clock-aware timing, optional manual openings and per-turn overrides
 - Long-press the floating ♟ button to pause or resume the assistant right away
 - Live detection of about 40 openings, including the Ruy Lopez, Najdorf, Caro-Kann and Queen's Gambit, shown in the panel

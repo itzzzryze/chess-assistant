@@ -260,7 +260,8 @@ History decodeHistory(const char *start, const char *encoded) {
     return result;
 }
 
-std::string nextPosition(const char *previous, const char *placement, bool allowReply) {
+std::string nextPosition(const char *previous, const char *placement, bool allowReply, std::string *playedMove) {
+    if (playedMove) playedMove->clear();
     if (!placement) return {};
     Position pos;
     StateInfo state, first, second;
@@ -281,7 +282,10 @@ std::string nextPosition(const char *previous, const char *placement, bool allow
     const MoveList<LEGAL> moves(pos);
     for (auto move : moves) {
         pos.do_move(move, first);
-        if (matches()) return pos.fen();
+        if (matches()) {
+            if (playedMove) *playedMove = UCIEngine::move(move, false);
+            return pos.fen();
+        }
         pos.undo_move(move);
     }
     if (allowReply) {

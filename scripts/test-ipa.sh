@@ -16,6 +16,17 @@ cp "$library" "$path"
 cp "$base" build.ipa
 zip -q build.ipa "$path"
 unzip -tq build.ipa
+# Verify the host's UI resources used by the board overlay and queue.
+unzip -p build.ipa 'Payload/Chess.app/CHStandardGameOverView~iphone.nib' | strings > result-view
+grep -Fx createNewGameButton result-view
+grep -Fx 'newGame:' result-view
+for group in '00 book excellent mistake' '01 brilliant good' '02 best critical great-find miss forced' '03 blunder inaccuracy'; do
+    read -r -a keys <<< "$group"
+    unzip -p build.ipa "Payload/Chess.app/Frameworks/IconsBundle${keys[0]}.framework/Assets.car" | strings > catalog
+    for key in "${keys[@]:1}"; do
+        grep -Fx "MoveClassifications/classification-$key" catalog
+    done
+done
 unzip -p build.ipa "$path" | cmp "$path" -
 unzip -p build.ipa Payload/Chess.app/Chess > host
 unzip -p build.ipa Payload/Chess.app/Frameworks/CydiaSubstrate.framework/CydiaSubstrate > substrate
@@ -31,7 +42,7 @@ done
 grep -F 'cmd LC_CODE_SIGNATURE' commands
 for label in 'Game review' 'Opponent predictions' 'Play my opening' 'Hide opening hints' \
     'My clock' 'Require a clock' 'Natural' 'Play once' 'Skip this turn' \
-    'Auto new game' CHNewGameQueue CHAutoPlayer CHPlayerClock CHAutoPlayPanel CHBoardInput CHPromotionPicker; do
+    'Auto new game' CHNewGameQueue CHScoreStrip CHAutoPlayer CHPlayerClock CHAutoPlayPanel CHBoardInput CHPromotionPicker; do
     grep -Fx "$label" labels
 done
 mv build.ipa "$out"

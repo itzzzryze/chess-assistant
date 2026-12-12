@@ -38,7 +38,8 @@ inline autoplay::Choices compareLines(const EngineLine *lines, int count) {
 bool validPosition(const char *fen);
 int legalMoves(const char *fen, char *out, int maxMoves);
 bool inspectMove(const char *fen, const char *uci, autoplay::Decision& info, std::string& after);
-std::string nextPosition(const char *previous, const char *placement, bool allowReply = false);
+std::string nextPosition(const char *previous, const char *placement, bool allowReply = false,
+                         std::string *playedMove = nullptr);
 
 struct History {
     std::string position;

@@ -1,6 +1,7 @@
 #import <UIKit/UIKit.h>
 #import "AutoPlay/Panel.h"
 #import "AutoPlay/NewGameQueue.h"
+#import "AutoPlay/BoardHUD.h"
 #import "AutoPlay/PlayerClock.h"
 #include "AutoPlay/Position.h"
 #include "StockfishBridge.h"
@@ -61,7 +62,7 @@ bool chess::inspectMove(const char *fen, const char *move, Decision& d, std::str
     return true;
 }
 
-std::string chess::nextPosition(const char *previous, const char *placement, bool) {
+std::string chess::nextPosition(const char *previous, const char *placement, bool, std::string *) {
     if (std::string(previous) == e4.UTF8String &&
         std::string(e5.UTF8String).find(std::string(placement) + " ") == 0) return e5.UTF8String;
     return {};
@@ -252,6 +253,15 @@ static void checkLabels(UIView *v, CGFloat width) {
     for (UIView *child in v.subviews) checkLabels(child, width);
 }
 
+// Mirror the outlet and action declared in CHStandardGameOverView~iphone.nib.
+@interface CHStandardGameOverView : UIView
+@property(nonatomic, weak) UIButton *createNewGameButton;
+@property(nonatomic) int starts;
+@end
+@implementation CHStandardGameOverView
+- (void)newGame:(UIButton *)sender { ++_starts; }
+@end
+
 @interface TestDelegate : UIResponder <UIApplicationDelegate>
 @property(nonatomic, strong) UIWindow *window;
 @property(nonatomic, strong) UILabel *top;
@@ -273,6 +283,7 @@ static void checkLabels(UIView *v, CGFloat width) {
     if (started) return;
     started = YES;
     [self checkNewGame];
+    [self checkBoardHUD];
     [self run:Normal];
 }
 - (void)checkNewGame {
@@ -373,7 +384,109 @@ static void checkLabels(UIView *v, CGFloat width) {
     poll(30);
     poll(33);
     CHECK(queued == 2 && !unexpected && !cancelButton());
+    anotherGame(34);
+    result.hidden = NO;
+    result.text = @"Du hast gewonnen!";
+    review.hidden = YES;
+    [rematch setTitle:@"Revanche" forState:UIControlStateNormal];
+    [next setTitle:@"Neue 3 + 2" forState:UIControlStateNormal];
+    poll(35);
+    poll(38);
+    CHECK(queued == 3 && !unexpected);
+    anotherGame(39);
+    result.text = @"Spiel abgebrochen";
+    rematch.hidden = YES;
+    next.frame = CGRectMake(10, 70, 300, 50);
+    poll(40);
+    CHECK([cancelButton().currentTitle containsString:@"3+2"]);
+    poll(43);
+    poll(48);
+    CHECK(queued == 4 && !unexpected);
     [dialog removeFromSuperview];
+
+    // Early abort with no position, localized title and no rematch, followed
+    // by a new result with the same position. Verify both outlet and action.
+    CHNewGameQueue *native = [CHNewGameQueue new];
+    for (int i = 0; i < 2; ++i) {
+        auto modal = [[CHStandardGameOverView alloc] initWithFrame:CGRectMake(0, 100, 320, 340)];
+        [self.window.rootViewController.view addSubview:modal];
+        UIButton *game = [UIButton buttonWithType:UIButtonTypeCustom];
+        [game setTitle:i ? @"Neue 10 Min." : @"Nouvelle partie" forState:UIControlStateNormal];
+        game.frame = CGRectMake(10, 70, 300, 50);
+        [modal addSubview:game];
+        native.resultView = modal;
+        if (!i) modal.createNewGameButton = game;
+        [game addTarget:modal action:@selector(newGame:) forControlEvents:UIControlEventTouchUpInside];
+        [native pollAt:50 + 10*i enabled:YES];
+        CHECK(cancelButton());
+        [native observePosition:start inWindow:self.window];
+        [native pollAt:53 + 10*i enabled:YES];
+        [native pollAt:57 + 10*i enabled:YES];
+        CHECK(modal.starts == 1 && !cancelButton());
+        [modal removeFromSuperview];
+        native.resultView = nil;
+        if (i) {
+            // The host can reuse the same result view after another abort.
+            [self.window.rootViewController.view addSubview:modal];
+            native.resultView = modal;
+            [native pollAt:70 enabled:YES];
+            [native pollAt:73 enabled:YES];
+            CHECK(modal.starts == 2 && !cancelButton());
+            [modal removeFromSuperview];
+            native.resultView = nil;
+        }
+    }
+}
+- (void)checkBoardHUD {
+    Decision facts;
+    CHECK(CHGradeMove(70, 70, 0, facts) == Q_BEST);
+    CHECK(CHGradeMove(70, 69, 0, facts) == Q_EXCELLENT);
+    CHECK(CHGradeMove(70, 66, 0, facts) == Q_GOOD);
+    CHECK(CHGradeMove(70, 63, 0, facts) == Q_INACC);
+    CHECK(CHGradeMove(70, 56, 0, facts) == Q_MISTAKE);
+    CHECK(CHGradeMove(70, 25, 0, facts) == Q_BLUNDER);
+    CHECK(CHGradeMove(80, 50, 0, facts) == Q_MISS);
+    CHECK(CHGradeMove(70, 70, 2, facts) == Q_GREAT);
+    facts.inCheck = true;
+    CHECK(CHGradeMove(70, 70, 2, facts) == Q_CRITICAL);
+    facts.materialOffer = true;
+    CHECK(CHGradeMove(70, 70, 2, facts) == Q_BRILLIANT);
+    facts = {};
+    facts.familiar = true;
+    CHECK(CHGradeMove(70, 70, 0, facts) == Q_BOOK);
+    facts.legal = 1;
+    CHECK(CHGradeMove(70, 70, 0, facts) == Q_FORCED);
+
+    auto parent = [[UIView alloc] initWithFrame:CGRectMake(0, 120, 320, 375)];
+    [self.window.rootViewController.view addSubview:parent];
+    auto board = [[UIView alloc] initWithFrame:CGRectMake(0, 32, 320, 320)];
+    board.clipsToBounds = YES;
+    [parent addSubview:board];
+    auto strip = [CHScoreStrip new];
+    for (int dark = 0; dark < 2; ++dark) {
+        parent.overrideUserInterfaceStyle = dark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
+        parent.backgroundColor = dark ? UIColor.blackColor : UIColor.whiteColor;
+        for (NSString *label in @[@"+0.1", @"−M12", @"100%", @"-12.5"]) {
+            CHECK([strip placeAbove:board fraction:dark ? .03 : .97 text:label]);
+            CHECK(strip.superview == parent && !CGRectIntersectsRect(board.frame, strip.frame));
+            CHECK(!strip.userInteractionEnabled);
+            UILabel *score = (UILabel *)strip.subviews.firstObject;
+            CHECK([score.text isEqual:label] && [score.textColor isEqual:UIColor.whiteColor]);
+            CHECK(CGRectContainsRect(strip.bounds, score.frame));
+        }
+    }
+    for (int grade = 0; grade < Q_COUNT; ++grade) {
+        UIView *badge = CHGradeBadge(grade, 18);
+        for (int square : {0, 7, 56, 63, 28}) {
+            CHPlaceBadge(badge, board, square, NO);
+            CHECK(CGRectContainsRect(board.bounds, badge.frame));
+            CHPlaceBadge(badge, board, square, YES);
+            CHECK(CGRectContainsRect(board.bounds, badge.frame));
+        }
+        CHECK(!badge.userInteractionEnabled && [badge.accessibilityLabel isEqual:qName(grade)]);
+        [badge removeFromSuperview];
+    }
+    [parent removeFromSuperview];
 }
 - (void)controls:(TestBoard *)board {
     CHPlayerClock *reader = [CHPlayerClock new];
