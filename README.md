@@ -36,7 +36,7 @@ The configured engine rating modestly adjusts familiar openings and the length o
 
 Open **♟** and enable **Auto new game** to queue another game at the time control shown on the result screen. It defaults to off and works with Auto Play off. For example, **Neue 3 + 2** queues another 3+2 game. Tap **Cancel** during the three-second countdown to stay on the result screen.
 
-Keep the assistant active in the foreground. It uses the app’s own **New game** button on finished and aborted games, including games canceled before the first move. If the native control is unavailable, it can also recognize the English and German layouts with a timed button alongside **Rematch** or below an aborted-game heading. Covering, changing or dismissing the button stops the countdown. Each result gets at most one attempt.
+Keep the assistant active in the foreground. It uses the app’s own **New game** button on the standard and ad-supported live result screens, including games canceled before the first move. It also recognizes the English and German layouts with a timed button alongside **Rematch** or below an aborted-game heading. If a sheet rebuilds its button or the app loses focus, the countdown restarts from three seconds once the button is ready. Tapping **Cancel** stays on that result. Each result gets at most one activation attempt. The **Debug Log** records queue status under **Auto new game**.
 
 ### Staying in control
 

@@ -20,6 +20,10 @@ unzip -tq build.ipa
 unzip -p build.ipa 'Payload/Chess.app/CHStandardGameOverView~iphone.nib' | strings > result-view
 grep -Fx createNewGameButton result-view
 grep -Fx 'newGame:' result-view
+unzip -p build.ipa 'Payload/Chess.app/CHLiveGameOverViewWithAd.nib' | strings > live-result
+for label in CHLiveGameOverView startNewGameButton newGameTapped; do
+    grep -Fx "$label" live-result
+done
 for group in '00 book excellent mistake' '01 brilliant good' '02 best critical great-find miss forced' '03 blunder inaccuracy'; do
     read -r -a keys <<< "$group"
     unzip -p build.ipa "Payload/Chess.app/Frameworks/IconsBundle${keys[0]}.framework/Assets.car" | strings > catalog

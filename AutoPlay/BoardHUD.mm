@@ -1,8 +1,10 @@
 #import "BoardHUD.h"
+#import "NewGameQueue.h"
 
 @protocol CHResultLabels
 - (UILabel *)headerTitleLabel;
 - (UILabel *)popupTitleLabel;
+- (UILabel *)titleLabel;
 @end
 
 namespace {
@@ -87,7 +89,6 @@ static NSString *viewText(UIView *v) {
 // action. A lone "Draw" control or a history row is not a game result.
 UIView *CHFindResultDialog(UIWindow *window, NSInteger player) {
     if (!window || window.hidden || window.alpha < .05) return nil;
-    Class native = NSClassFromString(@"CHStandardGameOverView");
     NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithObject:window];
     UIView *heading = nil, *action = nil, *timed = nil;
     BOOL aborted = NO;
@@ -95,7 +96,7 @@ UIView *CHFindResultDialog(UIWindow *window, NSInteger player) {
         UIView *v = stack.lastObject;
         [stack removeLastObject];
         if (v.hidden || v.alpha < .05) continue;
-        BOOL host = (native && [v isKindOfClass:native]) ||
+        BOOL host = CHIsGameResultHost(v) ||
                     ([v respondsToSelector:@selector(headerTitleLabel)] &&
                      [v respondsToSelector:NSSelectorFromString(@"createNewGameButton")]);
         if (host && CGRectIntersectsRect(window.bounds, [v convertRect:v.bounds toView:window])) return v;
@@ -120,7 +121,7 @@ UIView *CHFindResultDialog(UIWindow *window, NSInteger player) {
     if (!heading || !anchor || CGRectGetMidY([heading convertRect:heading.bounds toView:window]) >=
         CGRectGetMidY([anchor convertRect:anchor.bounds toView:window])) return nil;
     for (UIView *parent = heading.superview; parent && parent != window; parent = parent.superview)
-        if ([anchor isDescendantOfView:parent]) return parent;
+        if ([anchor isDescendantOfView:parent] && (!timed || [timed isDescendantOfView:parent])) return parent;
     return nil;
 }
 
@@ -130,7 +131,8 @@ NSString *CHResultText(UIView *dialog, NSInteger player) {
     id<CHResultLabels> labels = (id<CHResultLabels>)dialog;
     UILabel *header = [dialog respondsToSelector:@selector(headerTitleLabel)] ? labels.headerTitleLabel : nil;
     UILabel *popup = [dialog respondsToSelector:@selector(popupTitleLabel)] ? labels.popupTitleLabel : nil;
-    UILabel *titles[] = {header, popup};
+    UILabel *live = [dialog respondsToSelector:@selector(titleLabel)] ? labels.titleLabel : nil;
+    UILabel *titles[] = {header, popup, live};
     for (UILabel *label : titles) {
         if (![label isKindOfClass:UILabel.class] || label.hidden) continue;
         NSString *result = resultTitle(viewText(label), player);

@@ -1,11 +1,23 @@
 #import "NewGameQueue.h"
 #include <initializer_list>
 
-// The iPhone standard game-over nib wires this outlet to the same button
-// for a finished game and for an abort. No dependency on translated titles.
+// The standard sheet and the live sheet with an ad have distinct outlets.
 @protocol CHResultActions
 - (UIControl *)createNewGameButton;
+- (UIControl *)startNewGameButton;
+- (void)newGameTapped;
+- (void)newGame:(UIControl *)sender;
 @end
+
+BOOL CHIsGameResultHost(UIView *view) {
+    static Class standard = NSClassFromString(@"CHStandardGameOverView");
+    static Class live = NSClassFromString(@"CHLiveGameOverView");
+    return (standard && [view isKindOfClass:standard]) || (live && [view isKindOfClass:live]) ||
+           ([view respondsToSelector:@selector(createNewGameButton)] &&
+            [view respondsToSelector:@selector(newGame:)]) ||
+           ([view respondsToSelector:@selector(startNewGameButton)] &&
+            [view respondsToSelector:@selector(newGameTapped)]);
+}
 
 namespace {
 NSString *compact(NSString *text) {
@@ -57,6 +69,10 @@ BOOL actionable(UIView *button, UIWindow *window) {
 }
 
 UIControl *nativeButton(UIView *dialog) {
+    if ([dialog respondsToSelector:@selector(startNewGameButton)]) {
+        UIControl *button = [(id<CHResultActions>)dialog startNewGameButton];
+        if ([button isKindOfClass:UIControl.class] && [button isDescendantOfView:dialog]) return button;
+    }
     if ([dialog respondsToSelector:@selector(createNewGameButton)]) {
         UIControl *button = [(id<CHResultActions>)dialog createNewGameButton];
         if ([button isKindOfClass:UIControl.class] && [button isDescendantOfView:dialog]) return button;
@@ -69,8 +85,10 @@ UIControl *nativeButton(UIView *dialog) {
         [stack addObjectsFromArray:v.subviews];
         if (![v isKindOfClass:UIControl.class]) continue;
         UIControl *button = (UIControl *)v;
-        for (UIControlEvents event : {UIControlEventTouchUpInside, UIControlEventPrimaryActionTriggered})
-            if ([[button actionsForTarget:dialog forControlEvent:event] containsObject:@"newGame:"]) return button;
+        for (UIControlEvents event : {UIControlEventTouchUpInside, UIControlEventPrimaryActionTriggered}) {
+            NSArray *actions = [button actionsForTarget:dialog forControlEvent:event];
+            if ([actions containsObject:@"newGame:"] || [actions containsObject:@"newGameTapped"]) return button;
+        }
     }
     return nil;
 }
@@ -85,14 +103,13 @@ UIView *resultButton(UIView *root, UIWindow *window, BOOL allowFallback, NSStrin
     CGFloat headingY = CGFLOAT_MAX;
     CGRect aborted = CGRectNull;
     BOOL ambiguous = NO;
-    Class resultClass = NSClassFromString(@"CHStandardGameOverView");
     int visited = 0;
     while (stack.count) {
         if (++visited > 6000) return nil;
         UIView *v = stack.lastObject;
         [stack removeLastObject];
         if (v.hidden || v.alpha < .05) continue;
-        if (resultClass && [v isKindOfClass:resultClass]) {
+        if (CHIsGameResultHost(v)) {
             UIControl *button = nativeButton(v);
             if (button) {
                 if (!actionable(button, window)) return nil;
@@ -145,9 +162,21 @@ UIView *resultButton(UIView *root, UIWindow *window, BOOL allowFallback, NSStrin
     return nil;
 }
 
-BOOL activate(UIView *button) {
+BOOL activate(UIView *button, UIView *dialog) {
     if ([button isKindOfClass:UIControl.class]) {
         UIControl *control = (UIControl *)button;
+        // A live button can have a separate animation target on touch-up.
+        // Deliver the host's New Game action once, with its own sender.
+        if (dialog && nativeButton(dialog) == control) {
+            for (SEL action : {@selector(newGameTapped), @selector(newGame:)}) {
+                if (![dialog respondsToSelector:action]) continue;
+                BOOL wired = NO;
+                for (UIControlEvents event : {UIControlEventTouchUpInside, UIControlEventPrimaryActionTriggered})
+                    wired |= [[control actionsForTarget:dialog forControlEvent:event] containsObject:NSStringFromSelector(action)];
+                if (wired || !control.allControlEvents)
+                    return [UIApplication.sharedApplication sendAction:action to:dialog from:control forEvent:nil];
+            }
+        }
         for (UIControlEvents event : {UIControlEventTouchUpInside, UIControlEventPrimaryActionTriggered}) {
             if (control.allControlEvents & event) {
                 [control sendActionsForControlEvents:event];
@@ -161,40 +190,57 @@ BOOL activate(UIView *button) {
 
 @implementation CHNewGameQueue {
     __weak UIWindow *_window;
-    __weak UIView *_target, *_handledDialog;
-    NSString *_position, *_handledPosition, *_time;
+    __weak UIView *_target, *_pendingDialog, *_handledDialog;
+    NSString *_position, *_handledPosition, *_time, *_lastStatus;
     UIButton *_cancelButton;
     NSTimeInterval _due;
 }
 @synthesize resultView = _resultView;
 
+- (void)status:(NSString *)message {
+    if ([_lastStatus isEqual:message]) return;
+    _lastStatus = message;
+    if (_trace) _trace(message);
+}
+
 - (void)setResultView:(UIView *)view {
     if (_resultView == view) return;
-    [self cancel];
+    [self pause];
     _resultView = view;
     _handledDialog = nil;
     _handledPosition = nil;
+    [self status:view ? [@"Result view " stringByAppendingString:NSStringFromClass(view.class)] : @"Result dismissed"];
 }
 
 - (void)observePosition:(NSString *)fen inWindow:(UIWindow *)window {
     if (!window || !fen.length) return;
     if (_window != window || ![_position isEqual:fen]) {
-        if (!_handledDialog) [self cancel];
+        if (!_pendingDialog) [self pause];
         _window = window;
         _position = [fen copy];
     }
 }
 
 - (void)cancel {
+    if (_cancelButton) {
+        _handledDialog = _pendingDialog;
+        _handledPosition = _position;
+        [self status:@"Canceled by user"];
+    }
+    [self pause];
+}
+
+- (void)pause {
     [_cancelButton removeFromSuperview];
     _cancelButton = nil;
+    _pendingDialog = nil;
     _target = nil;
     _time = nil;
 }
 
 - (void)pollAt:(NSTimeInterval)now enabled:(BOOL)enabled {
     if (!enabled || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
-        [self cancel];
+        [self pause];
         return;
     }
     UIWindow *boardWindow = _resultView.window ?: _window;
@@ -221,26 +267,28 @@ BOOL activate(UIView *button) {
         if (w.hidden || w.alpha < .05 || (w != _resultView.window && w.windowLevel >= UIWindowLevelAlert)) continue;
         NSString *label = nil;
         UIView *container = nil;
-        UIView *candidate = resultButton(root, w, _position.length && (w.isKeyWindow || w == boardWindow), &label, &container);
+        BOOL trustedSheet = root == attached;
+        UIView *candidate = resultButton(root, w, trustedSheet || (_position.length && (w.isKeyWindow || w == boardWindow)), &label, &container);
         if (!candidate) continue;
-        if (button) { [self cancel]; return; }
+        if (button) { [self pause]; return; }
         button = candidate;
         time = label;
-        native = container;
+        native = container ?: (trustedSheet ? attached : nil);
     }
     if (!button) {
-        [self cancel];
+        [self pause];
+        if (attached.window && _handledDialog != attached) [self status:@"Waiting for a visible, enabled New Game button"];
         if (![_handledPosition isEqual:_position]) _handledPosition = nil;
         return;
     }
     UIWindow *window = button.window;
     if (!_cancelButton) {
         if (native ? native == _handledDialog : [_handledPosition isEqual:_position]) return;
-        _handledDialog = native;
-        _handledPosition = _position;
+        _pendingDialog = native;
         _target = button;
         _time = [time copy];
         _due = now + 3;
+        [self status:@"New Game countdown started"];
         _cancelButton = [UIButton buttonWithType:UIButtonTypeSystem];
         _cancelButton.accessibilityIdentifier = @"AutoNewGameCancel";
         _cancelButton.backgroundColor = [UIColor colorWithWhite:.13 alpha:.98];
@@ -251,8 +299,10 @@ BOOL activate(UIView *button) {
         [_cancelButton addTarget:self action:@selector(cancel) forControlEvents:UIControlEventTouchUpInside];
         [window addSubview:_cancelButton];
     }
-    if (button != _target || ![_time isEqual:time] || _cancelButton.window != window || now > _due + 1.5) {
-        [self cancel];
+    if (button != _target || ![_time isEqual:time] || _cancelButton.window != window ||
+        _pendingDialog != native || now > _due + 1.5) {
+        [self pause];
+        [self status:@"Result layout changed, waiting for a stable button"];
         return;
     }
     CGFloat width = MIN(310, CGRectGetWidth(window.bounds) - 24);
@@ -264,7 +314,11 @@ BOOL activate(UIView *button) {
         [_cancelButton setTitle:label forState:UIControlStateNormal];
         return;
     }
-    [self cancel];
-    if (!activate(button) && self.notice) self.notice(@"Tap New Game to continue");
+    _handledDialog = native;
+    _handledPosition = _position;
+    [self pause];
+    BOOL sent = activate(button, native);
+    [self status:sent ? @"New Game action sent" : @"New Game action unavailable"];
+    if (!sent && self.notice) self.notice(@"Tap New Game to continue");
 }
 @end

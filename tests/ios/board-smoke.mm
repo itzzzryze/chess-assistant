@@ -265,6 +265,14 @@ static void checkLabels(UIView *v, CGFloat width) {
 - (void)newGame:(UIButton *)sender { ++_starts; }
 @end
 
+@interface CHLiveGameOverView : UIView
+@property(nonatomic, weak) UIButton *startNewGameButton;
+@property(nonatomic) int starts;
+@end
+@implementation CHLiveGameOverView
+- (void)newGameTapped { ++_starts; }
+@end
+
 @interface TestDelegate : UIResponder <UIApplicationDelegate>
 @property(nonatomic, strong) UIWindow *window;
 @property(nonatomic, strong) UILabel *top;
@@ -426,6 +434,60 @@ static void checkLabels(UIView *v, CGFloat width) {
     poll(48);
     CHECK(queued == 4 && !unexpected);
     [dialog removeFromSuperview];
+
+    // The ad-supported live sheet uses a different outlet and a zero-argument
+    // action. The button can be rebuilt after the sheet starts animating.
+    CHNewGameQueue *live = [CHNewGameQueue new];
+    auto sheet = [[CHLiveGameOverView alloc] initWithFrame:CGRectMake(0, 100, 320, 340)];
+    [self.window.rootViewController.view addSubview:sheet];
+    auto liveButton = ^UIButton *{
+        UIButton *game = [UIButton buttonWithType:UIButtonTypeCustom];
+        game.frame = CGRectMake(162, 130, 148, 50);
+        [game setTitle:@"Neue 3 + 2" forState:UIControlStateNormal];
+        [game addTarget:sheet action:@selector(newGameTapped) forControlEvents:UIControlEventPrimaryActionTriggered];
+        [sheet addSubview:game];
+        return game;
+    };
+    UIButton *original = liveButton();
+    sheet.startNewGameButton = original;
+    live.resultView = CHFindResultDialog(self.window, 0);
+    CHECK(live.resultView == sheet);
+    [live pollAt:0 enabled:YES];
+    CHECK(cancelButton());
+    [live pollAt:1 enabled:NO];
+    CHECK(!cancelButton());
+    [live pollAt:2 enabled:YES];
+    CHECK(cancelButton());
+    [original removeFromSuperview];
+    UIButton *replacement = liveButton();
+    // Verify action discovery even before the outlet has been reconnected.
+    sheet.startNewGameButton = nil;
+    [live pollAt:4 enabled:YES];
+    CHECK(!cancelButton() && !sheet.starts);
+    [live pollAt:5 enabled:YES];
+    CHECK(cancelButton());
+    replacement.enabled = NO;
+    [live pollAt:7 enabled:YES];
+    CHECK(!cancelButton() && !sheet.starts);
+    replacement.enabled = YES;
+    [live pollAt:8 enabled:YES];
+    [live pollAt:10.9 enabled:YES];
+    CHECK(cancelButton() && !sheet.starts);
+    [live pollAt:11 enabled:YES];
+    [live pollAt:15 enabled:YES];
+    CHECK(sheet.starts == 1 && !cancelButton());
+    [sheet removeFromSuperview];
+    live.resultView = nil;
+    [self.window.rootViewController.view addSubview:sheet];
+    live.resultView = sheet;
+    [live pollAt:16 enabled:YES];
+    CHECK(cancelButton());
+    [cancelButton() sendActionsForControlEvents:UIControlEventTouchUpInside];
+    [live pollAt:17 enabled:YES];
+    [live pollAt:21 enabled:YES];
+    CHECK(!cancelButton() && sheet.starts == 1);
+    [sheet removeFromSuperview];
+    live.resultView = nil;
 
     // Early abort with no position, localized title and no rematch, followed
     // by a new result with the same position. Verify both outlet and action.

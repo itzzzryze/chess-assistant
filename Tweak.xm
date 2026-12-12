@@ -825,7 +825,7 @@ static UIWindow *menuWin(void) {
 }
 
 static UIWindow *presentMenuWindow(void) {
-    [gNewGameQueue cancel];
+    [gNewGameQueue pause];
     [gAutoPlayer menuOpened];
     UIWindow *w = menuWin();
     if (w.hidden) {
@@ -2029,6 +2029,7 @@ static void configureAutoPlay(void) {
     gAutoPlayer = [CHAutoPlayer new];
     gAutoPlayer.practiceRating = ^int{ return int(gElo); };
     gNewGameQueue = [CHNewGameQueue new];
+    gNewGameQueue.trace = ^(NSString *text) { dbg([@"Auto new game · " stringByAppendingString:text]); };
     gNewGameQueue.notice = ^(NSString *text) { showQualityToast(text, UIColor.systemOrangeColor); };
     gAutoPlayer.validBoard = ^BOOL(UIView *board, NSInteger player, BOOL flipped, NSString *fen) {
         return gEnabled && !gNewGameQueue.resultView.window && !gPuzzleCtx && !gOpponentFen && gMyColor == player && board == activeBoard() &&
@@ -2048,7 +2049,7 @@ static void configureAutoPlay(void) {
     gAutoPlayer.awaitingBoard = ^{ (void)takeSnapshot(); };
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification
         object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
-            [gNewGameQueue cancel];
+            [gNewGameQueue pause];
             [gAutoPlayer resignActive];
         }];
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification
@@ -2847,7 +2848,7 @@ static void refreshOpponentSettings(void) {
 }
 
 static void toggleAssistant(void) {
-    [gNewGameQueue cancel];
+    [gNewGameQueue pause];
     [gAutoPlayer invalidateSuggestion];
     ++gOpponentRequest;
     gOpponentFen = nil;
@@ -3884,7 +3885,7 @@ static void installBoardHooks(void) {
             if (gNewGameQueue.resultView.window) updateFloatBtn();
             else enginePollTick();
             [gNewGameQueue pollAt:NSProcessInfo.processInfo.systemUptime
-                          enabled:gEnabled && gAutoPlayer.options.autoNewGame && !gPuzzleCtx &&
+                          enabled:gEnabled && gAutoPlayer.options.autoNewGame && (!gPuzzleCtx || gShowingResult) &&
                                   (!gMenuWin || gMenuWin.hidden)];
         }];
         dbg(@"engine poller started");
