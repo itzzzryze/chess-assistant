@@ -47,7 +47,7 @@ NSString *durationText(double seconds) {
     ClockSide _lastSource;
     NSString *_primary, *_alternative;
     Choices _choices;
-    BOOL _menu, _once, _early, _waiting, _noMove, _sent;
+    BOOL _menu, _once, _early, _waiting, _noMove;
     double _turnStart, _countdownStart, _waitForStableBoard;
     Deadline _deadline;
     Decision _decision;
@@ -190,7 +190,6 @@ NSString *durationText(double seconds) {
     ++_generation;
     _waiting = NO;
     _once = NO;
-    _sent = NO;
     CHBoardInput *active = _input;
     _input = nil;
     [active cancel];
@@ -228,7 +227,7 @@ NSString *durationText(double seconds) {
 }
 
 - (BOOL)confirmsMove:(const Board&)b fen:(NSString *)fen {
-    if (!_sent || !_planned) return NO;
+    if (!_input.deliveredAt || !_planned) return NO;
     if (_expected.sameTurn(b)) return YES;
     // A bot can reply before the next board poll. Verify the extra ply from
     // the expected position instead of assuming any changed board is success.
@@ -284,7 +283,7 @@ NSString *durationText(double seconds) {
                 if (_decision.choices.onlyDefense) reason = @"Tough defense";
                 else if (_decision.riskyExchange) reason = @"Material at risk";
             }
-            _lastMove = [NSString stringWithFormat:@"%@ · %.1f s · %@%@%@", _planned, now() - _turnStart,
+            _lastMove = [NSString stringWithFormat:@"%@ · %.1f s · %@%@%@", _planned, _input.deliveredAt - _turnStart,
                          reason, _deadline.limited ? @" · Clock limited" : @"",
                          _input.retried ? @" · Drag retry" : @""];
             if (_trace) _trace([@"confirmed " stringByAppendingString:_lastMove]);
@@ -515,7 +514,6 @@ NSString *durationText(double seconds) {
         if (owner.notice) owner.notice(reason);
     };
     _input = input;
-    _sent = YES;
     if (_trace) _trace([NSString stringWithFormat:@"%@ after %.2fs · %@%@", _planned, now() - _turnStart,
                         levelName(_level), _deadline.limited ? @" · clock limited" : @""]);
     [input start];

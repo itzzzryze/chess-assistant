@@ -69,7 +69,7 @@ enum Scenario {
     OnlyOneInOpening, MissedTurn, ManualBeforeOffer, Transient, Unsettled, BusyRetry,
     Takeback, Syncing, LateClock, MissingClock, BypassMissingClock, OffWithoutClock,
     EstimatedClock, ManualDuringClockWait, CoveredDestination, CoveredDrag, CoveredPlace,
-    HeldForTurn, ReleasedBeforeTurn, Total
+    HeldForTurn, ReleasedBeforeTurn, ExternalAtSelection, LateDuringRetry, Total
 };
 
 @interface TestFinger : UITouch
@@ -90,6 +90,7 @@ enum Scenario {
 @property(nonatomic) NSInteger releases;
 @property(nonatomic) NSInteger moves;
 @property(nonatomic) NSInteger cancelled;
+@property(nonatomic) NSTimeInterval turnStarted, lastRelease;
 @property(nonatomic) NSInteger playerColor;
 @property(nonatomic) BOOL flipped;
 @property(nonatomic) Scenario test;
@@ -139,6 +140,7 @@ enum Scenario {
     _previous = [touch locationInView:self];
     ++_moves;
     if (_test == CoveredDrag && _moves == 2) [self.superview addSubview:_cover];
+    if (_test == LateDuringRetry && _moves == 2) [self observe:e4];
 }
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     CHECK(touches.anyObject.phase == UITouchPhaseCancelled);
@@ -149,7 +151,9 @@ enum Scenario {
     CHECK(touch.phase == UITouchPhaseEnded && touch == _contacts.lastObject);
     [_highlight removeFromSuperview];
     ++_releases;
+    _lastRelease = NSProcessInfo.processInfo.systemUptime;
     if (_releases == 1 && !_moves) {
+        if (_test == ExternalAtSelection) [self observe:e4];
         if (_test == Pause) [_player resignActive];
         if (_test == Rotate) { self.flipped = !self.flipped; [self observe:self.position]; }
         if (_test == CorrectedDuringTouch) [self observe:[self.position stringByReplacingOccurrencesOfString:@"KQkq" withString:@"-"]];
@@ -160,7 +164,8 @@ enum Scenario {
     if (_test == Promote) { [self showPromotion]; return; }
     if (_test == FastReply) { [self observe:e5]; return; }
     if (_test == Forced) { [self observe:escaped]; return; }
-    if ((_test == Stuck || _test == TapOnly || _test == Delayed || _test == ConfirmBeforeRetry || _test == BusyRetry) && !_moves) {
+    if ((_test == Stuck || _test == TapOnly || _test == Delayed || _test == ConfirmBeforeRetry ||
+         _test == LateDuringRetry || _test == BusyRetry) && !_moves) {
         later(220, ^{ [self observe:self.position]; });
         if (_test == Delayed) later(550, ^{ [self observe:e4]; });
         return;
@@ -505,6 +510,7 @@ static void checkLabels(UIView *v, CGFloat width) {
         [player trackContact:finger];
     }
     board.position = position;
+    board.turnStarted = NSProcessInfo.processInfo.systemUptime;
     [board observe:position];
     if (test == Syncing) [player waitForBoardSync:board];
     if (test == Normal) [self controls:board];
@@ -585,7 +591,8 @@ static void checkLabels(UIView *v, CGFloat width) {
         [player offer:candidate alternative:nil fen:board.position board:board choices:Choices{}];
     }
     int delay = 800;
-    if (test == Delayed || test == ConfirmBeforeRetry || test == TapOnly || test == NoEvidence || test == BusyRetry) delay = 2200;
+    if (test == Delayed || test == ConfirmBeforeRetry || test == TapOnly || test == NoEvidence ||
+        test == BusyRetry || test == LateDuringRetry) delay = 2200;
     if (test == Unsettled) delay = 1600;
     if (test == ClockDrop || test == LateClock || test == EstimatedClock) delay = 1400;
     if (test == Stuck) {
@@ -610,6 +617,16 @@ static void checkLabels(UIView *v, CGFloat width) {
             case DirectDrag:
                 CHECK(board.releases == 1 && board.moves == 8 && player.lastMove.length);
                 break;
+            case ExternalAtSelection:
+                CHECK(board.releases == 1 && board.contacts.count == 1 && !player.lastMove);
+                break;
+            case Delayed: case ConfirmBeforeRetry: case LateDuringRetry: {
+                CHECK(board.releases == 2 && !player.prefersDrag && [player.lastMove hasPrefix:@"e2e4"]);
+                CHECK(board.cancelled == (test == LateDuringRetry ? 1 : 0));
+                NSArray<NSString *> *parts = [player.lastMove componentsSeparatedByString:@" · "];
+                CHECK(parts.count >= 3 && fabs(parts[1].doubleValue - (board.lastRelease - board.turnStarted)) < .18);
+                break;
+            }
             case TapOnly: case NoEvidence: case UnclearPromotion: case BusyRetry:
                 CHECK(board.releases == 2 && !board.moves && player.skipped && !player.lastMove);
                 break;

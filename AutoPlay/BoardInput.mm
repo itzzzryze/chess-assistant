@@ -71,7 +71,7 @@ using AutoStep = AutoPlaySequence::Step;
     int _from, _to;
     BOOL _flipped;
     NSString *_promotion;
-    BOOL _ended;
+    BOOL _ended, _retrying;
     double _verifyAfter;
     CHBoardEvent *_contact;
 }
@@ -137,6 +137,14 @@ using AutoStep = AutoPlaySequence::Step;
     return target && ([target isDescendantOfView:_board] || target == _contact.contact.receiver);
 }
 
+// A board may commit synchronously on contact, on release, or later in a
+// position update. Keep the latest actual delivery time, without counting
+// a selection or the start of a retry as a completed drag.
+- (void)reachedDestination {
+    _deliveredAt = NSProcessInfo.processInfo.systemUptime;
+    if (_retrying) _retried = YES;
+}
+
 // Never guess a row on the board. Only choose an unambiguous labeled control
 // belonging to a promotion UI. Otherwise the player can pick the piece.
 - (UIControl *)promotionControl {
@@ -179,11 +187,12 @@ using AutoStep = AutoPlaySequence::Step;
         if (![self ready]) { [self stop:CHGestureStopped]; return; }
         _sequence.verificationExpired();
         if (_sequence.step == AutoStep::Stop) { [self stop:CHGestureUnconfirmed]; return; }
-        _retried = YES;
+        _retrying = YES;
     }
     if (_sequence.step == AutoStep::Promote) {
         UIControl *control = [self promotionControl];
         if (!control) { [self stop:CHGesturePromotion]; return; }
+        [self reachedDestination];
         [control sendActionsForControlEvents:UIControlEventTouchUpInside];
         if (!_ended) [self gestureEnded];
         return;
@@ -199,6 +208,7 @@ using AutoStep = AutoPlaySequence::Step;
     event.contact.receiver = target;
     event.contact.boardWindow = _window;
     _contact = event;
+    if (_sequence.step == AutoStep::Place) [self reachedDestination];
     if (![event sendPhase:UITouchPhaseBegan at:point]) { [self stop:CHGestureFailed]; return; }
     if (!_ended) [self continueContact:_sequence.step == AutoStep::Drag ? autoplay::GestureTiming::DragSteps : 0];
 }
@@ -220,10 +230,12 @@ using AutoStep = AutoPlaySequence::Step;
             CGPoint end = [self point:_to];
             point.x += (end.x - point.x) / remaining;
             point.y += (end.y - point.y) / remaining;
+            if (remaining == 1) [self reachedDestination];
             if (![event sendPhase:UITouchPhaseMoved at:point]) { [self stop:CHGestureFailed]; return; }
             if (!_ended) [self continueContact:remaining - 1];
             return;
         }
+        if (_sequence.step == AutoStep::Place || _sequence.step == AutoStep::Drag) [self reachedDestination];
         _contact = nil; // touchesEnded may synchronously advance the position.
         if (![event sendPhase:UITouchPhaseEnded at:point]) { [self stop:CHGestureFailed]; return; }
         if (!_ended) [self gestureEnded];
