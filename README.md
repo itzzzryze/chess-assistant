@@ -9,21 +9,22 @@ Live move suggestions and game recording run on-device. Tapping **Game review** 
 
 ## MenuMotion
 
-Tap the same floating button to open the [Dear ImGui menu](Menu/README.md). Drag the button to move it or long-press to pause. Swipe vertically inside a page to scroll. Tap the status badge to pause or resume. Tap × or the dim area outside the panel to close. Existing preferences carry over.
+Tap the floating button to open the [MenuMotion window](Menu/README.md). Drag the title to move it, pull the lower-right corner to resize it, and swipe inside a list to scroll. Tap × or outside the window to close it. Drag the floating button to reposition it or long-press it to pause the assistant.
 
 | Tab | Controls |
 | --- | --- |
-| Play | Auto Play, opening repertoire, timing, clock, move gesture and new games |
-| Engine | Your engine and strength, opponent predictions and their engine |
-| Board | Arrows, evaluation bar, labels and button opacity |
-| Stats | Move grades, accuracy, opening name, game review and copying a position or game |
-| Tools | Pause or resume, preferred settings, accent color, Reduce Motion, game tools, debug log and credits |
+| Auto Play | Play once, manual opening moves, timing, clock and new games |
+| Engines | Strength, opponent predictions, move gestures and alternate moves |
+| Openings | Search, preview and save a repertoire for White and Black |
+| Visuals | Arrows, evaluation bar, labels and button opacity |
+| Analysis | Move grades, accuracy, opening name, game review and copying a position or game |
+| Config | Pause or resume, preferred settings, scale, color picker, search, Reduce Motion, logs and credits |
 
 ## Auto Play for practice
 
 ### Pick an opening
 
-Tap **♟ → Play → Pick opening**. Choose **White**, search for a name or moves, and tap the opening to preview its main line. Under **Black**, choose a separate defense for each of **1.e4**, **1.d4**, **1.c4** and **1.Nf3**. Tap **Save**, enable **Auto Play** and close settings. Pick **Engine choice** to clear just one selection.
+Tap **♟ → Openings**. Choose **White**, search for a name or moves, and tap the opening to preview its main line. For Black, use the **vs** tabs to choose a separate defense for each of **1.e4**, **1.d4**, **1.c4** and **1.Nf3**. Tap **Save**, enable **Auto Play** and close settings. Pick **Engine choice** to clear just one selection.
 
 For example, set **London System** as White, **Sicilian · Najdorf** against 1.e4 and **Slav Defense** against 1.d4. White opens with 1.d4 and usually follows with Bf4. As Black the assistant answers 1.e4 with c5 and 1.d4 with d5. The Najdorf needs White to play into the Open Sicilian. Other replies may lead to a different line.
 
@@ -78,11 +79,11 @@ When a game result has no standard controls, the assistant checks accessibility 
 
 ## Opponent predictions
 
-In the ♟ menu, turn on **Engine → Opponent predictions → Show on opponent’s turn**. Choose Stockfish 18 for its strongest candidates or Maia for likely human replies, then select one, two, or three moves. Orange arrows appear on the opponent’s turn. Stockfish labels show rank and Maia labels show move probability. Stockfish searches at full strength to depth 12. Maia uses the current rating within its supported range. Your own engine and arrow count are selected separately.
+In the ♟ menu, turn on **Engines → Opponent predictions → Show on opponent’s turn**. Choose Stockfish 18 for its strongest candidates or Maia for likely human replies, then select one, two, or three moves. Orange arrows appear on the opponent’s turn. Stockfish labels show rank and Maia labels show move probability. Stockfish searches at full strength to depth 12. Maia uses the current rating within its supported range. Your own engine and arrow count are selected separately.
 
 ## Game review
 
-After a match, open **♟ → Stats → Game review**. The Lichess analysis board opens at the start of the game with the moves loaded, ready to replay. Use Lichess’s engine toggle to evaluate a position. The assistant retains the latest recording on the device so you can open it after leaving the match.
+After a match, open **♟ → Analysis → Game review**. The Lichess analysis board opens at the start of the game with the moves loaded, ready to replay. Use Lichess’s engine toggle to evaluate a position. The assistant retains the latest recording on the device so you can open it after leaving the match.
 
 If a board supplies only position snapshots, the assistant reconstructs the moves and checks that every position connects legally. An incomplete history produces a message. For games that exceed Lichess’s link length limit, the button offers to copy the entire PGN and open Lichess for pasting.
 

@@ -1,3 +1,5 @@
+#include "gui/gui.hpp"
+
 // Exercise the actual Metal renderer and ImGui input queue, with a deterministic
 // offscreen target so screenshots include the contents of the CAMetalLayer.
 @interface CHMotionMenu (Smoke)
@@ -106,9 +108,19 @@ static void checkMotion(CHAutoPlayer *player, UILabel *clock) {
     for (int w : {320,390,430}) {
         view.frame=CGRectMake(0,0,w,w==320 ? 540 : 800);
         screenshot(@(w).stringValue);
+        CHECK(gui::windowRect.GetWidth()==458 && gui::windowRect.GetHeight()==373);
+        auto close=find(@"Close");
+        CHECK(close && CGRectContainsRect(view.bounds,close.accessibilityFrameInContainerSpace));
+        if (w==320) {
+            tap(@"Config");
+            CHECK(find(@"Reduce motion"));
+            tap(@"Auto Play");
+        }
     }
     view.frame=CGRectMake(0,0,490,405);
     screenshot(@"native");
+    CHECK(gui::windowRect.Min.x==16 && gui::windowRect.Min.y==16);
+    CHECK(find(@"Enable Auto Play").accessibilityFrameInContainerSpace.size.height==11);
     tap(@"Config");
     tap(@"Pause assistant");
     CHECK(find(@"Enable assistant"));
@@ -130,12 +142,16 @@ static void checkMotion(CHAutoPlayer *player, UILabel *clock) {
     clock.text=@"10:00";
     [find(@"Typical think time") accessibilityDecrement]; frame();
     CHECK(o.typicalTime==119);
+    tap(@"Increase delay");
+    CHECK(o.typicalTime==120);
+    tap(@"Decrease delay");
+    CHECK(o.typicalTime==119);
     tap(@"Typical think time",.303);
     if (o.typicalTime<7) { [find(@"Typical think time") accessibilityIncrement]; frame(); }
     if (o.typicalTime>7) { [find(@"Typical think time") accessibilityDecrement]; frame(); }
     CHECK(o.typicalTime==7);
     CHECK([player.timingPreview containsString:@"1.3 s"] && [player.timingPreview containsString:@"22 s"]);
-    tap(@"Hurry"); tap(@"30 s");
+    tap(@"Skip delays at or below"); tap(@"30 s");
     tap(@"Require a clock");
     tap(@"Engines"); tap(@"Second choice"); tap(@"Auto Play");
     screenshot(@"advanced");
@@ -191,7 +207,8 @@ static void checkMotion(CHAutoPlayer *player, UILabel *clock) {
     tap(@"Enable Auto Play");
     tap(@"Auto new game");
     CHECK(!o.autoNewGame && !o.enabled && saves>10);
-    [view closeMenu];
+    tap(@"Close");
     frame(4);
+    CHECK(gui::hidden);
     o.repertoire=@{};
 }

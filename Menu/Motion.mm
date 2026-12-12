@@ -273,8 +273,9 @@ NSMutableArray *gradeTextures(id<MTLDevice> device) {
     // Keep MenuMotion's logical coordinate system intact, including its font sizes.
     // The Metal viewport and touch coordinates use inverse transforms.
     float scale=.75f+_panel.model.settings.scale*.25f;
-    _panel.zoom=ImMin(1.f,ImMin((float(area.size.width)-6)/gui::menuSize.x,
-        (float(area.size.height)-6)/gui::menuSize.y)/ImMax(1.f,scale));
+    float fitWidth=(float(area.size.width)-6)/gui::menuSize.x;
+    float fitHeight=(float(area.size.height)-6)/gui::menuSize.y;
+    _panel.zoom=ImMin(1.f,ImMin(fitWidth,fitHeight/ImMax(1.f,scale)));
     io.DisplaySize=ImVec2(self.bounds.size.width/_panel.zoom,self.bounds.size.height/_panel.zoom);
     id<MTLTexture> texture=pass.colorAttachments[0].texture;
     io.DisplayFramebufferScale=ImVec2(texture.width/io.DisplaySize.x,texture.height/io.DisplaySize.y);

@@ -52,7 +52,7 @@ namespace ksd
 
         anim::Interaction motion(id, bb, isHovered || isHeld, isHeld);
         const ImVec4 borderColor = ImLerp(style::stroke, style::strokeHover, motion.hover);
-        const ImVec4 labelColor = ImLerp(style::text, style::textStrong, motion.hover);
+        const ImVec4 labelColor = (GImGui->CurrentItemFlags & ImGuiItemFlags_Disabled) ? style::textDisabled : ImLerp(style::text, style::textStrong, motion.hover);
 
         ImDrawList* drawList = window->DrawList;
         drawList->AddRectFilled(bb.Min, bb.Max, ImColor(style::controlBg));

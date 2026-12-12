@@ -24,6 +24,8 @@ Panel *collecting = nullptr;
 void record(const char *label, ImRect r, gui::Role role, const char *value) {
     auto& p=*collecting;
     UIAccessibilityTraits traits=UIAccessibilityTraitButton;
+    if (!strcmp(label,"-")) label="Decrease delay";
+    if (!strcmp(label,"+")) label="Increase delay";
     if (role==gui::Slider) traits=UIAccessibilityTraitAdjustable;
     if (role==gui::Search) traits=UIAccessibilityTraitSearchField;
     if (role==gui::Selected) traits|=UIAccessibilityTraitSelected;
@@ -70,6 +72,7 @@ NSString *tier(int elo) {
     return names[std::upper_bound(std::begin(thresholds),std::end(thresholds),elo)-thresholds];
 }
 }
+
 int Panel::slider(NSString *title,NSString *value,int current,int low,int high) {
     float fraction=float(current-low)/(high-low);
     if (ksd::SliderRow(title.UTF8String,value.UTF8String,&fraction))
@@ -103,6 +106,8 @@ void Panel::render(CGRect safe) {
         gui::centerWindow=true;
     }
     gui::viewportCenter={float(CGRectGetMidX(safe))/zoom,float(CGRectGetMidY(safe))/zoom};
+    gui::viewport=ImRect(CGRectGetMinX(safe)/zoom,CGRectGetMinY(safe)/zoom,
+                         CGRectGetMaxX(safe)/zoom,CGRectGetMaxY(safe)/zoom);
     anim::reduced=s.reduceMotion || UIAccessibilityIsReduceMotionEnabled();
     style::scale=.75f+ImClamp(s.scale,0,5)*.25f;
     ksd::searchEnabled=s.search;
@@ -183,6 +188,10 @@ void Panel::play() {
     if (pace != (o.pace==Pace::Fixed)) { o.pace = pace ? Pace::Fixed : Pace::Natural; act(Action::Analysis); }
     double delay = pace ? o.fixedDelay : o.typicalTime;
     int tick = slider(pace ? @"Move delay" : @"Typical think time",seconds(delay),stepFromSeconds(delay),0,MaxStep);
+    if (!ksd::IsRowFiltered()) {
+        if (button(@"-",tick>0,0)) --tick;
+        if (button(@"+",tick<MaxStep,1)) ++tick;
+    }
     if (tick != stepFromSeconds(delay)) {
         if (pace) o.fixedDelay = secondsFromStep(tick);
         else o.typicalTime = secondsFromStep(tick);
@@ -202,10 +211,9 @@ void Panel::play() {
     if (source != int(o.clockSide)) { o.clockSide=ClockSide(source); act(Action::Save); }
     note(clock);
     if (o.clockSide!=ClockSide::Off) {
-        note(@"Skip delays at or below",true);
         int selected = 0;
         for (int i=0;i<4;i++) if (HurrySeconds[i]==o.hurrySeconds) selected=i;
-        int next = combo(@"Hurry",@[@"5 s",@"10 s",@"15 s",@"30 s"],selected);
+        int next = combo(@"Skip delays at or below",@[@"5 s",@"10 s",@"15 s",@"30 s"],selected);
         if (next != selected) { o.hurrySeconds=HurrySeconds[next]; act(Action::Save); }
         if (check(@"Require a clock",o.requireClock)) { o.requireClock=!o.requireClock; act(Action::Save); }
         if (o.requireClock) note(@"Wait for a clock reading before moving. Play once still works.");
@@ -439,11 +447,10 @@ void Panel::book() {
     PopStyleColor();
     auto category=book::Slot(slot);
     NSString *key=CHOpeningKey(category);
-    NSString *filter=[@(query) stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    if (ksd::BeginList("##lines")) {
-        if (resetList) { SetScrollY(0.f); resetList=false; }
-        if (!filter.length && ksd::ListRowText("Engine choice",!draft[key])) [draft removeObjectForKey:key];
-        int count=0;
+    if (resetList) {
+        matches.clear();
+        NSString *filter=[@(query) stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        showDefault=!filter.length;
         for (const auto& item:book::catalog) {
             if (item.slot!=category) continue;
             if (filter.length) {
@@ -453,10 +460,16 @@ void Panel::book() {
                 NSString *haystack=[NSString stringWithFormat:@"%@ %@ %@ %@ %@",@(item.name),@(item.aliases),@(item.id),line,moves];
                 if (![haystack localizedStandardContainsString:filter]) continue;
             }
-            if (ksd::ListRowText(item.name,[draft[key] isEqual:@(item.id)])) draft[key]=@(item.id);
-            ++count;
+            matches.push_back(&item);
         }
-        if (!count) note(@"No matches");
+    }
+    if (ksd::BeginList("##lines")) {
+        if (resetList) { SetScrollY(0.f); resetList=false; }
+        if (showDefault && ksd::ListRowText("Engine choice",!draft[key])) [draft removeObjectForKey:key];
+        for (auto item:matches) {
+            if (ksd::ListRowText(item->name,[draft[key] isEqual:@(item->id)])) draft[key]=@(item->id);
+        }
+        if (matches.empty()) note(@"No matches");
     }
     ksd::EndList();
     ksd::EndGroupBox();

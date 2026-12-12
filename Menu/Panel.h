@@ -22,7 +22,8 @@ struct Panel {
     int slot = 0, adjustment = 0;
     NSMutableDictionary *draft = nil;
     char query[96]{};
-    bool showLog = false, resetList = true;
+    bool showLog = false, resetList = true, showDefault = true;
+    std::vector<const autoplay::book::Opening *> matches;
     double nextRead = 0, messageEnd = 0;
     NSString *status = nil, *clock = nil, *timing = nil;
     NSString *message = nil, *adjustLabel = nil;

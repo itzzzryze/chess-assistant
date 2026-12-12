@@ -2,8 +2,6 @@
 #include "gui/framework/anim.hpp"
 #include <vector>
 
-#include "gui/framework/common.hpp"
-
 #include "gui/framework/fonts/fonts.hpp"
 #include "gui/framework/search/search.hpp"
 #include "gui/framework/style/style.hpp"
@@ -227,23 +225,14 @@ void gui::Render(void (*pageContents)(void*,int), void *context)
     const ImVec2 scaledSize(style::Scaled(menuSize.x), style::Scaled(menuSize.y));
 
     if (centerWindow) {
-        SetNextWindowPos(viewportCenter, ImGuiCond_Always, ImVec2(.5f,.5f));
+        SetNextWindowSize(scaledSize, ImGuiCond_Always);
+        SetNextWindowPos(viewportCenter - scaledSize * .5f, ImGuiCond_Always);
         centerWindow = false;
-    }
-    static float appliedScale = 0.f;
-    if (appliedScale != style::scale)
-    {
-        appliedScale = style::scale;
-        ImGui::SetNextWindowSize(scaledSize, ImGuiCond_Always);
-    }
-    else
-    {
-        ImGui::SetNextWindowSize(scaledSize, ImGuiCond_FirstUseEver);
     }
 
     ImGui::SetNextWindowSizeConstraints(
         ImVec2(style::Scaled(menuMinSize.x), style::Scaled(menuMinSize.y)),
-        ImVec2(FLT_MAX, FLT_MAX));
+        ImMax(scaledSize,viewport.GetSize()));
 
     const ImGuiWindowFlags windowFlags = ImGuiWindowFlags_NoTitleBar
         | ImGuiWindowFlags_NoCollapse
@@ -255,8 +244,14 @@ void gui::Render(void (*pageContents)(void*,int), void *context)
     {
         ImGui::PushFont(fonts::body, style::Scaled(style::textSize));
 
-        const ImVec2 rawPos = ImGui::GetWindowPos();
+        ImVec2 rawPos = ImGui::GetWindowPos();
         const ImVec2 rawSize = ImGui::GetWindowSize();
+        // Keep the title reachable after dragging or resizing. A zoomed window
+        // can still be panned all the way to either edge using its header.
+        if (viewport.GetWidth() > 0) {
+            const ImVec2 limit = viewport.Max - rawSize;
+            rawPos = ImClamp(rawPos, ImMin(viewport.Min, limit), ImMax(viewport.Min, limit));
+        }
         center = ImVec2(rawPos.x + rawSize.x * .5f, rawPos.y + rawSize.y * .5f);
         ImGui::SetWindowPos(ImVec2(IM_TRUNC(rawPos.x), IM_TRUNC(rawPos.y)));
         ImGui::SetWindowSize(ImVec2(IM_TRUNC(rawSize.x), IM_TRUNC(rawSize.y)));
