@@ -69,8 +69,23 @@ enum Scenario {
     OnlyOneInOpening, MissedTurn, ManualBeforeOffer, Transient, Unsettled, BusyRetry,
     Takeback, Syncing, LateClock, MissingClock, BypassMissingClock, OffWithoutClock,
     EstimatedClock, ManualDuringClockWait, CoveredDestination, CoveredDrag, CoveredPlace,
-    HeldForTurn, ReleasedBeforeTurn, ExternalAtSelection, LateDuringRetry, Total
+    HeldForTurn, ReleasedBeforeTurn, ExternalAtSelection, LateDuringRetry,
+    DetachedSource, DetachedDestination, DetachedUnverified, LatePromotion, Total
 };
+
+// Some boards replace the tapped piece view while rendering its highlight.
+@interface TransientSquare : UIView
+@property(nonatomic) int began, cancelled;
+@end
+@implementation TransientSquare
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    ++_began;
+    [self removeFromSuperview];
+}
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    ++_cancelled;
+}
+@end
 
 @interface TestFinger : UITouch
 @property(nonatomic, weak) UIView *owner;
@@ -115,7 +130,8 @@ enum Scenario {
     }
 }
 - (CGPoint)expected:(BOOL)destination {
-    if (_test == Promote || _test == UnclearPromotion) return CGPointMake(260, destination ? 20 : 60);
+    if (_test == Promote || _test == UnclearPromotion || _test == LatePromotion)
+        return CGPointMake(260, destination ? 20 : 60);
     return CGPointMake(_flipped ? 140 : 180, destination ? 180 : 260);
 }
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
@@ -125,7 +141,7 @@ enum Scenario {
     CHECK([[event touchesForView:self] containsObject:touch]);
     CHECK(![_contacts containsObject:touch]);
     _previous = [touch locationInView:self];
-    CHECK(CGPointEqualToPoint([self expected:_contacts.count == 1], _previous));
+    CHECK(CGPointEqualToPoint([self expected:_contacts.count == 1 && _test != DetachedDestination], _previous));
     [_contacts addObject:touch];
     // Selection redraws the square before the tap ends.
     _highlight = [[UIView alloc] initWithFrame:CGRectMake(_previous.x - 8, _previous.y - 8, 16, 16)];
@@ -162,6 +178,7 @@ enum Scenario {
     CHECK(CGPointEqualToPoint([touch locationInView:self], [self expected:YES]));
     if (_test == NoEvidence || _test == UnclearPromotion) return;
     if (_test == Promote) { [self showPromotion]; return; }
+    if (_test == LatePromotion) { later(560, ^{ [self showPromotion]; }); return; }
     if (_test == FastReply) { [self observe:e5]; return; }
     if (_test == Forced) { [self observe:escaped]; return; }
     if ((_test == Stuck || _test == TapOnly || _test == Delayed || _test == ConfirmBeforeRetry ||
@@ -481,15 +498,21 @@ static void checkLabels(UIView *v, CGFloat width) {
     };
     player.trace = ^(NSString *text) { NSLog(@"%d game %@", test, text); };
     __block int polls = 0;
+    TransientSquare *square = nil;
+    if (test == DetachedSource || test == DetachedDestination || test == DetachedUnverified) {
+        square = [[TransientSquare alloc] initWithFrame:CGRectMake(160, test == DetachedDestination ? 160 : 240, 40, 40)];
+        [board addSubview:square];
+    }
     player.refreshPosition = ^BOOL{
         ++polls;
+        if (square.cancelled && test != DetachedUnverified) [weakBoard observe:weakBoard.position];
         if (test == Preflight || (test == ConfirmBeforeRetry && weakBoard.releases == 2)) [weakBoard observe:e4];
         if (test == Transient) return polls > 2;
         if (test == Unsettled || (test == BusyRetry && weakBoard.releases == 2)) return NO;
         return YES;
     };
     NSString *position = board.playerColor || test == WrongTurn ? e4 : start;
-    if (test == Promote || test == UnclearPromotion) position = promotion;
+    if (test == Promote || test == UnclearPromotion || test == LatePromotion) position = promotion;
     if (test == Forced) position = forced;
     if (test == Takeback) {
         [board observe:@"rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2"];
@@ -519,7 +542,7 @@ static void checkLabels(UIView *v, CGFloat width) {
     if (test == ManualBeforeOffer) [player manualTouch:board];
 
     NSString *candidate = board.playerColor ? @"e7e5" : @"e2e4";
-    if (test == Promote || test == UnclearPromotion) candidate = @"g7g8n";
+    if (test == Promote || test == UnclearPromotion || test == LatePromotion) candidate = @"g7g8n";
     if (test == Illegal) candidate = @"e2e6";
     if (test == Takeback) candidate = @"g1f3";
     UIView *cover = (test == Covered || test == CoveredAfterSelection)
@@ -591,6 +614,7 @@ static void checkLabels(UIView *v, CGFloat width) {
         [player offer:candidate alternative:nil fen:board.position board:board choices:Choices{}];
     }
     int delay = 800;
+    if (square || test == LatePromotion || test == UnclearPromotion) delay = 2200;
     if (test == Delayed || test == ConfirmBeforeRetry || test == TapOnly || test == NoEvidence ||
         test == BusyRetry || test == LateDuringRetry) delay = 2200;
     if (test == Unsettled) delay = 1600;
@@ -616,6 +640,15 @@ static void checkLabels(UIView *v, CGFloat width) {
                 break;
             case DirectDrag:
                 CHECK(board.releases == 1 && board.moves == 8 && player.lastMove.length);
+                break;
+            case DetachedSource: case DetachedDestination:
+                CHECK(square.began == 1 && square.cancelled == 1);
+                CHECK(board.releases == (test == DetachedDestination ? 2 : 1) && board.moves == 8);
+                CHECK(player.prefersDrag && [player.lastMove containsString:@"Drag retry"]);
+                break;
+            case DetachedUnverified:
+                CHECK(square.began == 1 && square.cancelled == 1);
+                CHECK(!board.contacts.count && !player.lastMove && player.skipped);
                 break;
             case ExternalAtSelection:
                 CHECK(board.releases == 1 && board.contacts.count == 1 && !player.lastMove);

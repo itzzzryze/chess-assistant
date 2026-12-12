@@ -38,6 +38,25 @@ int main() {
     stale.verificationExpired();
     assert(stale.step == Step::Stop);
 
+    for (bool destination : {false, true}) {
+        AutoPlaySequence replaced;
+        if (destination) replaced.gestureEnded(false);
+        replaced.observePosition(true);
+        assert(replaced.tapViewReplaced());
+        auto noEvidence = replaced;
+        noEvidence.verificationExpired();
+        assert(noEvidence.step == Step::Stop);
+        replaced.observePosition(true);
+        replaced.verificationExpired();
+        assert(replaced.step == Step::Drag && !replaced.tapViewReplaced());
+        replaced.gestureEnded(false);
+        replaced.observePosition(true);
+        replaced.verificationExpired();
+        assert(replaced.step == Step::Stop);
+    }
+    assert(!AutoPlaySequence(autoplay::Input::Tap).tapViewReplaced());
+    assert(!AutoPlaySequence(autoplay::Input::Drag).tapViewReplaced());
+
     AutoPlaySequence interrupted;
     interrupted.gestureEnded(false);
     interrupted.observePosition(false);

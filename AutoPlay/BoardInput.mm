@@ -72,7 +72,7 @@ using AutoStep = AutoPlaySequence::Step;
     BOOL _flipped;
     NSString *_promotion;
     BOOL _ended, _retrying;
-    double _verifyAfter;
+    double _verifyAfter, _promotionUntil;
     CHBoardEvent *_contact;
 }
 
@@ -191,7 +191,11 @@ using AutoStep = AutoPlaySequence::Step;
     }
     if (_sequence.step == AutoStep::Promote) {
         UIControl *control = [self promotionControl];
-        if (!control) { [self stop:CHGesturePromotion]; return; }
+        if (!control) {
+            if (NSProcessInfo.processInfo.systemUptime < _promotionUntil) [self queueStepAfter:130];
+            else [self stop:CHGesturePromotion];
+            return;
+        }
         [self reachedDestination];
         [control sendActionsForControlEvents:UIControlEventTouchUpInside];
         if (!_ended) [self gestureEnded];
@@ -218,8 +222,18 @@ using AutoStep = AutoPlaySequence::Step;
         (remaining == autoplay::GestureTiming::DragSteps ? _timing.dragStartMs : _timing.dragStepMs) : _timing.tapMs;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delay * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
         CHBoardEvent *event = _contact;
-        if (!event || ![self ready] || event.contact.receiver.window != _window) {
+        if (!event || ![self ready]) {
             [self stop:CHGestureStopped];
+            return;
+        }
+        if (event.contact.receiver.window != _window) {
+            if (event.contact.receiver.window || !_sequence.tapViewReplaced()) {
+                [self stop:CHGestureStopped];
+                return;
+            }
+            _contact = nil;
+            [event sendPhase:UITouchPhaseCancelled at:event.contact.currentPoint];
+            if (!_ended) [self awaitConfirmation];
             return;
         }
         // A sheet or alert can cover the board after touchesBegan. Cancel
@@ -244,14 +258,24 @@ using AutoStep = AutoPlaySequence::Step;
 
 - (void)gestureEnded {
     _sequence.gestureEnded(_promotion != nil);
-    int delay = _timing.nextTapMs;
-    if (_sequence.step == AutoStep::Promote) delay = 320;
-    if (_sequence.step == AutoStep::Verify) {
-        // Ignore an animation's first frame and allow two 500 ms board polls.
-        _verifyAfter = NSProcessInfo.processInfo.systemUptime + 0.1;
-        if (_awaitingBoard) _awaitingBoard();
-        delay = 1150;
+    if (_sequence.step == AutoStep::Verify) { [self awaitConfirmation]; return; }
+    if (_sequence.step == AutoStep::Promote) {
+        // A system sheet can take longer to appear than an inline picker.
+        _promotionUntil = NSProcessInfo.processInfo.systemUptime + 0.9;
+        [self queueStepAfter:250];
+        return;
     }
+    [self queueStepAfter:_timing.nextTapMs];
+}
+
+- (void)awaitConfirmation {
+    // Ignore an animation's first frame and allow two 500 ms board polls.
+    _verifyAfter = NSProcessInfo.processInfo.systemUptime + 0.1;
+    if (_awaitingBoard) _awaitingBoard();
+    [self queueStepAfter:1150];
+}
+
+- (void)queueStepAfter:(int)delay {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delay * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
         [self performStep];
     });

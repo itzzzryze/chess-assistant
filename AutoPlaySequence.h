@@ -18,6 +18,15 @@ public:
         else if (step == Step::Verify) observedUnchanged = true;
     }
 
+    // A selected square may be redrawn as a different view mid-touch.
+    // Require a new position sample before attempting a continuous drag.
+    bool tapViewReplaced() {
+        if (!mayRetry || (step != Step::Select && step != Step::Place)) return false;
+        observedUnchanged = false;
+        step = Step::Verify;
+        return true;
+    }
+
     void gestureEnded(bool promotion) {
         switch (step) {
             case Step::Select:
