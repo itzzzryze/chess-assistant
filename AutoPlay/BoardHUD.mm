@@ -1,5 +1,10 @@
 #import "BoardHUD.h"
 
+@protocol CHResultLabels
+- (UILabel *)headerTitleLabel;
+- (UILabel *)popupTitleLabel;
+@end
+
 namespace {
 struct Grade {
     NSString *name, *asset, *symbol;
@@ -33,6 +38,55 @@ UIImage *classification(int grade) {
     return [[UIImage imageNamed:key inBundle:bundle compatibleWithTraitCollection:nil]
             imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
 }
+}
+
+NSString *CHScoreText(double whitePawns, int whiteMate, BOOL percent, double whiteFraction) {
+    if (whiteMate) return [NSString stringWithFormat:@"%@M%d", whiteMate > 0 ? @"" : @"−", abs(whiteMate)];
+    if (percent) return [NSString stringWithFormat:@"%.0f%%", whiteFraction * 100];
+    return [NSString stringWithFormat:@"%+.1f", fabs(whitePawns) < .05 ? 0. : whitePawns];
+}
+
+static NSString *resultTitle(NSString *text, NSInteger player) {
+    if (!text.length || text.length > 64) return nil;
+    NSString *key = [[text.lowercaseString componentsSeparatedByCharactersInSet:
+                      NSCharacterSet.letterCharacterSet.invertedSet] componentsJoinedByString:@""];
+    if ([@[@"duhastgewonnen", @"dugewinnst", @"youwon", @"youwin", @"victory"] containsObject:key]) return @"WIN";
+    if ([@[@"duhastverloren", @"duverlierst", @"youlost", @"youlose", @"defeat"] containsObject:key]) return @"LOSS";
+    if ([@[@"remis", @"unentschieden", @"draw", @"drawngame", @"gamedrawn"] containsObject:key]) return @"DRAW";
+    if ([@[@"spielabgebrochen", @"partieabgebrochen", @"gameaborted", @"gamecancelled", @"gamecanceled"] containsObject:key])
+        return @"ABORT";
+    if (player != 0 && player != 1) return nil;
+    if ([@[@"weißgewinnt", @"weissgewinnt", @"whitewins", @"whitewon"] containsObject:key])
+        return player == 0 ? @"WIN" : @"LOSS";
+    if ([@[@"schwarzgewinnt", @"blackwins", @"blackwon"] containsObject:key])
+        return player == 1 ? @"WIN" : @"LOSS";
+    return nil;
+}
+
+NSString *CHResultText(UIView *dialog, NSInteger player) {
+    if (!dialog || dialog.hidden || dialog.alpha < .05) return nil;
+    // Prefer the host's own header. A score or a coach message is never a result.
+    id<CHResultLabels> labels = (id<CHResultLabels>)dialog;
+    UILabel *header = [dialog respondsToSelector:@selector(headerTitleLabel)] ? labels.headerTitleLabel : nil;
+    UILabel *popup = [dialog respondsToSelector:@selector(popupTitleLabel)] ? labels.popupTitleLabel : nil;
+    UILabel *titles[] = {header, popup};
+    for (UILabel *label : titles) {
+        if (![label isKindOfClass:UILabel.class] || label.hidden) continue;
+        NSString *result = resultTitle(label.text, player);
+        if (result) return result;
+    }
+    NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithObject:dialog];
+    for (int count = 0; stack.count && count < 160; ++count) {
+        UIView *v = stack.lastObject;
+        [stack removeLastObject];
+        if (v.hidden || v.alpha < .05 || [v isKindOfClass:UIControl.class]) continue;
+        if ([v isKindOfClass:UILabel.class]) {
+            NSString *result = resultTitle(((UILabel *)v).text, player);
+            if (result) return result;
+        }
+        [stack addObjectsFromArray:v.subviews];
+    }
+    return nil;
 }
 
 NSString *qName(int grade) { return grades[grade].name; }

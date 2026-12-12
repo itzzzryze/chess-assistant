@@ -81,7 +81,8 @@ enum Scenario {
     HeldForTurn, ReleasedBeforeTurn, ExternalAtSelection, LateDuringRetry,
     DetachedSource, DetachedDestination, DetachedUnverified, LatePromotion,
     GridQueen, GridRook, GridBishop, GridKnight, GermanQueen, IncompleteGrid,
-    PixelShift, TemporaryLayout, MovedBoard, Total
+    PixelShift, TemporaryLayout, MovedBoard, ResumeDelay, ResumeGesture,
+    ResumeAfterDelivery, ResumeChanged, ResumeManual, ResumeDisabled, ResumeStale, ResumeSearch, Total
 };
 
 static bool gridTest(Scenario s) { return s >= GridQueen && s <= IncompleteGrid; }
@@ -173,7 +174,8 @@ static bool gridTest(Scenario s) { return s >= GridQueen && s <= IncompleteGrid;
     CHECK([[event touchesForView:self] containsObject:touch]);
     CHECK(![_contacts containsObject:touch]);
     _previous = [touch locationInView:self];
-    CHECK(CGPointEqualToPoint([self expected:_contacts.count == 1 && _test != DetachedDestination], _previous));
+    CHECK(CGPointEqualToPoint([self expected:_contacts.count == 1 && _test != DetachedDestination &&
+                                              _test != ResumeGesture], _previous));
     [_contacts addObject:touch];
     // Selection redraws the square before the tap ends.
     _highlight = [[UIView alloc] initWithFrame:CGRectMake(_previous.x - 8, _previous.y - 8, 16, 16)];
@@ -208,12 +210,13 @@ static bool gridTest(Scenario s) { return s >= GridQueen && s <= IncompleteGrid;
             if (_test == TemporaryLayout) later(270, ^{ self.frame = original; });
         }
         if (_test == ExternalAtSelection) [self observe:e4];
-        if (_test == Pause) [_player resignActive];
+        if (_test == Pause || _test == ResumeGesture) [_player resignActive];
         if (_test == Rotate) { self.flipped = !self.flipped; [self observe:self.position]; }
         if (_test == CorrectedDuringTouch) [self observe:[self.position stringByReplacingOccurrencesOfString:@"KQkq" withString:@"-"]];
         return;
     }
     CHECK(CGPointEqualToPoint([touch locationInView:self], [self expected:YES]));
+    if (_test == ResumeAfterDelivery) { [_player resignActive]; return; }
     if (_test == NoEvidence || _test == UnclearPromotion) return;
     if (_test == Promote || gridTest(_test)) { [self showPromotion]; return; }
     if (_test == LatePromotion) { later(560, ^{ [self showPromotion]; }); return; }
@@ -438,6 +441,50 @@ static void checkLabels(UIView *v, CGFloat width) {
     }
 }
 - (void)checkBoardHUD {
+    CHECK([CHScoreText(-2.4, 0, NO, .29) isEqual:@"-2.4"]);
+    CHECK([CHScoreText(2.4, 0, NO, .71) isEqual:@"+2.4"]);
+    CHECK([CHScoreText(-2.4, 0, YES, .29) isEqual:@"29%"]);
+    CHECK([CHScoreText(0, -3, YES, 0) isEqual:@"−M3"]);
+    auto dialog = [UIView new];
+    auto title = [UILabel new];
+    [dialog addSubview:title];
+    title.text = @"Du hast gewonnen!";
+    CHECK([CHResultText(dialog, 1) isEqual:@"WIN"]);
+    title.text = @"Du hast verloren!";
+    CHECK([CHResultText(dialog, 0) isEqual:@"LOSS"]);
+    title.text = @"Weiß gewinnt";
+    CHECK([CHResultText(dialog, 1) isEqual:@"LOSS"]);
+    CHECK([CHResultText(dialog, 0) isEqual:@"WIN"]);
+    CHECK(!CHResultText(dialog, -1));
+    title.text = @"Black wins";
+    CHECK([CHResultText(dialog, 1) isEqual:@"WIN"]);
+    title.text = @"Remis";
+    CHECK([CHResultText(dialog, 0) isEqual:@"DRAW"]);
+    title.text = @"Spiel abgebrochen";
+    CHECK([CHResultText(dialog, 0) isEqual:@"ABORT"]);
+    title.text = @"You won a piece";
+    CHECK(!CHResultText(dialog, 0));
+    UIApplication *app = UIApplication.sharedApplication;
+    BOOL prior = app.idleTimerDisabled;
+    CHAutoPlayer *session = [CHAutoPlayer new];
+    session.options.enabled = YES;
+    app.idleTimerDisabled = NO;
+    [session updateIdleTimer:YES];
+    CHECK(app.idleTimerDisabled);
+    [session resignActive];
+    CHECK(!app.idleTimerDisabled);
+    [session becomeActive];
+    [session updateIdleTimer:YES];
+    CHECK(app.idleTimerDisabled);
+    session.options.enabled = NO;
+    [session updateIdleTimer:YES];
+    CHECK(!app.idleTimerDisabled);
+    app.idleTimerDisabled = YES;
+    session.options.enabled = YES;
+    [session updateIdleTimer:YES];
+    [session updateIdleTimer:NO];
+    CHECK(app.idleTimerDisabled);
+    app.idleTimerDisabled = prior;
     Decision facts;
     CHECK(CHGradeMove(70, 70, 0, facts) == Q_BEST);
     CHECK(CHGradeMove(70, 69, 0, facts) == Q_EXCELLENT);
@@ -741,6 +788,7 @@ static void checkLabels(UIView *v, CGFloat width) {
     o.pace = Pace::Fixed;
     o.fixedDelay = (test == ClockDrop || test == ClockZero || test == Hurry) ? 120 :
         (test == Hold || test == Replaced || test == CorrectedFEN || test == EstimatedClock) ? .35 : 0;
+    if (test >= ResumeDelay && test != ResumeGesture && test != ResumeAfterDelivery) o.fixedDelay = .75;
     o.forcedOnly = test == Forced || test == NotForced;
     o.openingMoves = test == WhiteOpening || test == BlackOpening || test == EarlyHandoff ||
         test == OnlyOneInOpening ? 5 : 0;
@@ -818,7 +866,29 @@ static void checkLabels(UIView *v, CGFloat width) {
         cover = [[UIView alloc] initWithFrame:[board convertRect:CGRectMake(160, 160, 40, 40) toView:board.superview]];
     board.cover = cover;
     if (test == Covered || test == CoveredDestination) [self.window.rootViewController.view addSubview:cover];
+    if (test == ResumeSearch) [player resignActive];
     [player offer:candidate alternative:nil fen:position board:board choices:Choices{}];
+    if (test >= ResumeDelay && test != ResumeGesture && test != ResumeAfterDelivery) {
+        if (test == ResumeManual) [player manualTouch:board];
+        [player resignActive];
+        if (test == ResumeDisabled) o.enabled = NO;
+        later(240, ^{
+            CHECK(!board.contacts.count);
+            [player becomeActive];
+        });
+        later(550, ^{
+            CHECK(!board.contacts.count);
+            [player observe:test == ResumeChanged ? e4 : position board:board player:0 flipped:NO fresh:test != ResumeStale];
+        });
+    }
+    if (test == ResumeGesture || test == ResumeAfterDelivery) {
+        later(480, ^{
+            CHECK(board.releases == (test == ResumeGesture ? 1 : 2));
+            [player becomeActive];
+            [board observe:position];
+        });
+        later(1500, ^{ [board observe:test == ResumeGesture ? position : e4]; });
+    }
     if (test == Transient) CHECK(!board.contacts.count && polls == 1);
     if (test == LateClock || test == MissingClock || test == ManualDuringClockWait)
         CHECK(!board.contacts.count && [player.status isEqual:@"Waiting for your clock"]);
@@ -881,6 +951,7 @@ static void checkLabels(UIView *v, CGFloat width) {
         [player offer:candidate alternative:nil fen:board.position board:board choices:Choices{}];
     }
     int delay = 800;
+    if (test >= ResumeDelay) delay = 2200;
     if (square || test == LatePromotion || test == UnclearPromotion || test == IncompleteGrid) delay = 2400;
     if (test == MovedBoard || test == TemporaryLayout) delay = 1200;
     if (test == Delayed || test == ConfirmBeforeRetry || test == TapOnly || test == NoEvidence ||
@@ -931,7 +1002,23 @@ static void checkLabels(UIView *v, CGFloat width) {
             case TapOnly: case NoEvidence: case UnclearPromotion: case IncompleteGrid: case BusyRetry:
                 CHECK(board.releases == 2 && !board.moves && player.skipped && !player.lastMove);
                 break;
-            case Pause: case Rotate: case CoveredAfterSelection: case CorrectedDuringTouch: case ClockDuringTouch: case MovedBoard:
+            case Pause:
+                CHECK(board.releases == 1 && !player.skipped && !board.moves);
+                break;
+            case ResumeDelay:
+                CHECK(board.releases == 2 && player.lastMove.length);
+                CHECK(board.lastRelease - board.turnStarted >= .74 && board.lastRelease - board.turnStarted < 1.3);
+                break;
+            case ResumeGesture:
+                CHECK(board.releases == 2 && board.moves == 8 && player.lastMove.length);
+                break;
+            case ResumeAfterDelivery:
+                CHECK(board.releases == 2 && !board.moves && !player.skipped);
+                break;
+            case ResumeChanged: case ResumeDisabled: case ResumeManual: case ResumeStale:
+                CHECK(!board.contacts.count && (test != ResumeManual || player.skipped));
+                break;
+            case Rotate: case CoveredAfterSelection: case CorrectedDuringTouch: case ClockDuringTouch: case MovedBoard:
                 CHECK(board.releases == 1 && player.skipped);
                 break;
             case CancelTouch:

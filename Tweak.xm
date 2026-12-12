@@ -182,6 +182,7 @@ static void savePrefs(void) {
     [d setBool:gShowEvalLabels forKey:PREF_EVALLBL];
     [d setBool:gUseMaia forKey:PREF_USEMAIA];
     [gAutoPlayer.options save:d];
+    [gAutoPlayer updateIdleTimer:gEnabled];
     [d setBool:gShowEvalBar forKey:PREF_EVALBAR];
     [d synchronize];
 }
@@ -227,7 +228,7 @@ static NSInteger eloToDepth(NSInteger elo) {
 }
 
 static void showQualityToast(NSString *text, UIColor *color);
-static void updateFloatBtn(NSString *text);
+static void updateFloatBtn(void);
 static void ensureMaiaLoaded(void);
 static NSString *buildPGN(void);
 static void updateEvalBar(void);
@@ -441,6 +442,7 @@ static void discardPosition(void) {
     clearGrade();
     removeEvalBar();
     gBarHave = NO;
+    updateFloatBtn();
     if (gLastFen || gOpponentFen) {
         ++gSearchGeneration;
         ++gOpponentRequest;
@@ -786,6 +788,7 @@ static void setupFloatingButton(void) {
     [gFloatBtn addGestureRecognizer:lp];
 
     [gBtnWin.rootViewController.view addSubview:gFloatBtn];
+    updateFloatBtn();
 }
 
 %hook UIWindow
@@ -1044,6 +1047,8 @@ static void showSettingsMenu(void) {
         style:UIAlertActionStyleDefault
         handler:^(UIAlertAction *_) {
             gShowWinPct = !gShowWinPct; savePrefs();
+            updateEvalBar();
+            updateFloatBtn();
             dbg([NSString stringWithFormat:@"Eval display: %@", gShowWinPct ? @"win%" : @"cp"]);
             reopenSettings();
         }]];
@@ -1703,7 +1708,7 @@ static void clampGeloToActiveRange(void) {
     gOpponentCount = control.selectedSegmentIndex + 1;
     refreshOpponentSettings();
 }
-- (void)evalSeg:(UISegmentedControl *)s { gShowWinPct = (s.selectedSegmentIndex == 1); savePrefs(); redrawArrows(); updateEvalBar(); }
+- (void)evalSeg:(UISegmentedControl *)s { gShowWinPct = (s.selectedSegmentIndex == 1); savePrefs(); redrawArrows(); updateEvalBar(); updateFloatBtn(); }
 - (void)arrSeg:(UISegmentedControl *)s { gArrowCount = s.selectedSegmentIndex + 1; savePrefs(); refreshAutoPlay(); }
 - (void)thickSeg:(UISegmentedControl *)s {
     gArrowThick = arrowThickness[s.selectedSegmentIndex];
@@ -1712,7 +1717,7 @@ static void clampGeloToActiveRange(void) {
 - (void)swEvalBar:(UISwitch *)s {
     gShowEvalBar = s.on; savePrefs();
     updateEvalBar();
-    updateFloatBtn(gFloatBtn.accessibilityValue ?: @"♟");
+    updateFloatBtn();
     dbg([NSString stringWithFormat:@"eval bar: %@", gShowEvalBar ? @"ON" : @"OFF"]);
 }
 - (void)swOutline:(UISwitch *)s {
@@ -1825,13 +1830,24 @@ static void showSettingsMenu(void) {
     dispatch_async(dispatch_get_main_queue(), ^{ [CHSettingsPanel show]; });
 }
 
-static void updateFloatBtn(NSString *text) {
+static NSString *currentEvalText(void) {
+    double fraction = evalToWinPct(gBarWhiteEval, gBarIsMate, gBarMateWhite) / 100.;
+    return CHScoreText(gBarWhiteEval, gBarIsMate ? gBarMateWhite : 0, gShowWinPct, fraction);
+}
+
+static void updateFloatBtn(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         if (!gFloatBtn) return;
-        NSString *face = (gScoreStrip.superview || gNewGameQueue.resultView.window) ? @"♟" : text;
+        UIView *result = gNewGameQueue.resultView;
+        NSString *face = @"♟";
+        if (result.window) face = CHResultText(result, gMyColor) ?: @"♟";
+        else if (gEnabled && gBarHave && !gAutoPlayer.hidingHints) face = currentEvalText();
+        if (!gCountdownRing) gFloatBtn.accessibilityValue = face;
+        if ([face isEqual:gFloatFace.text]) return;
         gFloatFace.text = face;
-        gFloatBtn.accessibilityValue = text;
-
+        gFloatFace.textColor = [face isEqual:@"WIN"] ? [UIColor colorWithRed:.69 green:.91 blue:.45 alpha:1] :
+                               [face isEqual:@"LOSS"] ? [UIColor colorWithRed:1 green:.57 blue:.54 alpha:1] :
+                               UIColor.whiteColor;
         CGFloat w = (face.length > 2) ? 56 : 40;
         CGFloat h = 32;
         CGRect f = gFloatBtn.frame;
@@ -1903,9 +1919,7 @@ static void updateEvalBar(void) {
         CHPlaceBadge(gGradeBadge, board, gGradeSquare, detectBoardFlipped(board));
     if (!gShowEvalBar || !gBarHave) { removeEvalBar(); return; }
     double fraction = evalToWinPct(gBarWhiteEval, gBarIsMate, gBarMateWhite) / 100.;
-    NSString *score = gBarIsMate ? [NSString stringWithFormat:@"%@M%d", gBarMateWhite > 0 ? @"" : @"−", abs(gBarMateWhite)]
-        : gShowWinPct ? [NSString stringWithFormat:@"%.0f%%", fraction * 100]
-        : [NSString stringWithFormat:@"%+.1f", fabs(gBarWhiteEval) < .05 ? 0. : gBarWhiteEval];
+    NSString *score = currentEvalText();
     if (!gScoreStrip) gScoreStrip = [CHScoreStrip new];
     [gScoreStrip placeAbove:board fraction:fraction text:score];
 }
@@ -2005,7 +2019,7 @@ static void clearOpeningHints(void) {
     clearArrow();
     removeEvalBar();
     gBarHave = NO;
-    updateFloatBtn(@"♟");
+    updateFloatBtn();
 }
 
 static NSUInteger gPositionReads;
@@ -2031,7 +2045,7 @@ static void configureAutoPlay(void) {
     gNewGameQueue = [CHNewGameQueue new];
     gNewGameQueue.notice = ^(NSString *text) { showQualityToast(text, UIColor.systemOrangeColor); };
     gAutoPlayer.validBoard = ^BOOL(UIView *board, NSInteger player, BOOL flipped, NSString *fen) {
-        return gEnabled && !gPuzzleCtx && !gOpponentFen && gMyColor == player && board == activeBoard() &&
+        return gEnabled && !gNewGameQueue.resultView.window && !gPuzzleCtx && !gOpponentFen && gMyColor == player && board == activeBoard() &&
                board != gPuzzleBoard && board == gSearchBoard && [fen isEqualToString:gLastFen] &&
                isBoardOnScreen(board) && detectBoardFlipped(board) == flipped;
     };
@@ -2050,6 +2064,11 @@ static void configureAutoPlay(void) {
         object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
             [gNewGameQueue cancel];
             [gAutoPlayer resignActive];
+        }];
+    [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification
+        object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+            [gAutoPlayer becomeActive];
+            [gAutoPlayer updateIdleTimer:gEnabled];
         }];
 }
 
@@ -2076,22 +2095,8 @@ static void applyEngineResult(NSString *bestmove, NSArray *extraMoves, BOOL isMa
     gBarMateWhite = isMate ? ((gMyColor == 1) ? -mateIn : mateIn) : 0;
     gBarHave = YES;
 
-    NSString *evalStr = @"";
-    NSString *btnText = @"♟";
-    if (isMate) {
-        evalStr = [NSString stringWithFormat:@" M%d", abs(mateIn)];
-        btnText = [NSString stringWithFormat:@"M%d", abs(mateIn)];
-    } else if (gShowWinPct) {
-        double wp = evalToWinPct(evalForUs, NO, 0);
-        evalStr = [NSString stringWithFormat:@" %.0f%%", wp];
-        btnText = [NSString stringWithFormat:@"%.0f%%", wp];
-    } else {
-        evalStr = [NSString stringWithFormat:@" %+.1f", evalForUs];
-        btnText = [NSString stringWithFormat:@"%+.1f", evalForUs];
-    }
-
-    dbg([NSString stringWithFormat:@"suggest: %@%@", bestmove, evalStr]);
-    updateFloatBtn(btnText);
+    dbg([NSString stringWithFormat:@"suggest: %@ %@", bestmove, currentEvalText()]);
+    updateFloatBtn();
 
     UIView *board = drawBoard;
     NSString *altMove = nil;
@@ -2327,6 +2332,7 @@ static int humanizedPickIndex(const EngineLine *lines, int count, int elo) {
 }
 
 static void predictOpponent(NSString *fen) {
+    if (gNewGameQueue.resultView.window) return;
     observeAutoPlay(fen, YES);
     UIView *board = activeBoard();
     if (!gEnabled || !board.window || !fen.length) return;
@@ -2382,6 +2388,7 @@ static void predictOpponent(NSString *fen) {
 }
 
 static void fetchMove(NSString *fen) {
+    if (gNewGameQueue.resultView.window) return;
     if (gOpponentFen) {
         ++gOpponentRequest;
         gOpponentFen = nil;
@@ -2693,7 +2700,7 @@ static void enginePollTick(void) {
         !(gDrawBoard && isBoardOnScreen(gDrawBoard))) {
         clearArrow();
         removeEvalBar();
-        updateFloatBtn(@"♟");
+        updateFloatBtn();
         gHasEval = NO;
         gBarHave = NO;
         [gAutoPlayer reset];
@@ -2880,7 +2887,7 @@ static void toggleAssistant(void) {
     gLastFen = nil;
     discardQualitySample();
     if (gEnabled) refreshCurrentBoard();
-    else { clearArrow(); clearGrade(); removeEvalBar(); gBarHave = NO; updateFloatBtn(@"♟"); }
+    else { clearArrow(); clearGrade(); removeEvalBar(); gBarHave = NO; updateFloatBtn(); }
 }
 
 
@@ -3644,11 +3651,14 @@ static void hook_setEncodedMoves(id self, SEL _cmd, NSString *encoded) {
     %orig;
     if (self.window) {
         gNewGameQueue.resultView = self;
-        clearGrade();
-        removeEvalBar();
-        updateFloatBtn(@"♟");
+        // Even a zero-move abort can be followed by the identical start FEN.
+        // Drop the old search and the old turn's skip and gesture state.
+        discardPosition();
+        [gAutoPlayer reset];
     } else if (gNewGameQueue.resultView == self) {
         gNewGameQueue.resultView = nil;
+        gBarHave = NO;
+        updateFloatBtn();
     }
 }
 %end
@@ -3844,7 +3854,9 @@ static void installBoardHooks(void) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *t) {
-            enginePollTick();
+            [gAutoPlayer updateIdleTimer:gEnabled];
+            if (gNewGameQueue.resultView.window) updateFloatBtn();
+            else enginePollTick();
             [gNewGameQueue pollAt:NSProcessInfo.processInfo.systemUptime
                           enabled:gEnabled && gAutoPlayer.options.autoNewGame && !gPuzzleCtx &&
                                   (!gMenuWin || gMenuWin.hidden)];

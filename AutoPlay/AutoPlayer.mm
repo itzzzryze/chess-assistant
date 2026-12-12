@@ -49,6 +49,8 @@ NSString *durationText(double seconds) {
     NSString *_primary, *_alternative;
     Choices _choices;
     BOOL _menu, _once, _early, _waiting, _noMove;
+    BOOL _suspended, _needsFresh, _resumePlan, _resumeDrag, _ownsIdleTimer;
+    double _resumeAfter;
     double _turnStart, _countdownStart, _waitForStableBoard;
     Deadline _deadline;
     Decision _decision;
@@ -73,7 +75,7 @@ NSString *durationText(double seconds) {
 
 - (BOOL)eligible {
     UIView *board = _board;
-    return board.window && _game.ourTurn() && _validBoard &&
+    return !_suspended && board.window && _game.ourTurn() && _validBoard &&
            _validBoard(board, _game.player, _flipped, _fen) &&
            UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
 }
@@ -182,6 +184,7 @@ NSString *durationText(double seconds) {
         return [NSString stringWithFormat:@"Your opening · %d of %ld moves played", _game.completed, (long)_options.openingMoves];
     if (!_game.ourTurn()) return @"Opponent’s turn";
     if (_stopReason.length) return _stopReason;
+    if (_suspended || _needsFresh) return @"Waiting for a fresh position";
     if (_game.skipped) return @"Your turn · Auto Play skipped";
     if (_noMove) return @"No move available";
     if (!_primary.length) return @"Waiting for a suggestion";
@@ -201,6 +204,7 @@ NSString *durationText(double seconds) {
 - (void)stopInput {
     ++_generation;
     _waiting = NO;
+    _resumePlan = _resumeDrag = NO;
     _once = NO;
     CHBoardInput *active = _input;
     _input = nil;
@@ -331,6 +335,17 @@ NSString *durationText(double seconds) {
         [_input observeUnchanged];
     }
     _fen = [fen copy];
+    if (fresh && _needsFresh && !_suspended && now() >= _resumeAfter) {
+        if (!_game.ourTurn()) { _needsFresh = NO; return; }
+        // The observer can run inside refreshPosition. Finish updating the
+        // host's current FEN before validating or starting another gesture.
+        NSUInteger generation = _generation;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (generation != self->_generation || !self->_needsFresh || ![self eligible]) return;
+            self->_needsFresh = NO;
+            [self schedule];
+        });
+    }
 }
 
 - (void)offer:(NSString *)move alternative:(NSString *)alt fen:(NSString *)fen
@@ -419,17 +434,48 @@ NSString *durationText(double seconds) {
     if ([view isDescendantOfView:_board]) [self hold:@"You took over this turn"];
 }
 
+- (void)updateIdleTimer:(BOOL)assistantEnabled {
+    UIApplication *app = UIApplication.sharedApplication;
+    BOOL keepAwake = assistantEnabled && _options.enabled && !_suspended &&
+                     app.applicationState == UIApplicationStateActive;
+    if (keepAwake && !app.idleTimerDisabled) {
+        app.idleTimerDisabled = YES;
+        _ownsIdleTimer = YES;
+    } else if (!keepAwake && _ownsIdleTimer) {
+        app.idleTimerDisabled = NO;
+        _ownsIdleTimer = NO;
+    }
+}
+
 - (void)resignActive {
+    if (_suspended) return;
+    _suspended = YES;
+    [self updateIdleTimer:NO];
     [_heldTouches removeAllObjects];
-    if ((_options.enabled || _once || _input) && _game.ourTurn()) [self hold:@"App interrupted · your turn"];
-    else [self stopInput];
+    // Drop every in-flight touch. Keep only the plan and its original
+    // deadline, so elapsed thinking time still counts on return.
+    BOOL resume = _options.enabled && !_once && !_game.skipped && (_waiting || _input || _resumePlan);
+    BOOL drag = _input || _resumeDrag;
+    [self stopInput];
+    _resumePlan = resume;
+    _resumeDrag = resume && drag;
+}
+
+- (void)becomeActive {
+    if (!_suspended) return;
+    _suspended = NO;
+    _needsFresh = _options.enabled && !_game.skipped;
+    // Let pending server updates arrive before retrying a partial gesture.
+    _resumeAfter = now() + (_resumeDrag ? .85 : .15);
+    [_reader reset];
 }
 
 - (void)schedule {
-    if (_menu || _waiting || _input || !_primary || ![self eligible]) return;
+    if (_needsFresh || _menu || _waiting || _input || !_primary || ![self eligible]) return;
     if (!_once && (!_options.enabled || self.inOpening || _game.skipped)) return;
-    NSString *chosen = _primary;
-    if (!_once && _options.alternateEnabled && _alternative.length &&
+    BOOL resume = _resumePlan && !_once && _planned.length;
+    NSString *chosen = resume ? _planned : _primary;
+    if (!resume && !_once && _options.alternateEnabled && _alternative.length &&
         arc4random_uniform(100) < _options.alternatePercent) chosen = _alternative;
 
     Decision d = [self turnInfo];
@@ -451,7 +497,7 @@ NSString *durationText(double seconds) {
     Timing t = [self timing];
     const double ready = now();
     if (_once) _deadline.start(_turnStart, ready, t.pace, 0);
-    else _deadline.plan(_turnStart, ready, t, _level, quantile(), quantile(),
+    else if (!resume) _deadline.plan(_turnStart, ready, t, _level, quantile(), quantile(),
                         d, [self remaining], int(_options.hurrySeconds), quantile());
     _countdownStart = ready;
     _waitForStableBoard = 0;
@@ -503,7 +549,8 @@ NSString *durationText(double seconds) {
     _waiting = NO;
     if (_countdown) _countdown(-1, 0);
     Input mode = _options.input;
-    if (mode == Input::Automatic && _prefersDrag) mode = Input::Drag;
+    if (mode == Input::Automatic && (_prefersDrag || _resumeDrag)) mode = Input::Drag;
+    _resumePlan = _resumeDrag = NO;
     CHBoardInput *input = [[CHBoardInput alloc] initWithBoard:_board move:_planned flipped:_flipped input:mode];
     if (!input) { [self hold:@"Board unavailable"]; return; }
     _beforeGesture = _clock.visible && now() - _clock.sampledAt < 1.5 ? _clock.sample : NoClock;

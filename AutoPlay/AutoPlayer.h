@@ -70,4 +70,6 @@
 - (void)trackContact:(UITouch *)touch;
 - (void)manualTouch:(UIView *)view;
 - (void)resignActive;
+- (void)becomeActive;
+- (void)updateIdleTimer:(BOOL)assistantEnabled;
 @end

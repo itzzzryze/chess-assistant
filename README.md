@@ -41,7 +41,8 @@ Keep the assistant active in the foreground. It uses the app’s own **New game*
 ### Staying in control
 
 - Touch the board or tap **Skip this turn** to play the current move yourself. If your finger is already down when your turn starts, the move stays yours. **Resume turn** re-enables it. **Play once** uses the current suggestion without changing your opening or enabling continuous play.
-- Opening settings pauses pending input. Long-press **♟** to pause the entire assistant. An interruption, a takeback to your turn or a move the app cannot confirm can leave the turn with you.
+- Auto Play keeps the display awake while the assistant is enabled and the app is in the foreground. Pausing the assistant, disabling Auto Play or leaving the app releases its hold on auto-lock.
+- After switching apps or unlocking the phone, Auto Play waits for a fresh position and checks whose turn it is. Time already spent counts toward the original delay. A manual skip stays in effect. Opening settings pauses pending input. Long-press the floating button to pause the assistant.
 - **More options** includes a countdown ring, **Forced moves only** and **Second choice**. The last confirmed move shows its elapsed time and difficulty.
 - **Move gesture → Auto** tries two taps. If the same position is observed again after delivery, it can retry once with a drag. A confirmed retry makes drag the preference for that game. Choose **Drag** directly if your board only selects the piece. **Tap** disables retries.
 - If the board opens midgame without move history, the assistant may need one legal move to confirm the turn. For promotion, Auto Play follows the engine's choice, including underpromotions. It recognizes labeled buttons and the centered four-piece picker. If the picker is incomplete or covered, the assistant leaves the choice to you.
@@ -78,7 +79,7 @@ Stockfish 18 uses embedded NNUE networks and a configurable strength. Maia 3 run
 
 - ELO slider from 400 to 3500, mapped to search depth plus skill level and UCI_LimitStrength
 - Up to 3 candidate arrows, each labeled with its own eval
-- A high-contrast evaluation strip above the board (below it if space is tight) shows the score or win percentage from White’s perspective. The floating button shows the evaluation when the strip is off.
+- The evaluation strip and floating button both show the score or win percentage from White’s perspective. Positive favors White and negative favors Black. The strip sits above the board or below it if space is tight. The button shows **WIN**, **LOSS**, **DRAW** or **ABORT** on recognized English and German result screens.
 - Move Analysis marks the destination square with the app’s own move icons and shows accuracy and a breakdown in settings. Grades are local estimates based on engine scores and the position. They can differ from Chess.com Game Review.
 - Auto Play with clock-aware timing, optional manual openings and per-turn overrides
 - Long-press the floating ♟ button to pause or resume the assistant right away
