@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   simulate:
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
@@ -20,7 +20,7 @@ jobs:
         run: tests/ios/run.sh
       - name: Save rendered settings at three iPhone widths
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: AutoPlay-settings
           path: ${{ runner.temp }}/autoplay-ui

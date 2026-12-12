@@ -113,6 +113,7 @@ NSString *secondsText(double seconds) {
 
 - (UIButton *)button:(NSString *)title action:(SEL)action {
     auto b = [UIButton buttonWithType:UIButtonTypeSystem];
+    b.accessibilityLabel = title;
     [b setTitle:title forState:UIControlStateNormal];
     [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
     [b setTitleColor:[UIColor colorWithWhite:1 alpha:0.43] forState:UIControlStateDisabled];
@@ -257,6 +258,7 @@ NSString *secondsText(double seconds) {
     _clock.text = _player.clockText;
     _opening.text = [NSString stringWithFormat:@"First %ld %@", (long)_o.openingMoves, _o.openingMoves == 1 ? @"move" : @"moves"];
     NSString *action = [self turnTitle];
+    _turn.accessibilityLabel = action;
     if (![_turn.currentTitle isEqualToString:action])
         [UIView performWithoutAnimation:^{ [_turn setTitle:action forState:UIControlStateNormal]; [_turn layoutIfNeeded]; }];
     _turn.enabled = _player.inOpening ? _player.canTakeOver : _player.canSkip;

@@ -16,12 +16,14 @@ static NSString *document(NSString *file) {
     return [[NSHomeDirectory() stringByAppendingPathComponent:@"Documents"] stringByAppendingPathComponent:file];
 }
 static int currentScenario;
+static NSMutableArray<NSString *> *failures;
 static void check(bool passed, const char *expression, int line) {
     if (passed) return;
     NSString *error = [NSString stringWithFormat:@"Scenario %d FAIL at %d: %s", currentScenario, line, expression];
-    [error writeToFile:document(@"result") atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    if (!failures) failures = [NSMutableArray array];
+    [failures addObject:error];
+    [[failures componentsJoinedByString:@"\n"] writeToFile:document(@"failures") atomically:YES encoding:NSUTF8StringEncoding error:nil];
     NSLog(@"%@",error);
-    std::abort();
 }
 #define CHECK(expr) check(bool(expr), #expr, __LINE__)
 
@@ -262,7 +264,10 @@ static void checkLabels(UIView *v, CGFloat width) {
     auto restored = [CHAutoOptions new];
     [restored load:NSUserDefaults.standardUserDefaults];
     CHECK(restored.openingMoves == 5 && restored.typicalTime == 7 && restored.pace == Pace::Natural);
-    CHECK(control(panel, @"Take over now").enabled);
+    CHECK(player.canTakeOver);
+    UIButton *handoff = (UIButton *)control(panel, @"Take over now");
+    CHECK(handoff && handoff.enabled);
+    CHECK([handoff.currentTitle isEqual:@"Take over now"]);
 
     for (int width : {320, 390, 430}) {
         auto card = [[UIView alloc] initWithFrame:CGRectMake(0,0,width-40,100)];
@@ -296,9 +301,12 @@ static void checkLabels(UIView *v, CGFloat width) {
 - (void)run:(Scenario)test {
     currentScenario = int(test);
     if (test == Total) {
-        [@"PASS" writeToFile:document(@"result") atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        NSString *result = failures.count ? [failures componentsJoinedByString:@"\n"] :
+            [NSString stringWithFormat:@"%d scenarios passed\nPASS", int(Total)];
+        [result writeToFile:document(@"result") atomically:YES encoding:NSUTF8StringEncoding error:nil];
         return;
     }
+    NSUInteger previousFailures = failures.count;
     CHAutoPlayer *player = [CHAutoPlayer new];
     CHAutoOptions *o = player.options;
     o.enabled = test != PlayOnce;
@@ -424,7 +432,7 @@ static void checkLabels(UIView *v, CGFloat width) {
                 if (test == PlayOnce) CHECK(!o.enabled);
                 break;
         }
-        NSLog(@"Scenario %d PASS", test);
+        if (previousFailures == failures.count) NSLog(@"Scenario %d PASS", test);
         [player reset];
         [board removeFromSuperview];
         [cover removeFromSuperview];

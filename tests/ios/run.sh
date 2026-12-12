@@ -37,6 +37,7 @@ find "$data/Documents" -name 'controls-*.png' -exec cp '{}' "$output/" ';'
 echo "Rendered panels saved in $output"
 if [[ ! -s "$data/Documents/result" ]]; then
     echo "The simulator did not report a result"
+    if [[ -s "$data/Documents/failures" ]]; then cat "$data/Documents/failures"; fi
     exit 1
 fi
 cat "$data/Documents/result"
