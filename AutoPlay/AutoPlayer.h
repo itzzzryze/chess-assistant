@@ -36,6 +36,7 @@
 @property(nonatomic, copy) void (^countdown)(double fraction, NSInteger seconds);
 @property(nonatomic, copy) BOOL (^refreshPosition)(void);
 @property(nonatomic, copy) void (^awaitingBoard)(void);
+@property(nonatomic, copy) int (^practiceRating)(void);
 
 @property(nonatomic, readonly) NSString *status;
 @property(nonatomic, readonly) NSString *lastMove;

@@ -11,6 +11,7 @@ struct EngineLine {
     bool isMate = false;
     int score = 0;
     int changes = 0; // Different leading moves as the search deepened
+    bool lateChange = false;
 };
 
 namespace chess {
@@ -19,6 +20,7 @@ inline autoplay::Choices compareLines(const EngineLine *lines, int count) {
     autoplay::Choices result;
     if (!lines || count < 1) return result;
     result.changes = lines[0].changes;
+    result.lateChange = lines[0].lateChange;
     if (count < 2 || !lines[0].hasScore || !lines[1].hasScore) return result;
     const auto& first = lines[0];
     const auto& second = lines[1];

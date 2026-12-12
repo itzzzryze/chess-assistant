@@ -2131,6 +2131,7 @@ static void observeAutoPlay(NSString *fen, BOOL fresh) {
 
 static void configureAutoPlay(void) {
     gAutoPlayer = [CHAutoPlayer new];
+    gAutoPlayer.practiceRating = ^int{ return int(gElo); };
     gNewGameQueue = [CHNewGameQueue new];
     gAutoPlayer.validBoard = ^BOOL(UIView *board, NSInteger player, BOOL flipped, NSString *fen) {
         return gEnabled && !gPuzzleCtx && !gOpponentFen && gMyColor == player && board == activeBoard() &&

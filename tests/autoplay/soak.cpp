@@ -67,6 +67,7 @@ int main(int argc, char **argv) {
         Game game;
         std::map<std::string,int> repeats;
         double clock = initial;
+        bool spentHeavily = false;
         ClockGains credit;
         const auto displayed = [](double value) { return value < 10 ? std::floor(value * 10) / 10 : std::floor(value); };
         bool handedOver = false;
@@ -85,6 +86,8 @@ int main(int argc, char **argv) {
             if (!n) break;
             Decision d;
             d.startingClock = initial;
+            d.practiceRating = 1100 + 300 * ((id / 6) % 5);
+            d.spentHeavily = spentHeavily;
             d.pieces = b.pieces;
             d.moveNumber = b.moveNumber;
             std::string choice, after;
@@ -130,6 +133,7 @@ int main(int argc, char **argv) {
                 double delivery = gestureTiming(std::max(0., clock - latency - wait)).delivery(Input::Automatic);
                 credit.confirmed(game.completed + 1, displayed(clock - latency - wait));
                 clock -= wait + latency + delivery;
+                spentHeavily = before - clock >= std::max(10., .045 * initial);
                 ++s.moves;
                 if (level == Difficulty::Forced) ++s.forced;
                 if (latency > limit / 1000. + .1) ++s.lateSearch;

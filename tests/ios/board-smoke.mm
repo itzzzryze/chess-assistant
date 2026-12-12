@@ -501,7 +501,7 @@ static void checkLabels(UIView *v, CGFloat width) {
     delay.value = sliderFromSeconds(7);
     [delay sendActionsForControlEvents:UIControlEventValueChanged];
     CHECK(player.options.typicalTime == 7);
-    CHECK([preview.text containsString:@"1.3 s"] && [preview.text containsString:@"15 s"]);
+    CHECK([preview.text containsString:@"1.3 s"] && [preview.text containsString:@"22 s"]);
     auto restored = [CHAutoOptions new];
     [restored load:NSUserDefaults.standardUserDefaults];
     CHECK(restored.openingMoves == 5 && restored.typicalTime == 7 && restored.pace == Pace::Natural);

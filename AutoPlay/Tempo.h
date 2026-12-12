@@ -40,6 +40,7 @@ struct Choices {
     double ambiguity = 0.5;
     int changes = 0;
     bool onlyDefense = false;
+    bool lateChange = false;
 };
 
 struct Decision {
@@ -57,6 +58,11 @@ struct Decision {
     bool promotion = false;
     bool mateInOne = false;
     bool riskyExchange = false;
+    bool materialOffer = false;
+    bool familiar = false;
+    bool multipleCaptures = false;
+    bool spentHeavily = false;
+    int practiceRating = 1700;
 };
 
 inline double stockfishAmbiguity(int firstCP, int secondCP) {
@@ -70,20 +76,32 @@ inline double maiaAmbiguity(double first, double second) {
     return std::clamp(std::max(second / first, 1 - 2 * first), 0.0, 1.0);
 }
 
+inline bool simpleReply(const Decision& d) {
+    if (d.inCheck || d.givesCheck || d.promotion || d.riskyExchange || d.choices.onlyDefense ||
+        d.choices.lateChange) return false;
+    if (d.recapture) return !d.multipleCaptures && d.choices.changes < 3;
+    return d.familiar || (d.castle && d.choices.changes < 2);
+}
+
 inline Difficulty difficulty(const Decision& d) {
     if (d.legal == 1) return Difficulty::Forced;
-    if (d.mateInOne || (d.recapture && !d.riskyExchange) || (d.castle && !d.inCheck) ||
-        (!d.riskyExchange && !d.choices.onlyDefense && d.choices.changes == 0 &&
-         d.choices.ambiguity < .045 && !d.inCheck))
+    if (d.mateInOne || simpleReply(d)) return Difficulty::Routine;
+    if (d.materialOffer || (d.choices.onlyDefense && (d.inCheck || d.choices.lateChange)))
+        return Difficulty::Critical;
+    if (!d.riskyExchange && !d.choices.onlyDefense && !d.choices.changes &&
+        d.choices.ambiguity < .045 && !d.inCheck && !d.promotion && !d.multipleCaptures)
         return Difficulty::Routine;
     double score = 0.46 * std::clamp(d.choices.ambiguity, 0.0, 1.0);
     score += 0.20 * std::clamp((d.legal - 5) / 30.0, 0.0, 1.0);
-    score += std::min(0.20, 0.065 * d.choices.changes);
+    score += std::min(0.15, 0.05 * d.choices.changes);
+    if (d.choices.lateChange) score += .14;
     if (d.inCheck) score += 0.24;
     if (d.capture) score += 0.10;
     if (d.givesCheck) score += 0.08;
     if (d.promotion) score += 0.15;
-    if (d.moveNumber <= 6 && !d.inCheck && !d.promotion) score -= 0.32;
+    if (d.recapture && d.multipleCaptures) score += .08;
+    if (d.moveNumber <= 6 && !d.inCheck && !d.promotion && !d.capture && !d.givesCheck &&
+        !d.choices.lateChange && !d.choices.onlyDefense && !d.riskyExchange) score -= .20;
     // A wide evaluation gap can signal a single saving defense. Also allow
     // time for lines that offer material, even on a recapture square.
     if (d.choices.onlyDefense || d.riskyExchange)
@@ -163,9 +181,31 @@ inline double longChance(double remaining, const Decision& d, Difficulty level, 
     const double room = headroom(remaining, d, hurry);
     if (room < .25 || (d.moveNumber <= 6 && level == Difficulty::Normal)) return 0;
     const double difficultyWeight = level == Difficulty::Critical ? .10 : level == Difficulty::Complex ? .055 : 0;
-    const double uncertainty = .025 * std::clamp(d.choices.ambiguity, 0., 1.) +
-                               .025 * std::clamp(d.choices.changes / 3., 0., 1.);
-    return .05 + room * (difficultyWeight + uncertainty);
+    const double uncertainty = d.materialOffer || d.choices.onlyDefense ? .05 :
+        .025 * std::clamp(d.choices.ambiguity, 0., 1.) + .025 * std::clamp(d.choices.changes / 3., 0., 1.);
+    return std::min(.20, .05 + room * (difficultyWeight + uncertainty) * (d.spentHeavily ? .35 : 1.));
+}
+
+// Use the configured engine strength as a modest style control. It is not
+// a conversion between engine ratings, Lichess ratings and FIDE titles.
+inline double experience(const Decision& d) {
+    return std::clamp((d.practiceRating - 1700.) / 600., -1., 1.);
+}
+
+inline double secondsPerDecision(double remaining, int hurry, const Decision& d) {
+    const double moves = d.pieces <= 8 ? 20. : d.moveNumber <= 10 ? 40. : 30.;
+    return std::max(0., remaining - hurry) / moves + .5 * std::clamp(d.observedGain, 0., 10.);
+}
+
+inline double extendedScale(double remaining, int hurry, const Decision& d, Difficulty level, double u) {
+    const double scale = level == Difficulty::Critical ? 4.5 : level == Difficulty::Complex ? 3.6 : 2.8;
+    if (level != Difficulty::Critical || d.spentHeavily ||
+        !(d.materialOffer || d.choices.onlyDefense || d.choices.lateChange)) return scale;
+    // Scale the rare tail by spendable seconds per future decision. Keep
+    // the same hard clock cap even for an unusually high increment.
+    const double perMove = secondsPerDecision(remaining, hurry, d);
+    const double spare = std::clamp((perMove - 3.) / 12., 0., 1.);
+    return scale + 9.5 * spare * headroom(remaining, d, hurry) * u * u;
 }
 
 // In Natural mode a turn begins when the position arrives. Searching is part
@@ -187,9 +227,21 @@ struct Deadline {
               const Decision& d, double remaining, int hurry, double roll) {
         double desired = thinkTime(t, level, u, v);
         const bool natural = t.pace == Pace::Natural && t.seconds > 0;
+        // A generous rapid clock should still matter once the ordinary
+        // blitz target fits. Leave automatic replies and fixed timing alone.
+        const double room = headroom(remaining, d, hurry);
+        const double stretch = room * std::clamp((secondsPerDecision(remaining, hurry, d) - 6.) / 20., 0., 1.25);
+        if (natural && level >= Difficulty::Normal) desired *= 1. + stretch;
+        if (natural && level == Difficulty::Routine && simpleReply(d)) {
+            const double typical = std::min(1.05, .18 * t.seconds);
+            desired = typical * std::exp(.62 * (u + v - 1.));
+            if (d.familiar) desired *= 1.12 - .34 * experience(d);
+        }
         const bool extended = natural && roll < longChance(remaining, d, level, hurry);
         if (extended) {
-            double scale = level == Difficulty::Critical ? 4.5 : level == Difficulty::Complex ? 3.6 : 2.8;
+            double scale = extendedScale(remaining, hurry, d, level, u);
+            scale *= 1. + .30 * stretch;
+            if (level >= Difficulty::Complex) scale *= 1. + .14 * experience(d);
             desired = std::max(desired, t.seconds * scale * (.78 + .55 * v));
         }
         start(turn, ready, t.pace, desired);
@@ -197,9 +249,13 @@ struct Deadline {
         // Use the same draw throughout this turn, including clock corrections.
         if (natural) {
             share = 0.5 + 0.25 * std::clamp(u + v, 0.0, 2.0);
-            if (extended) extraFraction = .085 + .07 * u;
-            else if (level >= Difficulty::Complex)
-                share *= 1 + headroom(remaining, d, hurry) * (level == Difficulty::Critical ? .65 : .30);
+            if (extended) {
+                extraFraction = .085 + .07 * u;
+                if (level >= Difficulty::Complex)
+                    extraFraction *= 1. - .18 * std::max(0., -experience(d));
+            }
+            if (level >= Difficulty::Complex)
+                share *= 1 + room * (level == Difficulty::Critical ? .65 : .30);
         }
     }
     void constrain(double turn, double now, double remaining, const Decision& d, Difficulty level, int hurry = 5) {

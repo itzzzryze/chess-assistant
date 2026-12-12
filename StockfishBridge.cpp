@@ -44,6 +44,7 @@ class Searcher {
     Lines result;
     std::string lastBest;
     int lastDepth = 0;
+    int lastChangeDepth = 0;
     int changes = 0;
     int wanted = 1;
 
@@ -61,11 +62,15 @@ class Searcher {
         line = {};
         std::copy(move.begin(), move.end(), line.move);
         if (!i && info.depth >= 4 && info.depth > lastDepth) {
-            if (!lastBest.empty() && lastBest != move) ++changes;
+            if (!lastBest.empty() && lastBest != move) {
+                ++changes;
+                lastChangeDepth = info.depth;
+            }
             lastBest = move;
             lastDepth = info.depth;
         }
         line.changes = changes;
+        line.lateChange = lastChangeDepth >= 8 && lastDepth - lastChangeDepth <= 2;
         line.hasScore = true;
         if (info.score.is<Score::Mate>()) {
             int plies = info.score.get<Score::Mate>().plies;
@@ -99,7 +104,7 @@ public:
         if (ticket != generation.load()) return {};
         result = {};
         lastBest.clear();
-        lastDepth = changes = 0;
+        lastDepth = lastChangeDepth = changes = 0;
         wanted = std::clamp(multipv, 1, int(result.lines.size()));
         option("Skill Level", std::to_string(elo < 1320 ? std::clamp((elo - 400) * 8 / 919, 0, 8) : 20));
         const bool limited = elo >= 1320 && elo < 3190;
@@ -160,6 +165,20 @@ int legalMoves(const char *fen, char *out, int maxMoves) {
     return n;
 }
 
+// FNV-1a of the first four FEN fields plus the proposed UCI move. The key
+// neither selects a move nor authorizes it. Legality is checked separately.
+static bool familiar(const Position& pos, const char *uci) {
+    static constexpr std::uint64_t keys[] = {
+#include "AutoPlay/OpeningKeys.inc"
+    };
+    std::string state = pos.fen();
+    state.resize(state.rfind(' ', state.rfind(' ') - 1) + 1);
+    state += uci;
+    std::uint64_t key = 14695981039346656037ULL;
+    for (unsigned char c : state) key = (key ^ c) * 1099511628211ULL;
+    return std::binary_search(std::begin(keys), std::end(keys), key);
+}
+
 bool inspectMove(const char *fen, const char *uci, autoplay::Decision& d, std::string& after) {
     Position pos;
     StateInfo state, next;
@@ -178,6 +197,18 @@ bool inspectMove(const char *fen, const char *uci, autoplay::Decision& d, std::s
         // Static exchange evaluation is local to the destination square.
         // A loss of more than a pawn warrants thought even in a winning line.
         d.riskyExchange = !pos.see_ge(move, -PawnValue);
+        d.materialOffer = d.riskyExchange && !pos.see_ge(move, -2 * PawnValue);
+        d.familiar = d.moveNumber <= 10 && !d.inCheck && !d.givesCheck && !d.capture &&
+                     !d.promotion && familiar(pos, uci);
+        d.multipleCaptures = false;
+        if (d.capture) {
+            for (Move other : moves) {
+                if (other.to_sq() == move.to_sq() && other.from_sq() != move.from_sq()) {
+                    d.multipleCaptures = true;
+                    break;
+                }
+            }
+        }
         pos.do_move(move, next);
         after = pos.fen();
         d.mateInOne = d.givesCheck && !MoveList<LEGAL>(pos).size();

@@ -118,7 +118,11 @@ static void testPacing() {
     basic.inCheck = true;
     assert(difficulty(basic) == Difficulty::Critical);
     basic.recapture = true;
+    assert(difficulty(basic) == Difficulty::Critical); // in check, close choices
+    basic.inCheck = false;
     assert(difficulty(basic) == Difficulty::Routine);
+    basic.multipleCaptures = true;
+    assert(difficulty(basic) >= Difficulty::Complex);
     basic.legal = 1;
     assert(difficulty(basic) == Difficulty::Forced);
     assert(maiaAmbiguity(.9, .02) < maiaAmbiguity(.46, .45));
@@ -149,7 +153,7 @@ static void testPacing() {
     lines[1].score = 4;
     assert(chess::compareLines(lines, 2).ambiguity > .5);
     defense.recapture = true;
-    assert(difficulty(defense) == Difficulty::Routine);
+    assert(difficulty(defense) == Difficulty::Critical); // only defense
     defense.riskyExchange = true;
     assert(difficulty(defense) >= Difficulty::Complex);
     defense.mateInOne = true;
@@ -280,6 +284,48 @@ static void testLongThinks() {
     assert(chance(55, normal) == 0);
 }
 
+static void testPracticeDecisions() {
+    Decision d;
+    d.startingClock = 600;
+    d.legal = 35;
+    d.moveNumber = 4;
+    d.familiar = true;
+    d.choices = {.98, 2, false};
+    auto think = [&](double clock, double u, double roll) {
+        Deadline timer;
+        auto level = difficulty(d);
+        timer.plan(0, .1, {}, level, u, .7, d, clock, 5, roll);
+        timer.constrain(0, .1, clock, d, level);
+        return timer.due;
+    };
+    assert(difficulty(d) == Difficulty::Routine);
+    d.practiceRating = 1100;
+    const double opening = think(550, .5, 0);
+    d.practiceRating = 2300;
+    assert(think(550, .5, 0) < opening);
+    d.choices.lateChange = true;
+    assert(difficulty(d) >= Difficulty::Complex);
+    d.familiar = false;
+    d.moveNumber = 18;
+    d.choices = {.01, 0, false};
+    d.recapture = d.capture = true;
+    assert(think(520, .5, 0) < 1.1);
+    d.riskyExchange = d.materialOffer = true;
+    assert(difficulty(d) == Difficulty::Critical);
+    assert(think(520, .98, .01) >= 60 && think(520, .98, .8) < 30);
+    d.spentHeavily = true;
+    assert(think(520, .98, .01) < 40);
+    d.spentHeavily = false;
+    d.startingClock = 180;
+    assert(think(180, 1, 0) < 28 && think(10, 1, 0) < 1);
+    const double blitz = think(120, .9, .02);
+    d.practiceRating = 1100;
+    assert(think(120, .9, .02) < blitz);
+    assert(think(120, .9, .02) > think(20, .9, .02));
+    d.mateInOne = true;
+    assert(difficulty(d) == Difficulty::Routine && think(180, .5, 0) < 2);
+}
+
 // Replay quantized clock readings, stalled views, missing labels and both
 // directions of server correction at different points in an engine search.
 static void testClockReplays() {
@@ -392,6 +438,7 @@ int main() {
     testIncrements();
     testPacing();
     testLongThinks();
+    testPracticeDecisions();
     testClockReplays();
     testOpening();
     std::puts("Auto Play clock, pacing, delay, validation and opening tests passed");

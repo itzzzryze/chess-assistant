@@ -44,6 +44,7 @@ NSString *durationText(double seconds) {
     TurnClock _clock;
     ClockGains _gains;
     double _beforeGesture, _startingClock;
+    BOOL _spentHeavily;
     ClockSide _lastSource;
     NSString *_primary, *_alternative;
     Choices _choices;
@@ -115,6 +116,8 @@ NSString *durationText(double seconds) {
 
 - (Decision)turnInfo {
     Decision d;
+    if (_practiceRating) d.practiceRating = _practiceRating();
+    d.spentHeavily = _spentHeavily;
     d.moveNumber = _game.completed + 1;
     if (_game.board.pieces) d.pieces = _game.board.pieces;
     if (_options.pace == Pace::Natural && _lastSource == _options.clockSide) {
@@ -141,8 +144,9 @@ NSString *durationText(double seconds) {
     }
     // Use the center of the timing distribution without drawing a move or
     // changing the scheduled deadline as the player drags the slider.
-    const auto d = [self turnInfo];
     auto estimate = [&](Difficulty level, double roll = 1.) {
+        auto d = [self turnInfo];
+        if (roll == 0) d.materialOffer = true;
         Deadline preview;
         preview.plan(0, 0, t, level, .5, .5, d, remaining, int(_options.hurrySeconds), roll);
         preview.constrain(0, 0, remaining, d, level, int(_options.hurrySeconds));
@@ -153,7 +157,7 @@ NSString *durationText(double seconds) {
     NSString *critical = estimate(Difficulty::Critical);
     NSString *extended = estimate(Difficulty::Critical, 0);
     NSString *detail = [critical isEqual:extended] ? @"Estimates include engine time." :
-        [NSString stringWithFormat:@"Occasional longer think ≈ %@ incl. analysis", extended];
+        [NSString stringWithFormat:@"Material at risk · occasional %@ incl. analysis", extended];
     return [NSString stringWithFormat:@"Routine %@  ·  Critical %@\n%@", estimate(Difficulty::Routine), critical, detail];
 }
 
@@ -223,6 +227,7 @@ NSString *durationText(double seconds) {
     _gains = {};
     _beforeGesture = NoClock;
     _startingClock = NoClock;
+    _spentHeavily = NO;
     _early = NO;
     _prefersDrag = NO;
     _fen = _stopReason = _lastMove = nil;
@@ -280,6 +285,7 @@ NSString *durationText(double seconds) {
     const BOOL wasOurTurn = _game.ourTurn();
     if (orientationChanged || takeback || b.initial()) _gains = {};
     if (_game.observe(b, int(player))) {
+        if (wasOurTurn || b.initial() || takeback) _spentHeavily = NO;
         if (b.initial()) {
             _startingClock = NoClock;
             _early = NO;
@@ -289,12 +295,20 @@ NSString *durationText(double seconds) {
             if (!orientationChanged && !takeback)
                 _gains.confirmed(_game.completed, _beforeGesture);
             if (_input.retried) _prefersDrag = YES;
+            const double elapsed = _input.deliveredAt - _turnStart;
+            _spentHeavily = _options.pace == Pace::Natural && _startingClock > 0 &&
+                             elapsed >= std::max(10., .045 * _startingClock);
             NSString *reason = levelName(_level);
+            if (_level == Difficulty::Routine && simpleReply(_decision)) {
+                if (_decision.familiar) reason = @"Familiar opening";
+                else if (_decision.recapture) reason = @"Recapture";
+            }
             if (_level >= Difficulty::Complex) {
                 if (_decision.choices.onlyDefense) reason = @"Tough defense";
                 else if (_decision.riskyExchange) reason = @"Material at risk";
             }
-            if (_deadline.extraFraction > 0) reason = [reason stringByAppendingString:@" · Long think"];
+            if (_deadline.extraFraction > 0 && elapsed >= 2. * _options.typicalTime)
+                reason = [reason stringByAppendingString:@" · Long think"];
             _lastMove = [NSString stringWithFormat:@"%@ · %.1f s · %@%@%@", _planned, _input.deliveredAt - _turnStart,
                          reason, _deadline.limited ? @" · Clock limited" : @"",
                          _input.retried ? @" · Drag retry" : @""];

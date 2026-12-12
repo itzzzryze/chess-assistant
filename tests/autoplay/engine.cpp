@@ -7,6 +7,7 @@
 #include <future>
 #include <set>
 #include <thread>
+#include <vector>
 
 #define CHECK(condition) do { if (!(condition)) { std::fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #condition); std::abort(); } } while (0)
 
@@ -73,6 +74,7 @@ int main() {
     std::string after;
     CHECK(!inspectMove(start.c_str(), "a2a5", d, after));
     CHECK(inspectMove(start.c_str(), "e2e4", d, after));
+    CHECK(d.familiar);
     CHECK(d.pieces == 32 && d.legal == 20 && !d.inCheck && !d.capture);
     auto placement = after.substr(0, after.find(' '));
     CHECK(nextPosition(start.c_str(), placement.c_str()) == after);
@@ -87,6 +89,27 @@ int main() {
     CHECK(d.promotion && after == "4k1N1/8/8/8/8/8/8/4K3 b - - 0 32");
     CHECK(inspectMove("k7/2Q5/2K5/8/8/8/8/8 w - - 0 36","c7b7", d, after));
     CHECK(d.givesCheck && d.mateInOne && legalMoves(after.c_str(), moves, 256) == 0);
+
+    // Same London position via two orders. The bishop move is familiar,
+    // but that does not make an arbitrary move here routine.
+    for (auto line : {std::vector<const char *>{"d2d4", "d7d5", "g1f3", "g8f6"},
+                      std::vector<const char *>{"g1f3", "g8f6", "d2d4", "d7d5"}}) {
+        auto fen = start;
+        for (auto move : line) {
+            CHECK(inspectMove(fen.c_str(), move, d, after));
+            fen = after;
+        }
+        CHECK(inspectMove(fen.c_str(), "c1f4", d, after) && d.familiar);
+        CHECK(autoplay::difficulty(d) == autoplay::Difficulty::Routine);
+        CHECK(inspectMove(fen.c_str(), "h2h4", d, after) && !d.familiar);
+    }
+    // Bxh7+ gives up a bishop for a pawn. SEE flags the stake, not soundness.
+    CHECK(inspectMove("6k1/7p/8/8/8/3B4/8/4K3 w - - 0 16", "d3h7", d, after));
+    CHECK(d.riskyExchange && d.materialOffer && autoplay::difficulty(d) == autoplay::Difficulty::Critical);
+    CHECK(inspectMove("4k3/8/8/3p4/2P1P3/8/8/4K3 w - - 0 18", "c4d5", d, after));
+    CHECK(d.multipleCaptures && !d.materialOffer);
+    CHECK(inspectMove("4k3/8/8/3p4/2P5/8/8/4K3 w - - 0 18", "c4d5", d, after));
+    CHECK(!d.multipleCaptures);
 
     const auto startTime = steady_clock::now();
     for (int elo : {3500, 1000, 1750, 2600}) {
