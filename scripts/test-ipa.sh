@@ -29,7 +29,9 @@ for section in __maia_mfst __maia_model __maia_wghts __review_pgn __review_chess
     grep -F "sectname $section" commands
 done
 grep -F 'cmd LC_CODE_SIGNATURE' commands
-for label in 'Game review' 'Opponent predictions' CHAutoPlayer CHPlayerClock CHAutoPlayPanel CHBoardInput; do
+for label in 'Game review' 'Opponent predictions' 'Play my opening' 'Hide opening hints' \
+    'My clock' 'Require a clock' 'Natural' 'Play once' 'Skip this turn' \
+    CHAutoPlayer CHPlayerClock CHAutoPlayPanel CHBoardInput; do
     grep -Fx "$label" labels
 done
 mv build.ipa "$out"

@@ -9,6 +9,8 @@ on:
       - '*.h'
       - 'Makefile'
       - 'AutoPlay/**'
+      - 'tests/autoplay/**'
+      - 'tests/autoplay-sequence.cpp'
       - 'scripts/*-ios.sh'
       - 'scripts/test-ipa.sh'
       - '.github/workflows/autoplay-test-build.yml'
@@ -26,15 +28,15 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check timing, opening handoff, gesture policy, and PGN export
+      - name: Check PGN export, clock budgets and real Stockfish moves
         run: |
           set -euo pipefail
           echo "THEOS=$RUNNER_TEMP/theos" >> "$GITHUB_ENV"
-          for test in tests/autoplay-sequence.cpp tests/autoplay/policy.cpp; do
-            c++ -std=c++17 -Wall -Wextra -Werror -pedantic "$test" -o "$RUNNER_TEMP/check"
-            "$RUNNER_TEMP/check"
-          done
           node --test tests/lichess-review.test.cjs
+          git clone --quiet --depth 1 --branch sf_18 https://github.com/official-stockfish/Stockfish.git sf
+          test "$(git -C sf rev-parse HEAD)" = cb3d4ee9b47d0c5aae855b12379378ea1439675c
+          make -C sf/src net
+          tests/autoplay/run.sh --engine 12 6 738217 tournament
 
       - name: Install pinned Theos toolchain and iOS SDK
         run: |
@@ -52,11 +54,7 @@ jobs:
           echo "$THEOS/toolchain/linux/iphone/bin" >> "$GITHUB_PATH"
 
       - name: Build Stockfish 18 for arm64
-        run: |
-          git clone --depth 1 --branch sf_18 https://github.com/official-stockfish/Stockfish.git sf
-          test "$(git -C sf rev-parse HEAD)" = cb3d4ee9b47d0c5aae855b12379378ea1439675c
-          make -C sf/src net
-          scripts/build-stockfish-ios.sh
+        run: scripts/build-stockfish-ios.sh
 
       - name: Verify Maia model and build assistant
         env:
@@ -80,7 +78,7 @@ jobs:
           scripts/test-ipa.sh "$RUNNER_TEMP/base.ipa" "$name.ipa"
           echo "NAME=$name" >> "$GITHUB_ENV"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: ${{ env.NAME }}
           path: ${{ env.NAME }}.ipa
