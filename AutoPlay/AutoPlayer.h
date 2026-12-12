@@ -1,0 +1,59 @@
+#pragma once
+#import <UIKit/UIKit.h>
+#include "Tempo.h"
+
+@interface CHAutoOptions : NSObject
+@property(nonatomic) BOOL enabled;
+@property(nonatomic) autoplay::Pace pace;
+@property(nonatomic) autoplay::Input input;
+@property(nonatomic) autoplay::ClockSide clockSide;
+@property(nonatomic) double fixedDelay;
+@property(nonatomic) double typicalTime;
+@property(nonatomic) NSInteger openingMoves;
+@property(nonatomic) BOOL forcedOnly;
+@property(nonatomic) BOOL showCountdown;
+@property(nonatomic) BOOL jitterEnabled;
+@property(nonatomic) double jitter;
+@property(nonatomic) BOOL alternateEnabled;
+@property(nonatomic) NSInteger alternatePercent;
+- (void)load:(NSUserDefaults *)defaults;
+- (void)save:(NSUserDefaults *)defaults;
+@end
+
+// Owned by the main thread. The app supplies position observations, engine
+// suggestions and its existing pause/visibility checks. This class never
+// touches a board based on a suggestion alone.
+@interface CHAutoPlayer : NSObject
+@property(nonatomic, readonly) CHAutoOptions *options;
+@property(nonatomic, copy) BOOL (^validBoard)(UIView *, NSInteger, BOOL, NSString *);
+@property(nonatomic, copy) void (^trace)(NSString *);
+@property(nonatomic, copy) void (^notice)(NSString *);
+@property(nonatomic, copy) void (^countdown)(double fraction, NSInteger seconds);
+@property(nonatomic, copy) void (^awaitingBoard)(void);
+
+@property(nonatomic, readonly) NSString *status;
+@property(nonatomic, readonly) NSString *lastMove;
+@property(nonatomic, readonly) NSString *clockText;
+@property(nonatomic, readonly) BOOL canPlayOnce;
+@property(nonatomic, readonly) BOOL canSkip;
+@property(nonatomic, readonly) BOOL skipped;
+@property(nonatomic, readonly) BOOL inOpening;
+@property(nonatomic, readonly) NSInteger completed;
+@property(nonatomic, readonly) int searchLimitMs;
+
+- (void)observe:(NSString *)fen board:(UIView *)board player:(NSInteger)player
+        flipped:(BOOL)flipped fresh:(BOOL)fresh;
+- (void)offer:(NSString *)move alternative:(NSString *)alt fen:(NSString *)fen
+        board:(UIView *)board ambiguity:(double)ambiguity changes:(int)changes;
+- (void)noSuggestion;
+- (void)invalidateSuggestion;
+- (void)reset;
+
+- (void)menuOpened;
+- (void)menuClosed;
+- (void)requestOnce;
+- (void)toggleSkip;
+- (void)takeOver;
+- (void)manualTouch:(UIView *)view;
+- (void)resignActive;
+@end

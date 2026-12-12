@@ -4,11 +4,13 @@
 #import <dlfcn.h>
 #import <mach-o/getsect.h>
 #import <vector>
+#include <atomic>
 #import <string>
 #import <unordered_map>
 #import <algorithm>
 
 static MLModel *gMaiaModel = nil;
+static std::atomic<bool> gMaiaReady{false};
 static std::vector<std::string> gMoves;
 static std::unordered_map<std::string, int> gMoveIdx;
 
@@ -146,12 +148,13 @@ extern "C" bool MaiaLoad(const char *mlpackagePath) {
         MLModel *m = [MLModel modelWithContentsOfURL:compiled configuration:cfg error:&err];
         if (!m || err) return false;
         gMaiaModel = m;
+        gMaiaReady = true;
     }
     return gMaiaModel != nil;
 }
 
 extern "C" bool MaiaAvailable(void) {
-    return gMaiaModel != nil;
+    return gMaiaReady.load();
 }
 
 static bool MaiaLoadFromDir(NSString *dir) {
@@ -166,6 +169,7 @@ static bool MaiaLoadFromDir(NSString *dir) {
         MLModel *m = [MLModel modelWithContentsOfURL:compiled configuration:cfg error:&err];
         if (!m || err) return false;
         gMaiaModel = m;
+        gMaiaReady = true;
     }
     return gMaiaModel != nil;
 }
@@ -209,7 +213,7 @@ extern "C" bool MaiaLoadEmbedded(void) {
 }
 
 extern "C" void MaiaGo(const char *fen, int selfElo, int oppoElo, MaiaResultBlock done) {
-    MaiaResult res;
+    MaiaResult res{};
     res.move[0] = '\0';
     res.winPct = 0;
     res.whiteEval = 0;

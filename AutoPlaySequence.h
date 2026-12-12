@@ -1,4 +1,5 @@
 #pragma once
+#include "AutoPlay/Tempo.h"
 
 // A completed touch only confirms delivery. Wait for a new board reading before
 // deciding whether a tap-only selection needs one continuous drag.
@@ -6,7 +7,11 @@ class AutoPlaySequence {
 public:
     enum class Step { Select, Place, Promote, Verify, Drag, Stop };
 
-    Step step = Step::Select;
+    explicit AutoPlaySequence(autoplay::Input input = autoplay::Input::Automatic)
+        : step(input == autoplay::Input::Drag ? Step::Drag : Step::Select),
+          mayRetry(input == autoplay::Input::Automatic) {}
+
+    Step step;
 
     void observePosition(bool unchanged) {
         if (!unchanged) step = Step::Stop;
@@ -20,7 +25,7 @@ public:
                 break;
             case Step::Place:
             case Step::Drag:
-                if (step == Step::Drag) triedDrag = true;
+                if (step == Step::Drag) mayRetry = false;
                 step = promotion ? Step::Promote : Step::Verify;
                 break;
             case Step::Promote:
@@ -33,11 +38,11 @@ public:
 
     void verificationExpired() {
         if (step != Step::Verify) return;
-        step = observedUnchanged && !triedDrag ? Step::Drag : Step::Stop;
+        step = observedUnchanged && mayRetry ? Step::Drag : Step::Stop;
         observedUnchanged = false;
     }
 
 private:
     bool observedUnchanged = false;
-    bool triedDrag = false;
+    bool mayRetry;
 };

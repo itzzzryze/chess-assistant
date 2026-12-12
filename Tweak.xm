@@ -6,7 +6,7 @@
 #import <dlfcn.h>
 #import <malloc/malloc.h>
 #import "engine.h"
-#include "AutoPlaySequence.h"
+#import "AutoPlay/Panel.h"
 #include <atomic>
 #import "GameReview.h"
 #import "maia.h"
@@ -29,12 +29,6 @@
 #define PREF_EVALLBL @"ChessAssist_EvalLabels"
 #define PREF_EVALBAR @"ChessAssist_EvalBar"
 #define PREF_USEMAIA @"ChessAssist_UseMaia"
-#define PREF_AUTOPLAY @"ChessAssist_AutoPlay"
-#define PREF_APDELAY  @"ChessAssist_AutoPlayDelay"
-#define PREF_APJITEN  @"ChessAssist_AutoPlayJitterEnabled"
-#define PREF_APJITRNG @"ChessAssist_AutoPlayJitterRange"
-#define PREF_AP2ND    @"ChessAssist_AutoPlaySecondBest"
-#define PREF_AP2NDPCT @"ChessAssist_AutoPlaySecondBestPct"
 #define DEFAULT_ELO  800
 
 static NSInteger gElo     = DEFAULT_ELO;
@@ -44,9 +38,7 @@ static void refreshAutoPlay(void);
 static NSUInteger gSearchGeneration;
 static BOOL      gEnabled = YES;
 static NSString *gLastFen = nil;
-static NSString *gPendingFen = nil;
-static BOOL      gFetching = NO;
-static NSDate   *gLastFetch = nil;
+static __weak UIView *gSearchBoard;
 static __weak id gOnlineGame = nil;
 static NSDate   *gLoadTime = nil;
 static NSInteger gMyColor = -1;
@@ -78,14 +70,7 @@ static BOOL   gQualHave2nd = NO;
 static CGFloat gEvalLabelAlpha = 1.0;
 static BOOL gShowEvalLabels = YES;
 static BOOL gUseMaia = NO;
-static BOOL gAutoPlay = NO;
-static double gAutoPlayDelay = 0.15;
-static BOOL gAutoPlayJitterEnabled = NO;
-static double gAutoPlayJitterRange = 1.0;
-static BOOL gAutoPlaySecondBest = NO;
-static NSInteger gAutoPlaySecondBestPct = 10;
-@class CHAutoMove;
-static CHAutoMove *gAutoMove;
+static CHAutoPlayer *gAutoPlayer;
 static std::atomic<bool> gFreshSwiftFEN{false};
 static std::atomic<bool> gFreshSwiftTCN{false};
 static NSMutableString *gUciSeq = nil;
@@ -100,6 +85,10 @@ static BOOL gSkipNextTap = NO;
 static NSMutableArray *gLog;
 static NSString *gLogPath = nil;
 static void dbg(NSString *msg) {
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{ dbg(msg); });
+        return;
+    }
     if (!gLog) gLog = [NSMutableArray array];
     NSString *line = [NSString stringWithFormat:@"[%@] %@",
         [NSDateFormatter localizedStringFromDate:[NSDate date]
@@ -156,13 +145,8 @@ static void savePrefs(void) {
     [d setDouble:gEvalLabelAlpha forKey:PREF_LABEL_ALPHA];
     [d setBool:gShowEvalLabels forKey:PREF_EVALLBL];
     [d setBool:gUseMaia forKey:PREF_USEMAIA];
-    [d setBool:gAutoPlay forKey:PREF_AUTOPLAY];
-    [d setDouble:gAutoPlayDelay forKey:PREF_APDELAY];
+    [gAutoPlayer.options save:d];
     [d setBool:gShowEvalBar forKey:PREF_EVALBAR];
-    [d setBool:gAutoPlayJitterEnabled forKey:PREF_APJITEN];
-    [d setDouble:gAutoPlayJitterRange forKey:PREF_APJITRNG];
-    [d setBool:gAutoPlaySecondBest forKey:PREF_AP2ND];
-    [d setInteger:gAutoPlaySecondBestPct forKey:PREF_AP2NDPCT];
     [d synchronize];
 }
 static void loadPrefs(void) {
@@ -183,25 +167,8 @@ static void loadPrefs(void) {
     if ([d objectForKey:PREF_LABEL_ALPHA]) gEvalLabelAlpha = [d doubleForKey:PREF_LABEL_ALPHA];
     if ([d objectForKey:PREF_EVALLBL]) gShowEvalLabels = [d boolForKey:PREF_EVALLBL];
     if ([d objectForKey:PREF_USEMAIA]) gUseMaia = [d boolForKey:PREF_USEMAIA];
-    if ([d objectForKey:PREF_AUTOPLAY]) gAutoPlay = [d boolForKey:PREF_AUTOPLAY];
-    if ([d objectForKey:PREF_APDELAY]) {
-        gAutoPlayDelay = [d doubleForKey:PREF_APDELAY];
-        if (gAutoPlayDelay < 0) gAutoPlayDelay = 0;
-        if (gAutoPlayDelay > 5.0) gAutoPlayDelay = 5.0;
-    }
+    [gAutoPlayer.options load:d];
     if ([d objectForKey:PREF_EVALBAR]) gShowEvalBar = [d boolForKey:PREF_EVALBAR];
-    if ([d objectForKey:PREF_APJITEN]) gAutoPlayJitterEnabled = [d boolForKey:PREF_APJITEN];
-    if ([d objectForKey:PREF_APJITRNG]) {
-        gAutoPlayJitterRange = [d doubleForKey:PREF_APJITRNG];
-        if (gAutoPlayJitterRange < 0) gAutoPlayJitterRange = 0;
-        if (gAutoPlayJitterRange > 2.0) gAutoPlayJitterRange = 2.0;
-    }
-    if ([d objectForKey:PREF_AP2ND]) gAutoPlaySecondBest = [d boolForKey:PREF_AP2ND];
-    if ([d objectForKey:PREF_AP2NDPCT]) {
-        gAutoPlaySecondBestPct = [d integerForKey:PREF_AP2NDPCT];
-    }
-    if (gAutoPlaySecondBestPct < 0) gAutoPlaySecondBestPct = 0;
-    if (gAutoPlaySecondBestPct > 50) gAutoPlaySecondBestPct = 50;
     if (gArrowCount < 1) gArrowCount = 1; if (gArrowCount > 3) gArrowCount = 3;
 }
 
@@ -729,6 +696,33 @@ static void showSettingsMenu(void);
 static UIWindow *gBtnWin = nil;
 static UIButton *gFloatBtn = nil;
 static UILabel *gFloatFace = nil;
+static CAShapeLayer *gCountdownRing;
+
+static void updateCountdown(double fraction, NSInteger seconds) {
+    if (!gFloatFace) return;
+    if (fraction < 0) {
+        [gCountdownRing removeFromSuperlayer];
+        gCountdownRing = nil;
+        gFloatBtn.accessibilityValue = gFloatFace.text;
+        return;
+    }
+    if (!gCountdownRing) {
+        gCountdownRing = [CAShapeLayer layer];
+        gCountdownRing.fillColor = UIColor.clearColor.CGColor;
+        gCountdownRing.strokeColor = CH_ACCENT.CGColor;
+        gCountdownRing.lineWidth = 2.5;
+        gCountdownRing.lineCap = kCALineCapRound;
+        [gFloatFace.layer addSublayer:gCountdownRing];
+    }
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    gCountdownRing.frame = gFloatFace.bounds;
+    gCountdownRing.path = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(gFloatFace.bounds, 1.5, 1.5)
+                                                    cornerRadius:7].CGPath;
+    gCountdownRing.strokeEnd = MIN(1, MAX(0, fraction));
+    [CATransaction commit];
+    gFloatBtn.accessibilityValue = [NSString stringWithFormat:@"Auto Play in %ld seconds", (long)seconds];
+}
 
 static void setupFloatingButton(void) {
     if (gBtnWin) return;
@@ -798,6 +792,16 @@ static void setupFloatingButton(void) {
 }
 
 %hook UIWindow
+- (void)sendEvent:(UIEvent *)event {
+    // Real board input always takes precedence. Our gestures are sent to the
+    // target view directly and never enter UIWindow's event stream.
+    if (event.type == UIEventTypeTouches && gEnabled && self != gBtnWin) {
+        for (UITouch *touch in event.allTouches)
+            if (touch.phase == UITouchPhaseBegan) [gAutoPlayer manualTouch:touch.view];
+    }
+    %orig;
+}
+
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
     if (self == gBtnWin) {
 
@@ -835,9 +839,11 @@ static UIWindow *menuWin(void) {
 static void hideMenu(void) {
     gMenuWin.hidden = YES;
     [[UIApplication sharedApplication].delegate.window makeKeyWindow];
+    [gAutoPlayer menuClosed];
 }
 
 static void showAC(UIAlertController *ac) {
+    [gAutoPlayer menuOpened];
     UIWindow *w = menuWin();
     w.hidden = NO;
     [w makeKeyAndVisible];
@@ -1203,9 +1209,8 @@ static void clampGeloToActiveRange(void) {
     UIScrollView *_scroll;
     UILabel     *_eloValue;
     UILabel     *_eloTier;
-    UILabel     *_apDelayValue;
-    UILabel     *_apJitterValue;
-    UILabel     *_apSecondPctValue;
+    BOOL _presentingAlert;
+    CHAutoPlayPanel *_autoPlayPanel;
     UILabel     *_opValue;
     UILabel     *_labelOpValue;
     UILabel     *_buttonOpValue;
@@ -1215,6 +1220,7 @@ static void clampGeloToActiveRange(void) {
 @implementation CHSettingsPanel
 
 + (void)show {
+    [gAutoPlayer menuOpened];
     UIWindow *w = menuWin();
     w.hidden = NO; [w makeKeyAndVisible];
     UIView *root = w.rootViewController.view;
@@ -1247,7 +1253,7 @@ static void clampGeloToActiveRange(void) {
 - (UILabel *)lbl:(NSString *)t size:(CGFloat)s weight:(UIFontWeight)w color:(UIColor *)c {
     UILabel *l = [[UILabel alloc] init];
     l.text = t; l.textColor = c; l.font = [UIFont systemFontOfSize:s weight:w];
-    l.numberOfLines = 1;
+    l.numberOfLines = 0;
     NSLayoutConstraint *h = [l.heightAnchor constraintGreaterThanOrEqualToConstant:ceil(s * 1.35)];
     h.priority = 999; h.active = YES;
     return l;
@@ -1526,6 +1532,13 @@ static void clampGeloToActiveRange(void) {
 
         [_stack addArrangedSubview:[self smallBtn:@"Game review" sel:@selector(reviewTap)]];
 
+        if (!_autoPlayPanel) {
+            __weak CHSettingsPanel *panel = self;
+            _autoPlayPanel = [[CHAutoPlayPanel alloc] initWithPlayer:gAutoPlayer dismiss:^{ [panel animateOut]; }];
+            _autoPlayPanel.analysisChanged = ^{ refreshAutoPlay(); };
+        }
+        [_stack addArrangedSubview:[self group:_autoPlayPanel]];
+
         // ---- ENGINE ----
         [_stack addArrangedSubview:[self sectionLabel:@"Engine"]];
         int eloCnt = 0; const NSInteger *eloLvls = activeEloLevels(&eloCnt);
@@ -1631,58 +1644,10 @@ static void clampGeloToActiveRange(void) {
         NSMutableArray *swRows = [NSMutableArray array];
         [swRows addObject:[self rowTitle:@"Move Analysis" control:[self switchOn:gTrackQuality sel:@selector(swAnalysis:)]]];
         [swRows addObject:[self sep]];
-        [swRows addObject:[self sep]];
         [swRows addObject:[self rowTitle:@"Color by Eval" control:[self switchOn:gArrowEvalColor sel:@selector(swColor:)]]];
         UIStackView *sw = [[UIStackView alloc] initWithArrangedSubviews:swRows];
         sw.axis = UILayoutConstraintAxisVertical; sw.spacing = 14;
         [_stack addArrangedSubview:[self group:sw]];
-
-        // ---- AUTO PLAY ----
-        [_stack addArrangedSubview:[self sectionLabel:@"Auto Play"]];
-
-        _apDelayValue = [self lbl:[NSString stringWithFormat:@"%.1fs", gAutoPlayDelay]
-                             size:15 weight:UIFontWeightSemibold color:CH_ACCENT];
-        [_apDelayValue setContentHuggingPriority:1000 forAxis:UILayoutConstraintAxisHorizontal];
-        UISlider *apDelay = [[UISlider alloc] init];
-        apDelay.minimumValue = 0.0; apDelay.maximumValue = 5.0;
-        apDelay.value = gAutoPlayDelay; apDelay.minimumTrackTintColor = CH_ACCENT;
-        [apDelay addTarget:self action:@selector(apDelaySlide:) forControlEvents:UIControlEventValueChanged];
-        [apDelay addTarget:self action:@selector(apDelayDone:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside];
-
-        _apJitterValue = [self lbl:[NSString stringWithFormat:@"±%.1fs", gAutoPlayJitterRange]
-                              size:15 weight:UIFontWeightSemibold color:CH_ACCENT];
-        [_apJitterValue setContentHuggingPriority:1000 forAxis:UILayoutConstraintAxisHorizontal];
-        UISlider *apJitter = [[UISlider alloc] init];
-        apJitter.minimumValue = 0.0; apJitter.maximumValue = 2.0;
-        apJitter.value = gAutoPlayJitterRange; apJitter.minimumTrackTintColor = CH_ACCENT;
-        [apJitter addTarget:self action:@selector(apJitterSlide:) forControlEvents:UIControlEventValueChanged];
-        [apJitter addTarget:self action:@selector(apJitterDone:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside];
-
-        _apSecondPctValue = [self lbl:[NSString stringWithFormat:@"%ld%%", (long)gAutoPlaySecondBestPct]
-                     size:15 weight:UIFontWeightSemibold color:CH_ACCENT];
-        [_apSecondPctValue setContentHuggingPriority:1000 forAxis:UILayoutConstraintAxisHorizontal];
-        UISlider *apSecondPct = [[UISlider alloc] init];
-        apSecondPct.minimumValue = 0.0; apSecondPct.maximumValue = 50.0;
-        apSecondPct.value = gAutoPlaySecondBestPct; apSecondPct.minimumTrackTintColor = CH_ACCENT;
-        [apSecondPct addTarget:self action:@selector(apSecondPctSlide:) forControlEvents:UIControlEventValueChanged];
-        [apSecondPct addTarget:self action:@selector(apSecondPctDone:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside];
-
-        UIStackView *apCol = [[UIStackView alloc] initWithArrangedSubviews:@[
-            [self rowTitle:@"Auto Play" control:[self switchOn:gAutoPlay sel:@selector(swAutoPlay:)]],
-            [self sep],
-            [self rowTitle:@"Move Delay" control:_apDelayValue],
-            [self sliderRow:apDelay],
-            [self sep],
-            [self rowTitle:@"Jitter" control:[self switchOn:gAutoPlayJitterEnabled sel:@selector(swAutoJitter:)]],
-            [self rowTitle:@"Jitter Range" control:_apJitterValue],
-            [self sliderRow:apJitter],
-            [self sep],
-            [self rowTitle:@"2nd Move Chance" control:[self switchOn:gAutoPlaySecondBest sel:@selector(swAutoSecondBest:)]],
-            [self rowTitle:@"2nd Move %" control:_apSecondPctValue],
-            [self sliderRow:apSecondPct],
-            [self lbl:@"Wait after opponent's move before auto playing." size:11 weight:UIFontWeightRegular color:[UIColor colorWithWhite:0.5 alpha:1]]]];
-        apCol.axis = UILayoutConstraintAxisVertical; apCol.spacing = 12;
-        [_stack addArrangedSubview:[self group:apCol]];
 
         // ---- CONTROLS ----
         [_stack addArrangedSubview:[self sectionLabel:@"Controls"]];
@@ -1690,7 +1655,7 @@ static void clampGeloToActiveRange(void) {
         [_stack addArrangedSubview:[self bigBtn:(gEnabled ? @"Pause Assistant" : @"Enable Assistant")
                                           color:(gEnabled ? [UIColor systemRedColor] : CH_ACCENT)
                                             sel:@selector(enableTap)]];
-        UIButton *prefBtn = [self smallBtn:@"⚡ Preferred Settings (Ban-Safe)" sel:@selector(preferredTap)];
+        UIButton *prefBtn = [self smallBtn:@"Preferred settings" sel:@selector(preferredTap)];
         prefBtn.backgroundColor = [CH_ACCENT colorWithAlphaComponent:0.25];
         [_stack addArrangedSubview:prefBtn];
         UIStackView *copyRow = [[UIStackView alloc] initWithArrangedSubviews:@[
@@ -1704,14 +1669,8 @@ static void clampGeloToActiveRange(void) {
         foot.axis = UILayoutConstraintAxisHorizontal; foot.distribution = UIStackViewDistributionFillEqually; foot.spacing = 10;
         [_stack addArrangedSubview:foot];
 
-        [_scroll setContentOffset:CGPointZero];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            NSMutableString *dump = [NSMutableString string];
-            for (UIView *v in _stack.arrangedSubviews) {
-                [dump appendFormat:@"[%@ %@] ", NSStringFromClass([v class]), NSStringFromCGRect(v.frame)];
-            }
-            dbg([NSString stringWithFormat:@"PANEL LAYOUT scroll=%@ stack=%@\n%@", NSStringFromCGRect(_scroll.frame), NSStringFromCGRect(_stack.frame), dump]);
-        });
+        // Keep the user's place when a move grade or engine setting changes.
+        [_stack setNeedsLayout];
     } @catch (NSException *e) {
         dbg([NSString stringWithFormat:@"PANEL ERR: %@ — %@", e.name, e.reason]);
     }
@@ -1725,7 +1684,7 @@ static void clampGeloToActiveRange(void) {
 }
 - (void)eloDone:(UISlider *)s {
     gElo = activeEloForIndex((int)roundf(s.value));
-    savePrefs(); gLastFen = nil;
+    savePrefs(); refreshAutoPlay();
     dbg([NSString stringWithFormat:@"ELO set to %ld (%@)", (long)gElo, gUseMaia ? @"maia" : @"stockfish"]);
     if (!gUseMaia && gElo > 1500) {
         UIAlertController *w = [UIAlertController alertControllerWithTitle:@"⚠️ Ban Risk"
@@ -1749,7 +1708,7 @@ static void clampGeloToActiveRange(void) {
     refreshOpponentSettings();
 }
 - (void)evalSeg:(UISegmentedControl *)s { gShowWinPct = (s.selectedSegmentIndex == 1); savePrefs(); redrawArrows(); }
-- (void)arrSeg:(UISegmentedControl *)s { gArrowCount = s.selectedSegmentIndex + 1; savePrefs(); gLastFen = nil; }
+- (void)arrSeg:(UISegmentedControl *)s { gArrowCount = s.selectedSegmentIndex + 1; savePrefs(); refreshAutoPlay(); }
 - (void)thickSeg:(UISegmentedControl *)s {
     gArrowThick = arrowThickness[s.selectedSegmentIndex];
     savePrefs(); redrawArrows();
@@ -1786,57 +1745,11 @@ static void clampGeloToActiveRange(void) {
 - (void)engSeg:(UISegmentedControl *)s {
     gUseMaia = (s.selectedSegmentIndex == 1);
     clampGeloToActiveRange();
-    savePrefs(); gLastFen = nil;
+    savePrefs(); refreshAutoPlay();
     if (gUseMaia) ensureMaiaLoaded();
     dbg([NSString stringWithFormat:@"engine: %@ — strength range %@", gUseMaia ? @"MAIA" : @"SF18",
          gUseMaia ? @"900–2000 (human-like)" : @"400–3500"]);
     [self populate];
-}
-- (void)swAutoPlay:(UISwitch *)s {
-    gAutoPlay = s.on; savePrefs();
-    dbg([NSString stringWithFormat:@"Auto play: %@", gAutoPlay ? @"ON" : @"OFF"]);
-    refreshAutoPlay();
-}
-- (void)swAutoJitter:(UISwitch *)s {
-    gAutoPlayJitterEnabled = s.on;
-    savePrefs();
-}
-- (void)swAutoSecondBest:(UISwitch *)s {
-    gAutoPlaySecondBest = s.on;
-    savePrefs();
-}
-- (void)apDelaySlide:(UISlider *)s {
-    double v = round(s.value * 10.0) / 10.0; s.value = v;
-    _apDelayValue.text = [NSString stringWithFormat:@"%.1fs", v];
-}
-- (void)apDelayDone:(UISlider *)s {
-    gAutoPlayDelay = round(s.value * 10.0) / 10.0;
-    savePrefs();
-    dbg([NSString stringWithFormat:@"Auto play delay: %.1fs", gAutoPlayDelay]);
-}
-- (void)apJitterSlide:(UISlider *)s {
-    double v = round(s.value * 10.0) / 10.0; s.value = v;
-    _apJitterValue.text = [NSString stringWithFormat:@"±%.1fs", v];
-}
-- (void)apJitterDone:(UISlider *)s {
-    gAutoPlayJitterRange = round(s.value * 10.0) / 10.0;
-    if (gAutoPlayJitterRange < 0) gAutoPlayJitterRange = 0;
-    if (gAutoPlayJitterRange > 2.0) gAutoPlayJitterRange = 2.0;
-    savePrefs();
-}
-- (void)apSecondPctSlide:(UISlider *)s {
-    NSInteger v = (NSInteger)lround(s.value);
-    if (v < 0) v = 0;
-    if (v > 50) v = 50;
-    s.value = (float)v;
-    _apSecondPctValue.text = [NSString stringWithFormat:@"%ld%%", (long)v];
-}
-- (void)apSecondPctDone:(UISlider *)s {
-    NSInteger v = (NSInteger)lround(s.value);
-    if (v < 0) v = 0;
-    if (v > 50) v = 50;
-    gAutoPlaySecondBestPct = v;
-    savePrefs();
 }
 - (void)pgnTap {
     NSString *pgn = buildPGN();
@@ -1863,27 +1776,28 @@ static void clampGeloToActiveRange(void) {
     gShowWinPct   = YES;
     gArrowThick   = 0.7;
     gUseMaia      = YES;
-    gAutoPlay     = NO;
-    gAutoPlayJitterEnabled = NO;
-    gAutoPlayJitterRange = 1.0;
-    gAutoPlaySecondBest = NO;
-    gAutoPlaySecondBestPct = 10;
-    gElo          = 1000;
-    gLastFen      = nil;
-    gAutoMove = nil;
+    gAutoPlayer.options.enabled = NO;
+    gAutoPlayer.options.jitterEnabled = NO;
+    gAutoPlayer.options.jitter = 1.0;
+    gAutoPlayer.options.alternateEnabled = NO;
+    gAutoPlayer.options.alternatePercent = 10;
+    _autoPlayPanel = nil;
+    refreshAutoPlay();
     savePrefs();
     resetAccuracy();
-    dbg(@"preset: preferred (ban-safe) applied");
-    showQualityToast(@"⚡ Ban-Safe Preset", CH_ACCENT);
+    dbg(@"preferred settings applied");
+    showQualityToast(@"Preferred settings", CH_ACCENT);
     [self populate];
 }
 - (void)reviewTap { PresentGameReview(self.window.rootViewController); }
 - (void)enableTap { toggleAssistant(); [self populate]; }
 - (void)debugTap {
+    _presentingAlert = YES;
     [self animateOut];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.32 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ showDebugLog(); });
 }
 - (void)creditsTap {
+    _presentingAlert = YES;
     [self animateOut];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.32 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ showCredits(); });
 }
@@ -1905,8 +1819,7 @@ static void clampGeloToActiveRange(void) {
         self.backgroundColor = [UIColor clearColor];
     } completion:^(BOOL f) {
         [self removeFromSuperview];
-        gMenuWin.hidden = YES;
-        [[UIApplication sharedApplication].delegate.window makeKeyWindow];
+        if (!_presentingAlert) hideMenu();
     }];
 }
 @end
@@ -1924,7 +1837,7 @@ static void updateFloatBtn(NSString *text) {
         CGFloat w = (text.length > 2) ? 56 : 40;
         CGFloat h = 32;
         CGRect f = gFloatBtn.frame;
-        gFloatBtn.frame = CGRectMake(f.origin.x, f.origin.y, w, h);
+        gFloatBtn.frame = CGRectMake(MAX(0, MIN(f.origin.x, gBtnWin.bounds.size.width - w)), f.origin.y, w, h);
         gFloatFace.font = (text.length > 2)
             ? [UIFont boldSystemFontOfSize:13]
             : [UIFont systemFontOfSize:20];
@@ -1945,7 +1858,8 @@ static void showQualityToast(NSString *text, UIColor *color) {
         [toast sizeToFit];
         CGFloat w = toast.bounds.size.width + 20, h = 24;
         CGPoint c = gFloatBtn.center;
-        toast.frame = CGRectMake(c.x - w / 2, c.y - 40, w, h);
+        CGFloat x = MAX(6, MIN(c.x - w/2, gBtnWin.bounds.size.width - w - 6));
+        toast.frame = CGRectMake(x, MAX(gBtnWin.safeAreaInsets.top, c.y - 40), w, h);
         toast.alpha = 0;
         [gBtnWin addSubview:toast];
         [UIView animateWithDuration:0.2 animations:^{ toast.alpha = 1; }];
@@ -2069,16 +1983,6 @@ static void setMyColor(NSInteger c, NSString *src) {
     gMyColor = c;
 }
 
-static int fenSideToMove(NSString *fen) {
-    NSArray *parts = [fen componentsSeparatedByString:@" "];
-    if (parts.count < 2) return -1;
-    NSString *f = [parts[1] lowercaseString];
-    if ([f isEqualToString:@"b"]) return 1;
-    if ([f isEqualToString:@"w"]) return 0;
-    return -1;
-}
-
-
 static NSMutableSet *sDumpedClasses = nil;
 
 static void dumpMoveSelectors(id obj, NSString *tag) {
@@ -2130,247 +2034,36 @@ static void dumpMoveSelectors(id obj, NSString *tag) {
 
 // The same view receives every phase of one contact, even if selecting a
 // piece adds a highlight or changes the view under the finger.
-@interface CHBoardTouch : UITouch
-@property(nonatomic, strong) UIView *receiver;
-@property(nonatomic, strong) UIWindow *boardWindow;
-@property(nonatomic) CGPoint currentPoint;
-@property(nonatomic) CGPoint previousPoint;
-@property(nonatomic) NSTimeInterval eventTime;
-@property(nonatomic) UITouchPhase currentPhase;
-@end
+static UIView *activeBoard(void) { return gDrawBoard ?: gBoardView ?: gBotBoard; }
 
-@implementation CHBoardTouch
-- (UITouchType)type { return UITouchTypeDirect; }
-- (UIView *)view { return _receiver; }
-- (UIWindow *)window { return _boardWindow; }
-- (UITouchPhase)phase { return _currentPhase; }
-- (NSTimeInterval)timestamp { return _eventTime; }
-- (NSUInteger)tapCount { return 1; }
-- (CGPoint)locationInView:(UIView *)view {
-    return view ? [view convertPoint:_currentPoint fromView:_boardWindow] : _currentPoint;
-}
-- (CGPoint)previousLocationInView:(UIView *)view {
-    return view ? [view convertPoint:_previousPoint fromView:_boardWindow] : _previousPoint;
-}
-- (CGPoint)preciseLocationInView:(UIView *)view { return [self locationInView:view]; }
-- (CGPoint)precisePreviousLocationInView:(UIView *)view { return [self previousLocationInView:view]; }
-@end
-
-@interface CHBoardEvent : UIEvent
-@property(nonatomic, strong) CHBoardTouch *contact;
-- (BOOL)sendPhase:(UITouchPhase)phase at:(CGPoint)point;
-@end
-
-@implementation CHBoardEvent
-- (UIEventType)type { return UIEventTypeTouches; }
-- (NSTimeInterval)timestamp { return _contact.timestamp; }
-- (NSSet<UITouch *> *)allTouches { return [NSSet setWithObject:_contact]; }
-- (NSSet<UITouch *> *)touchesForView:(UIView *)view { return view == _contact.view ? self.allTouches : nil; }
-- (NSSet<UITouch *> *)touchesForWindow:(UIWindow *)window { return window == _contact.window ? self.allTouches : nil; }
-- (BOOL)sendPhase:(UITouchPhase)phase at:(CGPoint)point {
-    _contact.previousPoint = phase == UITouchPhaseBegan ? point : _contact.currentPoint;
-    _contact.currentPoint = point;
-    _contact.currentPhase = phase;
-    _contact.eventTime = NSProcessInfo.processInfo.systemUptime;
-    UIView *target = _contact.receiver;
-    @try {
-        switch (phase) {
-            case UITouchPhaseBegan: [target touchesBegan:self.allTouches withEvent:self]; break;
-            case UITouchPhaseMoved: [target touchesMoved:self.allTouches withEvent:self]; break;
-            case UITouchPhaseEnded: [target touchesEnded:self.allTouches withEvent:self]; break;
-            case UITouchPhaseCancelled: [target touchesCancelled:self.allTouches withEvent:self]; break;
-            default: return NO;
-        }
-        return YES;
-    } @catch (NSException *exception) {
-        dbg([NSString stringWithFormat:@"autoplay: touch failed (%@)", exception.reason]);
-        return NO;
-    }
-}
-@end
-
-using AutoStep = AutoPlaySequence::Step;
-
-@interface CHAutoMove : NSObject {
-    AutoPlaySequence _sequence;
-    UIView *_board;
-    __weak UIWindow *_window;
-    NSString *_move;
-    int _from, _to;
-    BOOL _flipped;
-}
-@property(nonatomic, copy, readonly) NSString *fen;
-- (instancetype)initWithMove:(NSString *)move fen:(NSString *)fen board:(UIView *)board;
-- (void)startWithRetries:(int)retries;
-- (void)observePosition:(NSString *)fen;
-@end
-
-@implementation CHAutoMove
-- (instancetype)initWithMove:(NSString *)move fen:(NSString *)fen board:(UIView *)board {
-    if ((self = [super init])) {
-        if (!parseMoveUCI(move, &_from, &_to) || _from == _to) return nil;
-        _fen = [fen copy];
-        _move = [move copy];
-        _board = board;
-    }
-    return self;
-}
-
-- (void)observePosition:(NSString *)fen {
-    _sequence.observePosition([fen isEqualToString:_fen]);
-    if (_sequence.step == AutoStep::Stop) [self finish];
-}
-
-- (BOOL)stillOurTurn {
-    return gAutoMove == self && gEnabled && gAutoPlay && !gPuzzleCtx && !gOpponentFen &&
-           gMyColor >= 0 && fenSideToMove(_fen) == gMyColor && [_fen isEqualToString:gLastFen] &&
-           (!gPendingFen || [_fen isEqualToString:gPendingFen]);
-}
-
-- (BOOL)boardReady {
-    UIView *board = _board;
-    return [self stillOurTurn] && board && board.window == _window &&
-           board == (gDrawBoard ?: gBoardView ?: gBotBoard) && isBoardOnScreen(board) &&
-           detectBoardFlipped(board) == _flipped && UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
-}
-
-- (void)finish {
-    if (gAutoMove == self) gAutoMove = nil;
-}
-
-- (void)startWithRetries:(int)retries {
-    if (![self stillOurTurn]) { [self finish]; return; }
-    UIView *board = _board ?: gDrawBoard ?: gBoardView ?: gBotBoard;
-    if (!isBoardOnScreen(board)) {
-        if (retries <= 0) { dbg(@"autoplay: no board"); [self finish]; return; }
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 120 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-            [self startWithRetries:retries - 1];
-        });
+static void observeAutoPlay(NSString *fen, BOOL fresh) {
+    UIView *board = activeBoard();
+    if (!gEnabled || !board.window || gPuzzleCtx || board == gPuzzleBoard) {
+        [gAutoPlayer reset];
         return;
     }
-    _board = board;
-    _window = board.window;
-    _flipped = detectBoardFlipped(board);
-    dbg([NSString stringWithFormat:@"autoplay: %@", _move]);
-    showQualityToast(@"▶ Auto Play", CH_ACCENT);
-    [self performStep];
+    [gAutoPlayer observe:fen board:board player:gMyColor flipped:detectBoardFlipped(board) fresh:fresh];
 }
 
-- (CGPoint)pointForSquare:(int)square {
-    UIView *board = _board;
-    CGPoint point = squareToPoint(square, board.bounds, _flipped);
-    point.x += board.bounds.origin.x;
-    point.y += board.bounds.origin.y;
-    return [board convertPoint:point toView:_window];
-}
-
-- (void)performStep {
-    if (![self boardReady]) { [self finish]; return; }
-    if (_sequence.step == AutoStep::Verify) {
-        _sequence.verificationExpired();
-        if (_sequence.step == AutoStep::Stop) {
-            dbg([NSString stringWithFormat:@"autoplay: no board change confirmed for %@", _move]);
-            showQualityToast(@"Move unconfirmed", UIColor.systemOrangeColor);
-            [self finish];
-            return;
-        }
-        dbg([NSString stringWithFormat:@"autoplay: unchanged after taps, dragging %@", _move]);
-    }
-    int square = _sequence.step == AutoStep::Place ? _to : _from;
-    if (_sequence.step == AutoStep::Promote) {
-        square = _to + (gMyColor == 1 ? 8 : -8);
-        if (square < 0 || square > 63) { [self finish]; return; }
-    }
-    CGPoint point = [self pointForSquare:square];
-    UIView *target = [_window hitTest:point withEvent:nil];
-    if (!target || ![target isDescendantOfView:_board]) {
-        dbg(@"autoplay: board is covered");
-        [self finish];
-        return;
-    }
-    CHBoardEvent *event = [CHBoardEvent new];
-    event.contact = [CHBoardTouch new];
-    event.contact.receiver = target;
-    event.contact.boardWindow = _window;
-    if (![event sendPhase:UITouchPhaseBegan at:point]) { [self finish]; return; }
-    [self continueContact:event remainingMoves:_sequence.step == AutoStep::Drag ? 4 : 0];
-}
-
-- (void)continueContact:(CHBoardEvent *)event remainingMoves:(int)remaining {
-    int delay = _sequence.step == AutoStep::Drag ? 25 : 50;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delay * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-        CGPoint point = event.contact.currentPoint;
-        if (![self boardReady] || event.contact.receiver.window != _window) {
-            [event sendPhase:UITouchPhaseCancelled at:point];
-            [self finish];
-            return;
-        }
-        if (remaining > 0) {
-            CGPoint end = [self pointForSquare:_to];
-            point.x += (end.x - point.x) / remaining;
-            point.y += (end.y - point.y) / remaining;
-            if (![event sendPhase:UITouchPhaseMoved at:point]) {
-                [event sendPhase:UITouchPhaseCancelled at:point];
-                [self finish];
-                return;
-            }
-            [self continueContact:event remainingMoves:remaining - 1];
-            return;
-        }
-        if (![event sendPhase:UITouchPhaseEnded at:point] || gAutoMove != self) {
-            [self finish];
-            return;
-        }
-        _sequence.gestureEnded(_move.length > 4);
-        // The board poll runs every 500 ms. Allow a full poll after the release.
-        int wait = 150;
-        if (_sequence.step == AutoStep::Promote) wait = 180;
-        if (_sequence.step == AutoStep::Verify) {
-            gFreshSwiftFEN = false;
-            gFreshSwiftTCN = false;
-            wait = 800;
-        }
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, wait * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-            [self performStep];
-        });
-    });
-}
-@end
-
-static void tryAutoPlay(NSString *bestmove, NSString *altMove, NSString *fenSnap, UIView *preferredBoard) {
-    if (!gAutoPlay || !gEnabled) return;
-    if (gPuzzleCtx) return;
-    if (bestmove.length < 4) return;
-    if (!fenSnap.length || [fenSnap isEqualToString:gAutoMove.fen]) return;
-
-    if (gMyColor < 0) { dbg(@"autoplay: color unknown, skip"); return; }
-    int snapSide = fenSideToMove(fenSnap);
-    if (snapSide < 0 || snapSide != gMyColor) { dbg(@"autoplay: not our turn, skip"); return; }
-
-    NSString *chosen = bestmove;
-    if (gAutoPlaySecondBest && altMove.length >= 4 && ![altMove isEqualToString:bestmove]) {
-        uint32_t chance = (uint32_t)MAX(0, MIN(100, (int)gAutoPlaySecondBestPct));
-        if (chance > 0 && arc4random_uniform(100) < chance) chosen = altMove;
-    }
-
-    double delay = gAutoPlayDelay;
-    if (gAutoPlayJitterEnabled && gAutoPlayJitterRange > 0.0) {
-        double r = gAutoPlayJitterRange;
-        double jit = ((double)arc4random_uniform(2001) / 1000.0 - 1.0) * r;
-        delay += jit;
-    }
-    if (delay < 0.0) delay = 0.0;
-    if (delay > 6.0) delay = 6.0;
-
-    CHAutoMove *move = [[CHAutoMove alloc] initWithMove:chosen fen:fenSnap board:preferredBoard];
-    if (!move) return;
-    gAutoMove = move;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{ [move startWithRetries:14]; });
+static void configureAutoPlay(void) {
+    gAutoPlayer = [CHAutoPlayer new];
+    gAutoPlayer.validBoard = ^BOOL(UIView *board, NSInteger player, BOOL flipped, NSString *fen) {
+        return gEnabled && !gPuzzleCtx && !gOpponentFen && gMyColor == player && board == activeBoard() &&
+               board != gPuzzleBoard && board == gSearchBoard && [fen isEqualToString:gLastFen] &&
+               isBoardOnScreen(board) && detectBoardFlipped(board) == flipped;
+    };
+    gAutoPlayer.trace = ^(NSString *text) { dbg([@"Auto Play " stringByAppendingString:text]); };
+    gAutoPlayer.notice = ^(NSString *text) { showQualityToast(text, UIColor.systemOrangeColor); };
+    gAutoPlayer.countdown = ^(double fraction, NSInteger seconds) { updateCountdown(fraction, seconds); };
+    gAutoPlayer.awaitingBoard = ^{ gFreshSwiftFEN = false; gFreshSwiftTCN = false; };
+    [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification
+        object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+            [gAutoPlayer resignActive];
+        }];
 }
 
 static void applyEngineResult(NSString *bestmove, NSArray *extraMoves, BOOL isMate, int mateIn,
-                              double rawEval, UIView *drawBoard) {
+                              double rawEval, UIView *drawBoard, double ambiguity, int changes) {
 
     double evalForUs = rawEval;
     if (gMyColor == 1) evalForUs = -rawEval;
@@ -2427,7 +2120,7 @@ static void applyEngineResult(NSString *bestmove, NSArray *extraMoves, BOOL isMa
     } else {
         dbg(@"no board ref for arrow");
     }
-    tryAutoPlay(bestmove, altMove, gLastFen, board);
+    [gAutoPlayer offer:bestmove alternative:altMove fen:gLastFen board:board ambiguity:ambiguity changes:changes];
 }
 
 static BOOL fenHasBothKings(NSString *fen) {
@@ -2467,9 +2160,12 @@ static NSArray<NSString *> *maiaCandidatePaths(void) {
 }
 
 static BOOL sMaiaRetryDone = NO;
+static BOOL sMaiaFailed = NO;
 
 static void opponentMaiaReady(BOOL loaded) {
     dispatch_async(dispatch_get_main_queue(), ^{
+        sMaiaFailed = !loaded;
+        if (gEnabled && gUseMaia && !gOpponentFen && gLastFen) refreshAutoPlay();
         if (!gEnabled || !gOpponentEnabled || !gOpponentMaia || !gOpponentFen || !isBoardOnScreen(gOpponentBoard)) return;
         if (!loaded) { showQualityToast(@"Opponent Maia unavailable", UIColor.systemOrangeColor); return; }
         NSString *fen = gOpponentFen;
@@ -2493,6 +2189,7 @@ static void ensureMaiaLoaded(void) {
         // filesystem lookup failed (sandboxed app can't see /var/jb) — use the model embedded in our dylib
         BOOL ok = MaiaLoadEmbedded();
         dbg([NSString stringWithFormat:@"maia embedded load: %@", ok ? @"OK" : @"FAIL"]);
+        opponentMaiaReady(ok);
     });
 }
 
@@ -2632,7 +2329,7 @@ static int humanizedPickIndex(const EngineLine *lines, int count, int elo) {
 }
 
 static void predictOpponent(NSString *fen) {
-    [gAutoMove observePosition:fen];
+    observeAutoPlay(fen, YES);
     UIView *board = gDrawBoard ?: gBoardView;
     if (!gEnabled || !board.window || !fen.length) return;
     if ([fen isEqual:gOpponentFen] && board == gOpponentBoard) return;
@@ -2641,8 +2338,7 @@ static void predictOpponent(NSString *fen) {
     NSUInteger request = ++gOpponentRequest;
     // Supersede any player search still in flight before drawing the new turn.
     ++gSearchGeneration;
-    gFetching = NO;
-    gPendingFen = nil;
+    EngineCancel();
     gLastFen = nil;
     clearArrow();
     if (!gOpponentEnabled || gPuzzleCtx || gMyColor < 0 ||
@@ -2693,52 +2389,49 @@ static void fetchMove(NSString *fen) {
         clearArrow();
     }
     if (!gEnabled || !fen.length) return;
-    if (!fenHasBothKings(fen)) return;
-    if (!StockfishFenLegal([fen UTF8String])) { dbg(@"skip illegal pos"); return; }
-    [gAutoMove observePosition:fen];
-    if ([fen isEqualToString:gLastFen]) return;
-
-    if (gFetching && gLastFetch && [[NSDate date] timeIntervalSinceDate:gLastFetch] > 5.0) {
-        gFetching = NO;
+    UIView *drawBoard = activeBoard();
+    if (!fenHasBothKings(fen) || !StockfishFenLegal(fen.UTF8String)) {
+        [gAutoPlayer invalidateSuggestion];
+        ++gSearchGeneration;
+        gLastFen = nil;
+        return;
     }
-    if (gFetching) { gPendingFen = [fen copy]; return; }
-
+    observeAutoPlay(fen, YES);
+    if ([fen isEqualToString:gLastFen] && drawBoard == gSearchBoard) return;
     gLastFen = [fen copy];
-    gFetching = YES;
-    gLastFetch = [NSDate date];
-    NSUInteger generation = gSearchGeneration;
+    gSearchBoard = drawBoard;
+    NSUInteger generation = ++gSearchGeneration;
     NSString *snap = [fen copy];
-
-    __block UIView *drawBoard = gDrawBoard ?: gBoardView;
-
-    BOOL stmWhite = ([fen rangeOfString:@" w "].location != NSNotFound);
-
-    if (gUseMaia) ensureMaiaLoaded();
-    if (gUseMaia && MaiaAvailable()) {
+    BOOL stmWhite = [fen containsString:@" w "];
+    int rating = (int)gElo;
+    int myColor = (int)gMyColor;
+    if (gUseMaia) {
+        EngineCancel();
+        ensureMaiaLoaded();
+        if (!MaiaAvailable()) {
+            if (sMaiaFailed) {
+                [gAutoPlayer noSuggestion];
+                showQualityToast(@"Maia unavailable", UIColor.systemOrangeColor);
+            }
+            return;
+        }
         dbg([NSString stringWithFormat:@"maia elo%ld: %@", (long)gElo,
              [fen substringToIndex:MIN(fen.length, 45)]]);
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            MaiaGo([fen UTF8String], (int)gElo, (int)gElo, ^(MaiaResult r) {
+            MaiaGo([fen UTF8String], rating, rating, ^(MaiaResult r) {
                 NSString *bm = r.ok ? [NSString stringWithUTF8String:r.move] : nil;
                 double rawWhite = r.whiteEval;
                 NSMutableArray *extras = [NSMutableArray array];
-                for (int i = 1; i < r.count && i < gArrowCount; i++) {
+                for (int i = 1; r.ok && i < r.count; i++) {
                     [extras addObject:@{@"move": [NSString stringWithUTF8String:r.moves[i]],
                                         @"label": [NSString stringWithFormat:@"%.0f%%", r.policy[i] * 100.0]}];
                 }
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    if (generation != gSearchGeneration) return;
-                    gFetching = NO;
-                    if (gPendingFen && ![gPendingFen isEqualToString:gLastFen]) {
-                        NSString *next = [gPendingFen copy];
-                        gPendingFen = nil;
-                        dispatch_async(dispatch_get_main_queue(), ^{ if (generation == gSearchGeneration) fetchMove(next); });
-                    } else {
-                        gPendingFen = nil;
-                    }
-                    if (![snap isEqualToString:gLastFen]) { dbg(@"stale resp"); return; }
-                    if (!bm.length) { dbg(@"maia no move"); return; }
-                    applyEngineResult(bm, extras, NO, 0, rawWhite, drawBoard);
+                    if (generation != gSearchGeneration || ![snap isEqualToString:gLastFen] ||
+                        drawBoard != activeBoard() || !gEnabled || gOpponentFen) return;
+                    if (!bm.length) { [gAutoPlayer noSuggestion]; dbg(@"maia no move"); return; }
+                    double ambiguity = r.count > 1 ? autoplay::maiaAmbiguity(r.policy[0], r.policy[1]) : 0;
+                    applyEngineResult(bm, extras, NO, 0, rawWhite, drawBoard, ambiguity, 0);
                 });
             });
         });
@@ -2774,20 +2467,29 @@ static void fetchMove(NSString *fen) {
     dbg([NSString stringWithFormat:@"fetch d%ld: %@", (long)depth,
          [fen substringToIndex:MIN(fen.length, 45)]]);
 
-    int multipv = gTrackQuality ? MAX((int)gArrowCount, 2) : (int)gArrowCount;
+    BOOL compare = gTrackQuality || (gAutoPlayer.options.enabled &&
+        (gAutoPlayer.options.alternateEnabled || gAutoPlayer.options.pace == autoplay::Pace::Natural));
+    int multipv = compare ? MAX((int)gArrowCount, 2) : (int)gArrowCount;
     if (gElo < 1600) multipv = MAX(multipv, 8);
     else if (gElo < 2000) multipv = MAX(multipv, 4);
-    EngineGo([fen UTF8String], (int)depth, (int)gElo, multipv,
+    int searchLimit = gAutoPlayer.searchLimitMs;
+    EngineGoPlayer([fen UTF8String], (int)depth, rating, multipv, searchLimit,
              ^(const EngineLine *lines, int count) {
 
-        int pick = (count > 0) ? humanizedPickIndex(lines, count, (int)gElo) : 0;
+        int pick = (count > 0) ? humanizedPickIndex(lines, count, rating) : 0;
         if (pick > 0) dbg([NSString stringWithFormat:@"humanized: played #%d of %d", pick + 1, count]);
         NSString *bm = (count > 0) ? [NSString stringWithUTF8String:lines[pick].move] : nil;
         BOOL hasScore = (count > 0) ? lines[0].hasScore : NO;
         BOOL lmate = (count > 0) ? lines[0].isMate : NO;
         int  lscore = (count > 0) ? lines[0].score : 0;
 
-        int myColor = gMyColor;
+        double ambiguity = 0.5;
+        int changes = count ? lines[0].changes : 0;
+        if (count > 1 && lines[0].hasScore && lines[1].hasScore) {
+            ambiguity = (lines[0].isMate || lines[1].isMate)
+                ? (lines[0].isMate && lines[1].isMate ? 0.6 : 0)
+                : autoplay::stockfishAmbiguity(lines[0].score, lines[1].score);
+        }
         NSMutableArray *extras = [NSMutableArray array];
         for (int i = 0; i < count; i++) {
             if (i == pick) continue;
@@ -2809,26 +2511,19 @@ static void fetchMove(NSString *fen) {
             have2nd = YES;
         }
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (generation != gSearchGeneration) return;
-            gFetching = NO;
-            if (gPendingFen && ![gPendingFen isEqualToString:gLastFen]) {
-                NSString *next = [gPendingFen copy];
-                gPendingFen = nil;
-                dispatch_async(dispatch_get_main_queue(), ^{ if (generation == gSearchGeneration) fetchMove(next); });
-            } else {
-                gPendingFen = nil;
-            }
-            if (![snap isEqualToString:gLastFen]) { dbg(@"stale resp"); return; }
+            if (generation != gSearchGeneration || ![snap isEqualToString:gLastFen] ||
+                drawBoard != activeBoard() || !gEnabled || gOpponentFen) return;
             if (!bm.length || [bm isEqualToString:@"(none)"]) {
-                dbg(@"no bestmove"); return;
+                [gAutoPlayer noSuggestion];
+                clearArrow();
+                return;
             }
-
             double rawWhite = 0; int mateIn = 0; BOOL mate = NO;
             if (hasScore) {
                 if (lmate) { mate = YES; mateIn = stmWhite ? lscore : -lscore; }
                 else { double cp = lscore / 100.0; rawWhite = stmWhite ? cp : -cp; }
             }
-            applyEngineResult(bm, extras, mate, mateIn, rawWhite, drawBoard);
+            applyEngineResult(bm, extras, mate, mateIn, rawWhite, drawBoard, ambiguity, changes);
             if (gTrackQuality) noteUserEval(snap, mate ? 0 : rawWhite, !mate && hasScore, secondWhite, have2nd);
         });
     });
@@ -2969,7 +2664,7 @@ static id findOnlineGame(UIView *board) {
 static BOOL drivePuzzle(UIView *board);
 
 static void enginePollTick(void) {
-    if (!gEnabled) return;
+    if (!gEnabled || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
 
     if (gHasEval &&
         !(gBotBoard  && isBoardOnScreen(gBotBoard)) &&
@@ -2979,13 +2674,18 @@ static void enginePollTick(void) {
         updateFloatBtn(@"♟");
         gHasEval = NO;
         gBarHave = NO;
-        gAutoMove = nil;
+        [gAutoPlayer reset];
+        ++gSearchGeneration;
+        EngineCancel();
         gLastFen = nil;
         resetAccuracy();
     }
 
     if (gPuzzleBoard && isBoardOnScreen(gPuzzleBoard)) {
         if (drivePuzzle(gPuzzleBoard)) return;
+    } else if (gPuzzleBoard) {
+        gPuzzleBoard = nil;
+        gPuzzleCtx = NO;
     }
 
     BOOL botMoreRecent = gBotSeen && (!gOnlineSeen ||
@@ -3031,7 +2731,7 @@ static void enginePollTick(void) {
         NSString *sfn = gSwiftFEN;
         if (sfn.length > 10 && [sfn containsString:@"/"]) {
             if ([sfn isEqualToString:gLastEngineFEN]) {
-                if (freshFEN) [gAutoMove observePosition:sfn];
+                if (freshFEN) observeAutoPlay(sfn, YES);
                 return;
             }
             gLastEngineFEN = [sfn copy];
@@ -3061,7 +2761,7 @@ static void enginePollTick(void) {
             NSString *decoded = decodeTCNToFEN(startFEN, tcn);
             if (decoded.length > 10 && [decoded containsString:@"/"]) {
                 if ([decoded isEqualToString:gLastEngineFEN]) {
-                    if (freshTCN) [gAutoMove observePosition:decoded];
+                    if (freshTCN) observeAutoPlay(decoded, YES);
                     return;
                 }
                 gLastEngineFEN = [decoded copy];
@@ -3160,7 +2860,7 @@ static void enginePollTick(void) {
 
     if (!fen) return;
     if ([fen isEqualToString:gLastEngineFEN]) {
-        [gAutoMove observePosition:fen];
+        observeAutoPlay(fen, YES);
         return;
     }
     gLastEngineFEN = [fen copy];
@@ -3200,8 +2900,13 @@ static void refreshCurrentBoard(void) {
 }
 
 static void refreshAutoPlay(void) {
-    gAutoMove = nil;
-    if (gEnabled && gAutoPlay && !gFetching && !gPuzzleCtx && !gOpponentFen) refreshCurrentBoard();
+    [gAutoPlayer invalidateSuggestion];
+    if (!gEnabled || gOpponentFen) return;
+    NSString *previous = gLastFen;
+    if (previous.length && gSearchBoard && gSearchBoard == activeBoard() && isBoardOnScreen(gSearchBoard)) {
+        gLastFen = nil;
+        fetchMove(previous);
+    } else refreshCurrentBoard();
 }
 
 static void refreshOpponentSettings(void) {
@@ -3213,14 +2918,13 @@ static void refreshOpponentSettings(void) {
 }
 
 static void toggleAssistant(void) {
-    gAutoMove = nil;
+    [gAutoPlayer invalidateSuggestion];
     ++gOpponentRequest;
     gOpponentFen = nil;
     gEnabled = !gEnabled;
     savePrefs();
     ++gSearchGeneration;
-    gFetching = NO;
-    gPendingFen = nil;
+    EngineCancel();
     gLastFen = nil;
     gQualHave = NO;
     if (gEnabled) refreshCurrentBoard();
@@ -3250,6 +2954,8 @@ static NSString *safeClassName(const void *p) {
 }
 
 static NSString *gLastBotPlacement = nil;
+static __weak UIView *gBotHistoryOwner;
+static NSMutableArray<NSString *> *gBotHistory;
 static int       gBotSide = 0;
 static char      gPrevBotBoard[8][8];
 static BOOL      gHavePrevBoard = NO;
@@ -3377,40 +3083,57 @@ static NSString *buildBotFEN(UIView *board, int *outUserColor) {
         if (r > 0) [pl appendString:@"/"];
     }
 
-    if (gPuzzleCtx) gBotSide = flipped ? 1 : 0;
-
+    if (outUserColor) *outUserColor = flipped ? 1 : 0;
+    if (gBotHistoryOwner != board) {
+        gBotHistoryOwner = board;
+        gBotHistory = [NSMutableArray array];
+        gLastBotPlacement = nil;
+        gHavePrevBoard = NO;
+    }
     NSString *startpos = @"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR";
-    if (![pl isEqualToString:gLastBotPlacement]) {
-        if (gPuzzleCtx) {
-        } else if ([pl isEqualToString:startpos]) {
-            gBotSide = 0;
-            if (gAccCount > 0) resetAccuracy();
-            [gUciSeq setString:@""];
-        } else if (gHavePrevBoard) {
+    NSString *previous = gBotHistory.lastObject;
+    if (!gPuzzleCtx && previous && [pl isEqualToString:gLastBotPlacement]) return previous;
 
-            int whiteMoved = 0, blackMoved = 0;
-            for (int r = 0; r < 8; r++) {
-                for (int f = 0; f < 8; f++) {
-                    char now = bd[r][f];
-                    if (now != 0 && now != gPrevBotBoard[r][f]) {
-                        if (now >= 'A' && now <= 'Z') whiteMoved++;
-                        else                          blackMoved++;
-                    }
+    NSString *fen = nil;
+    if (!gPuzzleCtx && previous) {
+        std::string next = chess::nextPosition(previous.UTF8String, pl.UTF8String, true);
+        if (!next.empty()) {
+            fen = [NSString stringWithUTF8String:next.c_str()];
+        } else if (![pl isEqualToString:startpos]) {
+            // Taking back a bot move restores the exact rights and move count.
+            NSString *prefix = [pl stringByAppendingString:@" "];
+            for (NSInteger i = gBotHistory.count - 1; i >= 0; --i) {
+                if (![gBotHistory[i] hasPrefix:prefix]) continue;
+                fen = gBotHistory[i];
+                [gBotHistory removeObjectsInRange:NSMakeRange(i, gBotHistory.count - i)];
+                break;
+            }
+        }
+    }
+    if (fen) {
+        gBotSide = [fen containsString:@" w "] ? 0 : 1;
+    } else if (gPuzzleCtx) {
+        gBotSide = flipped ? 1 : 0;
+    } else if ([pl isEqualToString:startpos]) {
+        gBotSide = 0;
+        [gBotHistory removeAllObjects];
+        if (gAccCount > 0) resetAccuracy();
+        [gUciSeq setString:@""];
+    } else if (gHavePrevBoard) {
+        int whiteMoved = 0, blackMoved = 0;
+        for (int r = 0; r < 8; r++) {
+            for (int f = 0; f < 8; f++) {
+                char now = bd[r][f];
+                if (now && now != gPrevBotBoard[r][f]) {
+                    if (now >= 'A' && now <= 'Z') ++whiteMoved;
+                    else ++blackMoved;
                 }
             }
-
-            if (whiteMoved == 0 && blackMoved == 0) return nil;
-
-            if (whiteMoved > 0 && blackMoved == 0)      gBotSide = 1;
-            else if (blackMoved > 0 && whiteMoved == 0) gBotSide = 0;
-
-        } else {
-            gBotSide = flipped ? 1 : 0;
         }
-        memcpy(gPrevBotBoard, bd, sizeof(bd));
-        gHavePrevBoard = YES;
-        gLastBotPlacement = [pl copy];
-    }
+        if (!whiteMoved && !blackMoved) return nil;
+        if (whiteMoved && !blackMoved) gBotSide = 1;
+        else if (blackMoved && !whiteMoved) gBotSide = 0;
+    } else gBotSide = flipped ? 1 : 0;
 
     NSMutableString *cas = [NSMutableString string];
     if (bd[0][4] == 'K' && bd[0][7] == 'R') [cas appendString:@"K"];
@@ -3419,10 +3142,30 @@ static NSString *buildBotFEN(UIView *board, int *outUserColor) {
     if (bd[7][4] == 'k' && bd[7][0] == 'r') [cas appendString:@"q"];
     if (cas.length == 0) [cas setString:@"-"];
 
-    if (outUserColor) *outUserColor = flipped ? 1 : 0;
-
-    return [NSString stringWithFormat:@"%@ %@ %@ - 0 1",
-            pl, gBotSide ? @"b" : @"w", cas];
+    if (!fen) {
+        int number = 1;
+        if (gBotHistory.count && !gPuzzleCtx) {
+            NSArray *fields = [previous componentsSeparatedByString:@" "];
+            number = [fields.lastObject intValue];
+            if (gBotSide == 0 || [fields[1] isEqualToString:@"b"]) ++number;
+            // Do not restore castling rights on a king or rook's return home.
+            NSMutableString *retained = [NSMutableString string];
+            for (NSString *right in @[@"K", @"Q", @"k", @"q"])
+                if ([cas containsString:right] && [fields[2] containsString:right]) [retained appendString:right];
+            cas = retained;
+        }
+        fen = [NSString stringWithFormat:@"%@ %@ %@ - 0 %d", pl, gBotSide ? @"b" : @"w",
+               cas.length ? cas : @"-", number];
+    }
+    if (!StockfishFenLegal(fen.UTF8String)) return nil;
+    if (!gPuzzleCtx) {
+        memcpy(gPrevBotBoard, bd, sizeof(bd));
+        gHavePrevBoard = YES;
+        gLastBotPlacement = [pl copy];
+        [gBotHistory addObject:fen];
+        if (gBotHistory.count > 256) [gBotHistory removeObjectAtIndex:0];
+    }
+    return fen;
 }
 
 static BOOL processBotBoard(UIView *board) {
@@ -3431,7 +3174,6 @@ static BOOL processBotBoard(UIView *board) {
     if (![NSStringFromClass([board class]) isEqualToString:@"SwiftChessBoard.ChessBoard"])
         return NO;
     if (!isBoardOnScreen(board)) return NO;
-    gBotBoard = board;
     dumpMoveSelectors(board, @"board");
 
     BOOL inBotGame = NO;
@@ -3449,6 +3191,8 @@ static BOOL processBotBoard(UIView *board) {
     if (!inBotGame) return NO;
 
     gOnlineGame = nil;
+    gOnlineDrawBoard = nil;
+    gBotBoard = board;
     gBoardView = board;
     gDrawBoard = board;
     int userColor = 0;
@@ -3586,6 +3330,7 @@ static NSString *buildPuzzleFENFromLabels(UIView *board) {
 static BOOL drivePuzzle(UIView *board) {
     NSString *pf = buildPuzzleFENFromLabels(board);
     if (!pf.length) return NO;
+    gPuzzleCtx = YES;
     parseFEN(pf);
     setMyColor(gSide, @"drivePuzzle");
     static NSString *sLastPuzzleFen = nil;
@@ -3630,7 +3375,8 @@ static void hook_layoutSubviews(id self, SEL _cmd) {
     gLastLayoutCheck = now;
 
     BOOL handledBotBoard = processBotBoard(boardSelf);
-    if (handledBotBoard) gBotSeen = [NSDate date];
+    if (handledBotBoard) { gBotSeen = [NSDate date]; return; }
+    if (boardSelf != gPuzzleBoard) gPuzzleCtx = NO;
 
     @try {
         typedef id (*IdGetter)(id, SEL);
@@ -4133,6 +3879,7 @@ static void installBoardHooks(void) {
 }
 
 %ctor {
+    configureAutoPlay();
     gLoadTime = [NSDate date];
     gOrigLayouts = [NSMutableDictionary dictionary];
     loadPrefs();

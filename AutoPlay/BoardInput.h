@@ -1,0 +1,21 @@
+#pragma once
+#import <UIKit/UIKit.h>
+#include "Tempo.h"
+
+typedef NS_ENUM(NSInteger, CHGestureResult) {
+    CHGestureStopped, CHGestureCovered, CHGestureUnconfirmed, CHGesturePromotion, CHGestureFailed
+};
+
+// Owns exactly one move's touch sequence. The position owner cancels this
+// object on any turn change, manual interaction, pause or replacement board.
+@interface CHBoardInput : NSObject
+@property(nonatomic, readonly) BOOL retried;
+@property(nonatomic, copy) BOOL (^canContinue)(void);
+@property(nonatomic, copy) void (^awaitingBoard)(void);
+@property(nonatomic, copy) void (^finished)(CHGestureResult);
+- (instancetype)initWithBoard:(UIView *)board move:(NSString *)move
+                       flipped:(BOOL)flipped input:(autoplay::Input)input;
+- (void)start;
+- (void)observeUnchanged;
+- (void)cancel;
+@end

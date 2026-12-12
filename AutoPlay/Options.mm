@@ -1,0 +1,45 @@
+#import "AutoPlayer.h"
+
+using namespace autoplay;
+
+@implementation CHAutoOptions
+- (void)load:(NSUserDefaults *)d {
+    const auto number = [d](NSString *key, double fallback, double maximum) {
+        if (![d objectForKey:key]) return fallback;
+        double v = [d doubleForKey:key];
+        return std::isfinite(v) ? std::clamp(v, 0.0, maximum) : fallback;
+    };
+    _enabled = [d boolForKey:@"ChessAssist_AutoPlay"];
+    // Keep an existing user's fixed-delay setup. New configurations start at
+    // five seconds per typical decision, with manual openings opt-in.
+    const bool legacy = [d objectForKey:@"ChessAssist_AutoPlayDelay"] != nil;
+    _pace = number(@"ChessAssist_APNatural", legacy ? 0 : 1, 1) ? Pace::Natural : Pace::Fixed;
+    _input = Input(int(number(@"ChessAssist_APInput", 0, 2)));
+    _clockSide = ClockSide(int(number(@"ChessAssist_APClock", 0, 3)));
+    _fixedDelay = number(@"ChessAssist_AutoPlayDelay", 0.2, MaxThink);
+    _typicalTime = number(@"ChessAssist_APTypical", 5, MaxThink);
+    _openingMoves = NSInteger(number(@"ChessAssist_APOpening", 0, 40));
+    _forcedOnly = [d boolForKey:@"ChessAssist_APForced"];
+    _showCountdown = number(@"ChessAssist_APCountdown", 1, 1) != 0;
+    _jitterEnabled = [d boolForKey:@"ChessAssist_AutoPlayJitterEnabled"];
+    _jitter = number(@"ChessAssist_AutoPlayJitterRange", 1, 2);
+    _alternateEnabled = [d boolForKey:@"ChessAssist_AutoPlaySecondBest"];
+    _alternatePercent = NSInteger(number(@"ChessAssist_AutoPlaySecondBestPct", 10, 50));
+}
+
+- (void)save:(NSUserDefaults *)d {
+    [d setBool:_enabled forKey:@"ChessAssist_AutoPlay"];
+    [d setBool:_pace == Pace::Natural forKey:@"ChessAssist_APNatural"];
+    [d setInteger:NSInteger(_input) forKey:@"ChessAssist_APInput"];
+    [d setInteger:NSInteger(_clockSide) forKey:@"ChessAssist_APClock"];
+    [d setDouble:_fixedDelay forKey:@"ChessAssist_AutoPlayDelay"];
+    [d setDouble:_typicalTime forKey:@"ChessAssist_APTypical"];
+    [d setInteger:_openingMoves forKey:@"ChessAssist_APOpening"];
+    [d setBool:_forcedOnly forKey:@"ChessAssist_APForced"];
+    [d setBool:_showCountdown forKey:@"ChessAssist_APCountdown"];
+    [d setBool:_jitterEnabled forKey:@"ChessAssist_AutoPlayJitterEnabled"];
+    [d setDouble:_jitter forKey:@"ChessAssist_AutoPlayJitterRange"];
+    [d setBool:_alternateEnabled forKey:@"ChessAssist_AutoPlaySecondBest"];
+    [d setInteger:_alternatePercent forKey:@"ChessAssist_AutoPlaySecondBestPct"];
+}
+@end

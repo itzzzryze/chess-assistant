@@ -1,0 +1,298 @@
+#import "Panel.h"
+
+using namespace autoplay;
+
+namespace {
+UIColor *accent() { return [UIColor colorWithRed:0.49 green:0.66 blue:0.32 alpha:1.0]; }
+UIColor *secondary() { return [UIColor colorWithWhite:1 alpha:0.67]; }
+
+UILabel *label(NSString *text, BOOL detail = NO) {
+    auto l = [UILabel new];
+    l.text = text;
+    l.numberOfLines = 0;
+    l.textColor = detail ? secondary() : UIColor.whiteColor;
+    l.font = [UIFont systemFontOfSize:detail ? 13 : 15 weight:detail ? UIFontWeightRegular : UIFontWeightMedium];
+    return l;
+}
+
+UILabel *valueLabel() {
+    auto l = label(@"");
+    l.font = [UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightSemibold];
+    l.textColor = [UIColor colorWithRed:0.68 green:0.85 blue:0.48 alpha:1];
+    return l;
+}
+
+UIStackView *row(UIView *title, UIView *control) {
+    auto line = [[UIStackView alloc] initWithArrangedSubviews:@[title, control]];
+    line.alignment = UIStackViewAlignmentCenter;
+    line.spacing = 10;
+    [title setContentHuggingPriority:249 forAxis:UILayoutConstraintAxisHorizontal];
+    [control setContentHuggingPriority:999 forAxis:UILayoutConstraintAxisHorizontal];
+    [control setContentCompressionResistancePriority:999 forAxis:UILayoutConstraintAxisHorizontal];
+    return line;
+}
+
+UIView *divider() {
+    auto line = [UIView new];
+    line.backgroundColor = [UIColor colorWithWhite:1 alpha:0.10];
+    [line.heightAnchor constraintEqualToConstant:1].active = YES;
+    return line;
+}
+
+NSString *secondsText(double seconds) {
+    if (seconds == 0) return @"No delay";
+    if (seconds == floor(seconds)) return [NSString stringWithFormat:@"%.0f s", seconds];
+    return [NSString stringWithFormat:@"%.1f s", seconds];
+}
+} // namespace
+
+@implementation CHAutoPlayPanel {
+    CHAutoPlayer *_player;
+    CHAutoOptions *_o;
+    void (^_dismiss)(void);
+    NSTimer *_timer;
+    BOOL _advanced;
+    NSInteger _openingCount;
+    UIButton *_once, *_turn;
+    UILabel *_state, *_clock, *_last, *_delayValue, *_opening, *_jitterValue, *_percent;
+}
+
+- (instancetype)initWithPlayer:(CHAutoPlayer *)player dismiss:(void (^)(void))dismiss {
+    if ((self = [super initWithFrame:CGRectZero])) {
+        self.axis = UILayoutConstraintAxisVertical;
+        self.spacing = 11;
+        self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+        _player = player;
+        _dismiss = [dismiss copy];
+        _o = player.options;
+        _openingCount = _o.openingMoves ?: 5;
+        [self buildControls];
+    }
+    return self;
+}
+
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    [_timer invalidate];
+    _timer = nil;
+    if (!self.window) return;
+    __weak CHAutoPlayPanel *panel = self;
+    _timer = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer * __unused timer) {
+        [panel refresh];
+    }];
+}
+
+- (void)dealloc { [_timer invalidate]; }
+
+- (UISwitch *)toggle:(NSString *)title on:(BOOL)on action:(SEL)action {
+    auto s = [UISwitch new];
+    s.accessibilityLabel = title;
+    s.onTintColor = accent();
+    s.on = on;
+    [s addTarget:self action:action forControlEvents:UIControlEventValueChanged];
+    return s;
+}
+
+- (void)addToggle:(NSString *)title on:(BOOL)on action:(SEL)action {
+    [self addArrangedSubview:row(label(title), [self toggle:title on:on action:action])];
+}
+
+- (void)segments:(NSArray<NSString *> *)names selected:(int)selected label:(NSString *)name action:(SEL)action {
+    auto s = [[UISegmentedControl alloc] initWithItems:names];
+    s.accessibilityLabel = name;
+    s.selectedSegmentIndex = selected;
+    s.selectedSegmentTintColor = accent();
+    s.backgroundColor = [UIColor colorWithWhite:1 alpha:0.09];
+    [s setTitleTextAttributes:@{NSForegroundColorAttributeName:[UIColor colorWithWhite:.06 alpha:1],
+        NSFontAttributeName:[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold]} forState:UIControlStateSelected];
+    [s.heightAnchor constraintGreaterThanOrEqualToConstant:36].active = YES;
+    [s addTarget:self action:action forControlEvents:UIControlEventValueChanged];
+    [self addArrangedSubview:s];
+}
+
+- (UIButton *)button:(NSString *)title action:(SEL)action {
+    auto b = [UIButton buttonWithType:UIButtonTypeSystem];
+    [b setTitle:title forState:UIControlStateNormal];
+    [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    [b setTitleColor:[UIColor colorWithWhite:1 alpha:0.43] forState:UIControlStateDisabled];
+    b.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    b.titleLabel.adjustsFontSizeToFitWidth = YES;
+    b.titleLabel.minimumScaleFactor = 0.8;
+    b.backgroundColor = [UIColor colorWithWhite:1 alpha:0.10];
+    b.layer.cornerRadius = 11;
+    NSLayoutConstraint *height = [b.heightAnchor constraintEqualToConstant:44];
+    height.priority = 999;
+    height.active = YES;
+    [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    return b;
+}
+
+- (UISlider *)slider:(NSString *)title value:(double)value max:(double)max action:(SEL)action {
+    auto slider = [UISlider new];
+    slider.minimumTrackTintColor = accent();
+    slider.accessibilityLabel = title;
+    slider.maximumValue = max;
+    slider.value = value;
+    [slider addTarget:self action:action forControlEvents:UIControlEventValueChanged];
+    return slider;
+}
+
+- (void)buildControls {
+    for (UIView *v in self.arrangedSubviews.copy) [v removeFromSuperview];
+    _turn = nil;
+    _clock = nil;
+    _opening = nil;
+    _state = label(@"", YES);
+    _last = label(@"", YES);
+    [self addToggle:@"Auto Play" on:_o.enabled action:@selector(togglePlay:)];
+    [self addArrangedSubview:_state];
+    [self addArrangedSubview:_last];
+    [self setCustomSpacing:4 afterView:_state];
+    _once = [self button:@"Play once" action:@selector(playOnce)];
+    if (!_o.enabled) {
+        [self addArrangedSubview:_once];
+        [self refresh];
+        return;
+    }
+    _turn = [self button:@"Skip this turn" action:@selector(turnAction)];
+    auto actions = [[UIStackView alloc] initWithArrangedSubviews:@[_once, _turn]];
+    actions.spacing = 8;
+    actions.distribution = UIStackViewDistributionFillEqually;
+    [self addArrangedSubview:actions];
+    [self addArrangedSubview:divider()];
+
+    [self segments:@[@"Natural", @"Fixed"] selected:_o.pace == Pace::Natural ? 0 : 1
+              label:@"Timing" action:@selector(pace:)];
+    BOOL natural = _o.pace == Pace::Natural;
+    NSString *title = natural ? @"Typical think time" : @"Move delay";
+    double seconds = natural ? _o.typicalTime : _o.fixedDelay;
+    _delayValue = valueLabel();
+    _delayValue.text = secondsText(seconds);
+    [self addArrangedSubview:row(label(title), _delayValue)];
+    UISlider *delay = [self slider:title value:sliderFromSeconds(seconds) max:1 action:@selector(delay:)];
+    delay.accessibilityValue = _delayValue.text;
+    [self addArrangedSubview:delay];
+    [self addArrangedSubview:label(natural ? @"Quick on forced replies, longer on close calls. Includes engine time."
+                                         : @"Wait this long after the engine is ready.", YES)];
+    [self addArrangedSubview:divider()];
+    [self addArrangedSubview:label(@"My clock")];
+    [self segments:@[@"Auto", @"Below", @"Above", @"Off"] selected:int(_o.clockSide)
+              label:@"Player clock location" action:@selector(clockSource:)];
+    _clock = label(@"", YES);
+    [self addArrangedSubview:_clock];
+    [self addArrangedSubview:divider()];
+
+    [self addToggle:@"Play my opening" on:_o.openingMoves > 0 action:@selector(openingOn:)];
+    if (_o.openingMoves > 0) {
+        _opening = label(@"");
+        UIStepper *step = [UIStepper new];
+        step.minimumValue = 1;
+        step.maximumValue = 40;
+        step.value = _o.openingMoves;
+        step.accessibilityLabel = @"Opening moves to play yourself";
+        [step addTarget:self action:@selector(openingCount:) forControlEvents:UIControlEventValueChanged];
+        [self addArrangedSubview:row(_opening, step)];
+    }
+
+    auto more = [self button:_advanced ? @"Fewer options" : @"More options" action:@selector(advanced)];
+    more.backgroundColor = [UIColor colorWithWhite:1 alpha:0.055];
+    [self addArrangedSubview:more];
+    if (_advanced) {
+        [self addArrangedSubview:label(@"Move gesture")];
+        [self segments:@[@"Auto", @"Tap", @"Drag"] selected:int(_o.input)
+                  label:@"Move gesture" action:@selector(gesture:)];
+        if (_o.input == Input::Automatic)
+            [self addArrangedSubview:label(@"If tapping leaves the piece in place, try one drag.", YES)];
+        [self addToggle:@"Forced moves only" on:_o.forcedOnly action:@selector(forced:)];
+        [self addToggle:@"Countdown ring" on:_o.showCountdown action:@selector(countdown:)];
+        if (!natural) {
+            [self addToggle:@"Jitter" on:_o.jitterEnabled action:@selector(jitterOn:)];
+            if (_o.jitterEnabled) {
+                _jitterValue = valueLabel();
+                _jitterValue.text = [NSString stringWithFormat:@"±%.1f s", _o.jitter];
+                [self addArrangedSubview:row(label(@"Jitter range"), _jitterValue)];
+                [self addArrangedSubview:[self slider:@"Jitter range" value:_o.jitter max:2 action:@selector(jitter:)]];
+            }
+        }
+        [self addToggle:@"Second choice" on:_o.alternateEnabled action:@selector(alternateOn:)];
+        if (_o.alternateEnabled) {
+            _percent = valueLabel();
+            _percent.text = [NSString stringWithFormat:@"%ld%%", (long)_o.alternatePercent];
+            [self addArrangedSubview:row(label(@"Chance"), _percent)];
+            [self addArrangedSubview:[self slider:@"Second choice chance" value:_o.alternatePercent max:50 action:@selector(percent:)]];
+        }
+    }
+    [self refresh];
+}
+
+- (void)refresh {
+    _state.text = _player.status;
+    _last.text = _player.lastMove;
+    _last.hidden = !_last.text.length;
+    _once.enabled = _player.canPlayOnce;
+    _once.hidden = !_o.enabled && !_once.enabled;
+    if (!_o.enabled) return;
+    _clock.text = _player.clockText;
+    _opening.text = [NSString stringWithFormat:@"I play the first %ld %@", (long)_o.openingMoves, _o.openingMoves == 1 ? @"move" : @"moves"];
+    NSString *action = _player.inOpening ? @"Take over now" : _player.skipped ? @"Resume turn" : @"Skip this turn";
+    [_turn setTitle:action forState:UIControlStateNormal];
+    _turn.enabled = _player.inOpening ? _player.canPlayOnce : _player.canSkip;
+}
+
+- (void)save { [_o save:NSUserDefaults.standardUserDefaults]; [self refresh]; }
+- (void)rebuild { [self save]; [self buildControls]; }
+- (void)togglePlay:(UISwitch *)s {
+    _o.enabled = s.on;
+    if (!s.on) _advanced = NO;
+    [self rebuild];
+    if (s.on && _analysisChanged) _analysisChanged();
+}
+- (void)playOnce {
+    if (!_player.canPlayOnce) return;
+    [_player requestOnce];
+    if (_dismiss) _dismiss();
+}
+- (void)turnAction {
+    if (_player.inOpening) [_player takeOver];
+    else [_player toggleSkip];
+    if (_dismiss) _dismiss();
+}
+- (void)advanced { _advanced = !_advanced; [self buildControls]; }
+- (void)pace:(UISegmentedControl *)s {
+    _o.pace = s.selectedSegmentIndex == 0 ? Pace::Natural : Pace::Fixed;
+    [self rebuild];
+    if (_analysisChanged) _analysisChanged();
+}
+- (void)clockSource:(UISegmentedControl *)s {
+    _o.clockSide = ClockSide(s.selectedSegmentIndex);
+    [self save];
+}
+- (void)gesture:(UISegmentedControl *)s { _o.input = Input(s.selectedSegmentIndex); [self rebuild]; }
+- (void)delay:(UISlider *)s {
+    double seconds = secondsFromSlider(s.value);
+    if (_o.pace == Pace::Natural) _o.typicalTime = seconds;
+    else _o.fixedDelay = seconds;
+    s.accessibilityValue = _delayValue.text = secondsText(seconds);
+    [_o save:NSUserDefaults.standardUserDefaults];
+}
+- (void)openingOn:(UISwitch *)s { _o.openingMoves = s.on ? _openingCount : 0; [self rebuild]; }
+- (void)openingCount:(UIStepper *)step { _o.openingMoves = _openingCount = NSInteger(step.value); [self save]; }
+- (void)forced:(UISwitch *)s { _o.forcedOnly = s.on; [self save]; }
+- (void)countdown:(UISwitch *)s { _o.showCountdown = s.on; [self save]; }
+- (void)jitterOn:(UISwitch *)s { _o.jitterEnabled = s.on; [self rebuild]; }
+- (void)alternateOn:(UISwitch *)s {
+    _o.alternateEnabled = s.on;
+    [self rebuild];
+    if (s.on && _analysisChanged) _analysisChanged();
+}
+- (void)jitter:(UISlider *)s {
+    _o.jitter = round(s.value * 10) / 10;
+    s.accessibilityValue = _jitterValue.text = [NSString stringWithFormat:@"±%.1f s", _o.jitter];
+    [_o save:NSUserDefaults.standardUserDefaults];
+}
+- (void)percent:(UISlider *)s {
+    _o.alternatePercent = lround(s.value);
+    s.accessibilityValue = _percent.text = [NSString stringWithFormat:@"%ld%%", (long)_o.alternatePercent];
+    [_o save:NSUserDefaults.standardUserDefaults];
+}
+@end

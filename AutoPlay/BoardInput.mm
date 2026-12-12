@@ -1,0 +1,229 @@
+#import "BoardInput.h"
+#include "Position.h"
+#include "../AutoPlaySequence.h"
+
+@interface CHBoardTouch : UITouch
+@property(nonatomic, strong) UIView *receiver;
+@property(nonatomic, strong) UIWindow *boardWindow;
+@property(nonatomic) CGPoint currentPoint;
+@property(nonatomic) CGPoint previousPoint;
+@property(nonatomic) NSTimeInterval eventTime;
+@property(nonatomic) UITouchPhase currentPhase;
+@end
+
+@implementation CHBoardTouch
+- (UITouchType)type { return UITouchTypeDirect; }
+- (UIView *)view { return _receiver; }
+- (UIWindow *)window { return _boardWindow; }
+- (UITouchPhase)phase { return _currentPhase; }
+- (NSTimeInterval)timestamp { return _eventTime; }
+- (NSUInteger)tapCount { return 1; }
+- (CGPoint)locationInView:(UIView *)view {
+    return view ? [view convertPoint:_currentPoint fromView:_boardWindow] : _currentPoint;
+}
+- (CGPoint)previousLocationInView:(UIView *)view {
+    return view ? [view convertPoint:_previousPoint fromView:_boardWindow] : _previousPoint;
+}
+- (CGPoint)preciseLocationInView:(UIView *)view { return [self locationInView:view]; }
+- (CGPoint)precisePreviousLocationInView:(UIView *)view { return [self previousLocationInView:view]; }
+@end
+
+@interface CHBoardEvent : UIEvent
+@property(nonatomic, strong) CHBoardTouch *contact;
+- (BOOL)sendPhase:(UITouchPhase)phase at:(CGPoint)point;
+@end
+
+@implementation CHBoardEvent
+- (UIEventType)type { return UIEventTypeTouches; }
+- (NSTimeInterval)timestamp { return _contact.timestamp; }
+- (NSSet<UITouch *> *)allTouches { return [NSSet setWithObject:_contact]; }
+- (NSSet<UITouch *> *)touchesForView:(UIView *)view { return view == _contact.view ? self.allTouches : nil; }
+- (NSSet<UITouch *> *)touchesForWindow:(UIWindow *)window { return window == _contact.window ? self.allTouches : nil; }
+- (BOOL)sendPhase:(UITouchPhase)phase at:(CGPoint)point {
+    _contact.previousPoint = phase == UITouchPhaseBegan ? point : _contact.currentPoint;
+    _contact.currentPoint = point;
+    _contact.currentPhase = phase;
+    _contact.eventTime = NSProcessInfo.processInfo.systemUptime;
+    UIView *target = _contact.receiver;
+    @try {
+        switch (phase) {
+            case UITouchPhaseBegan: [target touchesBegan:self.allTouches withEvent:self]; break;
+            case UITouchPhaseMoved: [target touchesMoved:self.allTouches withEvent:self]; break;
+            case UITouchPhaseEnded: [target touchesEnded:self.allTouches withEvent:self]; break;
+            case UITouchPhaseCancelled: [target touchesCancelled:self.allTouches withEvent:self]; break;
+            default: return NO;
+        }
+        return YES;
+    } @catch (NSException *exception) {
+        NSLog(@"Auto Play touch failed (%@)", exception.name);
+        return NO;
+    }
+}
+@end
+
+using AutoStep = AutoPlaySequence::Step;
+
+@implementation CHBoardInput {
+    AutoPlaySequence _sequence;
+    __weak UIView *_board;
+    __weak UIWindow *_window;
+    CGRect _frame;
+    int _from, _to;
+    BOOL _flipped;
+    NSString *_promotion;
+    BOOL _ended;
+    double _verifyAfter;
+    CHBoardEvent *_contact;
+}
+
+- (instancetype)initWithBoard:(UIView *)board move:(NSString *)move
+                       flipped:(BOOL)flipped input:(autoplay::Input)input {
+    if ((self = [super init])) {
+        if (!board.window || !move.length || !autoplay::validMove(move.UTF8String)) return nil;
+        auto uci = move.UTF8String;
+        _from = autoplay::square(uci[0], uci[1]);
+        _to = autoplay::square(uci[2], uci[3]);
+        _flipped = flipped;
+        _sequence = AutoPlaySequence(input);
+        _board = board;
+        _window = board.window;
+        _frame = [board convertRect:board.bounds toView:_window];
+        if (move.length == 5) {
+            _promotion = @{@"q":@"queen", @"r":@"rook", @"b":@"bishop", @"n":@"knight"}[[move substringFromIndex:4]];
+        }
+    }
+    return self;
+}
+
+- (void)observeUnchanged {
+    if (_sequence.step == AutoStep::Verify && NSProcessInfo.processInfo.systemUptime >= _verifyAfter)
+        _sequence.observePosition(true);
+}
+
+- (void)cancel {
+    _ended = YES;
+    CHBoardEvent *event = _contact;
+    _contact = nil;
+    if (event) [event sendPhase:UITouchPhaseCancelled at:event.contact.currentPoint];
+}
+
+- (void)stop:(CHGestureResult)reason {
+    if (_ended) return;
+    [self cancel];
+    if (_finished) _finished(reason);
+}
+
+- (BOOL)ready {
+    UIView *board = _board;
+    if (_ended || !board.window || board.window != _window || !_canContinue || !_canContinue()) return NO;
+    CGRect now = [board convertRect:board.bounds toView:_window];
+    return CGRectEqualToRect(_frame, now);
+}
+
+- (CGPoint)point:(int)square {
+    UIView *board = _board;
+    CGRect b = board.bounds;
+    int file = square % 8, rank = square / 8;
+    CGFloat x = CGRectGetMinX(b) + ((_flipped ? 7 - file : file) + 0.5) * CGRectGetWidth(b) / 8;
+    CGFloat y = CGRectGetMinY(b) + ((_flipped ? rank : 7 - rank) + 0.5) * CGRectGetHeight(b) / 8;
+    return [board convertPoint:CGPointMake(x, y) toView:_window];
+}
+
+// Never guess a row on the board. Only choose an unambiguous labeled control
+// belonging to a promotion UI. Otherwise the player can pick the piece.
+- (UIControl *)promotionControl {
+    NSMutableArray *stack = [NSMutableArray arrayWithObject:_window];
+    UIControl *choice = nil;
+    int visited = 0;
+    while (stack.count && ++visited <= 1000) {
+        UIView *v = stack.lastObject;
+        [stack removeLastObject];
+        if (v.hidden || v.alpha < 0.05 || !v.userInteractionEnabled) continue;
+        [stack addObjectsFromArray:v.subviews];
+        if (![v isKindOfClass:UIControl.class] || !((UIControl *)v).enabled) continue;
+        NSString *label = [NSString stringWithFormat:@"%@ %@", v.accessibilityLabel ?: @"",
+                                                   v.accessibilityIdentifier ?: @""];
+        if (![label localizedCaseInsensitiveContainsString:_promotion]) continue;
+        BOOL promotion = [label localizedCaseInsensitiveContainsString:@"promot"];
+        for (UIView *parent = v; parent && !promotion; parent = parent.superview) {
+            promotion = [NSStringFromClass(parent.class) localizedCaseInsensitiveContainsString:@"promot"] ||
+                        [parent.accessibilityIdentifier localizedCaseInsensitiveContainsString:@"promot"];
+        }
+        if (!promotion) continue;
+        CGPoint center = [v convertPoint:CGPointMake(CGRectGetMidX(v.bounds), CGRectGetMidY(v.bounds)) toView:_window];
+        if (![[_window hitTest:center withEvent:nil] isDescendantOfView:v]) continue;
+        if (choice) return nil;
+        choice = (UIControl *)v;
+    }
+    return choice;
+}
+
+- (void)start {
+    [self performStep];
+}
+
+- (void)performStep {
+    if (![self ready]) { [self stop:CHGestureStopped]; return; }
+    if (_sequence.step == AutoStep::Verify) {
+        _sequence.verificationExpired();
+        if (_sequence.step == AutoStep::Stop) { [self stop:CHGestureUnconfirmed]; return; }
+        _retried = YES;
+    }
+    if (_sequence.step == AutoStep::Promote) {
+        UIControl *control = [self promotionControl];
+        if (!control) { [self stop:CHGesturePromotion]; return; }
+        [control sendActionsForControlEvents:UIControlEventTouchUpInside];
+        if (!_ended) [self gestureEnded];
+        return;
+    }
+
+    CGPoint point = [self point:_sequence.step == AutoStep::Place ? _to : _from];
+    UIView *target = [_window hitTest:point withEvent:nil];
+    if (!target || ![target isDescendantOfView:_board]) { [self stop:CHGestureCovered]; return; }
+    CHBoardEvent *event = [CHBoardEvent new];
+    event.contact = [CHBoardTouch new];
+    event.contact.receiver = target;
+    event.contact.boardWindow = _window;
+    _contact = event;
+    if (![event sendPhase:UITouchPhaseBegan at:point]) { [self stop:CHGestureFailed]; return; }
+    if (!_ended) [self continueContact:_sequence.step == AutoStep::Drag ? 8 : 0];
+}
+
+- (void)continueContact:(int)remaining {
+    int delay = _sequence.step == AutoStep::Drag ? (remaining == 8 ? 35 : 18) : 50;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delay * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        CHBoardEvent *event = _contact;
+        if (!event || ![self ready] || event.contact.receiver.window != _window) {
+            [self stop:CHGestureStopped];
+            return;
+        }
+        CGPoint point = event.contact.currentPoint;
+        if (remaining > 0) {
+            CGPoint end = [self point:_to];
+            point.x += (end.x - point.x) / remaining;
+            point.y += (end.y - point.y) / remaining;
+            if (![event sendPhase:UITouchPhaseMoved at:point]) { [self stop:CHGestureFailed]; return; }
+            if (!_ended) [self continueContact:remaining - 1];
+            return;
+        }
+        _contact = nil; // touchesEnded may synchronously advance the position.
+        if (![event sendPhase:UITouchPhaseEnded at:point]) { [self stop:CHGestureFailed]; return; }
+        if (!_ended) [self gestureEnded];
+    });
+}
+
+- (void)gestureEnded {
+    _sequence.gestureEnded(_promotion != nil);
+    int delay = 150;
+    if (_sequence.step == AutoStep::Promote) delay = 320;
+    if (_sequence.step == AutoStep::Verify) {
+        // Ignore an animation's first frame and allow two 500 ms board polls.
+        _verifyAfter = NSProcessInfo.processInfo.systemUptime + 0.1;
+        if (_awaitingBoard) _awaitingBoard();
+        delay = 1150;
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delay * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        [self performStep];
+    });
+}
+@end

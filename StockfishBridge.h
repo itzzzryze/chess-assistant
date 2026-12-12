@@ -18,7 +18,7 @@ namespace chess {
 bool validPosition(const char *fen);
 int legalMoves(const char *fen, char *out, int maxMoves);
 bool inspectMove(const char *fen, const char *uci, autoplay::Decision& info, std::string& after);
-std::string nextPosition(const char *previous, const char *placement);
+std::string nextPosition(const char *previous, const char *placement, bool allowReply = false);
 
 struct Lines {
     std::array<EngineLine, 8> lines{};

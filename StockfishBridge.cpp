@@ -179,16 +179,40 @@ bool inspectMove(const char *fen, const char *uci, autoplay::Decision& d, std::s
     return false;
 }
 
-std::string nextPosition(const char *previous, const char *placement) {
+std::string nextPosition(const char *previous, const char *placement, bool allowReply) {
     if (!placement) return {};
     Position pos;
-    StateInfo state, next;
+    StateInfo state, first, second;
     if (!load(pos, state, previous)) return {};
-    for (auto move : MoveList<LEGAL>(pos)) {
-        pos.do_move(move, next);
-        auto fen = pos.fen();
-        if (fen.compare(0, fen.find(' '), placement) == 0) return fen;
+    autoplay::Board target;
+    if (!autoplay::readBoard(std::string(placement) + " w - - 0 1", target)) return {};
+    // Comparing pieces directly is considerably cheaper than formatting a FEN
+    // for every reply when a fast bot moved between successive UI samples.
+    const auto matches = [&] {
+        constexpr char pieces[] = " PNBRQK  pnbrqk";
+        if (target.pieces != pos.count<ALL_PIECES>()) return false;
+        for (int i = 0; i < 64; ++i) {
+            Piece p = pos.piece_on(Square(i));
+            if ((p == NO_PIECE ? 0 : pieces[int(p)]) != target.squares[i]) return false;
+        }
+        return true;
+    };
+    const MoveList<LEGAL> moves(pos);
+    for (auto move : moves) {
+        pos.do_move(move, first);
+        if (matches()) return pos.fen();
         pos.undo_move(move);
+    }
+    if (allowReply) {
+        for (auto move : moves) {
+            pos.do_move(move, first);
+            for (auto reply : MoveList<LEGAL>(pos)) {
+                pos.do_move(reply, second);
+                if (matches()) return pos.fen();
+                pos.undo_move(reply);
+            }
+            pos.undo_move(move);
+        }
     }
     return {};
 }

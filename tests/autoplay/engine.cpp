@@ -27,6 +27,8 @@ int main() {
     CHECK(d.pieces == 32 && d.legal == 20 && !d.inCheck && !d.capture);
     auto placement = after.substr(0, after.find(' '));
     CHECK(nextPosition(start.c_str(), placement.c_str()) == after);
+    CHECK(nextPosition(start.c_str(), "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR", true) ==
+          "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2");
     CHECK(nextPosition(start.c_str(), "8/8/8/8/8/8/8/8").empty());
     CHECK(inspectMove("4k3/8/8/8/8/8/8/R3K2R w KQ - 0 1", "e1g1", d, after));
     CHECK(d.castle && after.find("R4RK1 b - - 1 1") != std::string::npos);
