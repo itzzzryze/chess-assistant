@@ -12,6 +12,10 @@ static NSString *const e4 = @"rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQ
 static NSString *const e5 = @"rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq e6 0 2";
 static NSString *const promotion = @"4k3/6P1/8/8/8/8/8/4K3 w - - 0 32";
 static NSString *const promoted = @"4k1N1/8/8/8/8/8/8/4K3 b - - 0 32";
+static NSString *const blackPawn = @"5k2/8/8/8/8/8/pK6/8 b - - 0 32";
+static NSString *blackPromotion(NSInteger piece) {
+    return [NSString stringWithFormat:@"5k2/8/8/8/8/8/1K6/%@7 w - - 0 33", [@"qrbn" substringWithRange:NSMakeRange(piece, 1)]];
+}
 static NSString *const forced = @"k7/8/8/r7/r6K/r7/4P3/8 w - - 0 9";
 static NSString *const escaped = @"k7/8/8/r7/r3P2K/r7/8/8 b - - 0 9";
 
@@ -50,6 +54,9 @@ bool chess::inspectMove(const char *fen, const char *move, Decision& d, std::str
     else if (std::string(move) == "g7g8n" && !board.turn) {
         after = promoted.UTF8String;
         d.promotion = true;
+    } else if (std::string(move).substr(0, 4) == "a2a1" && board.turn) {
+        after = blackPromotion(std::string("qrbn").find(move[4])).UTF8String;
+        d.promotion = true;
     } else return false;
     return true;
 }
@@ -71,8 +78,12 @@ enum Scenario {
     Takeback, Syncing, LateClock, MissingClock, BypassMissingClock, OffWithoutClock,
     EstimatedClock, ManualDuringClockWait, CoveredDestination, CoveredDrag, CoveredPlace,
     HeldForTurn, ReleasedBeforeTurn, ExternalAtSelection, LateDuringRetry,
-    DetachedSource, DetachedDestination, DetachedUnverified, LatePromotion, Total
+    DetachedSource, DetachedDestination, DetachedUnverified, LatePromotion,
+    GridQueen, GridRook, GridBishop, GridKnight, GermanQueen, IncompleteGrid,
+    PixelShift, TemporaryLayout, MovedBoard, Total
 };
+
+static bool gridTest(Scenario s) { return s >= GridQueen && s <= IncompleteGrid; }
 
 // Some boards replace the tapped piece view while rendering its highlight.
 @interface TransientSquare : UIView
@@ -118,10 +129,28 @@ enum Scenario {
     [_player observe:fen board:self player:_playerColor flipped:_flipped fresh:YES];
 }
 - (void)choose:(UIButton *)button {
+    if (gridTest(_test)) {
+        CHECK(_test != IncompleteGrid && button.tag == (_test == GermanQueen ? 0 : _test - GridQueen));
+        [self observe:blackPromotion(button.tag)];
+        return;
+    }
     CHECK([button.accessibilityLabel isEqual:@"Promote to Knight"]);
     [self observe:promoted];
 }
 - (void)showPromotion {
+    if (gridTest(_test)) {
+        UIView *picker = [[UIView alloc] initWithFrame:CGRectMake(110, 110, 100, 100)];
+        for (int i = 0; i < (_test == IncompleteGrid ? 3 : 4); ++i) {
+            UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+            b.frame = CGRectMake(i % 2 * 50, i / 2 * 50, 50, 50);
+            b.tag = _test == GermanQueen ? 3 - i : i;
+            if (_test == GermanQueen) b.accessibilityLabel = @[@"Dame", @"Turm", @"Läufer", @"Springer"][b.tag];
+            [b addTarget:self action:@selector(choose:) forControlEvents:UIControlEventTouchUpInside];
+            [picker addSubview:b];
+        }
+        [self addSubview:picker];
+        return;
+    }
     for (int i = 0; i < 2; ++i) {
         UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
         b.frame = CGRectMake(235, 4 + 50 * i, 80, 40);
@@ -131,6 +160,7 @@ enum Scenario {
     }
 }
 - (CGPoint)expected:(BOOL)destination {
+    if (gridTest(_test)) return CGPointMake(300, destination ? 20 : 60);
     if (_test == Promote || _test == UnclearPromotion || _test == LatePromotion)
         return CGPointMake(260, destination ? 20 : 60);
     return CGPointMake(_flipped ? 140 : 180, destination ? 180 : 260);
@@ -170,6 +200,12 @@ enum Scenario {
     ++_releases;
     _lastRelease = NSProcessInfo.processInfo.systemUptime;
     if (_releases == 1 && !_moves) {
+        if (_test == PixelShift) self.frame = CGRectOffset(self.frame, 0, 1);
+        if (_test == TemporaryLayout || _test == MovedBoard) {
+            CGRect original = self.frame;
+            self.frame = CGRectOffset(original, 0, 15);
+            if (_test == TemporaryLayout) later(270, ^{ self.frame = original; });
+        }
         if (_test == ExternalAtSelection) [self observe:e4];
         if (_test == Pause) [_player resignActive];
         if (_test == Rotate) { self.flipped = !self.flipped; [self observe:self.position]; }
@@ -178,7 +214,7 @@ enum Scenario {
     }
     CHECK(CGPointEqualToPoint([touch locationInView:self], [self expected:YES]));
     if (_test == NoEvidence || _test == UnclearPromotion) return;
-    if (_test == Promote) { [self showPromotion]; return; }
+    if (_test == Promote || gridTest(_test)) { [self showPromotion]; return; }
     if (_test == LatePromotion) { later(560, ^{ [self showPromotion]; }); return; }
     if (_test == FastReply) { [self observe:e5]; return; }
     if (_test == Forced) { [self observe:escaped]; return; }
@@ -465,7 +501,7 @@ static void checkLabels(UIView *v, CGFloat width) {
     delay.value = sliderFromSeconds(7);
     [delay sendActionsForControlEvents:UIControlEventValueChanged];
     CHECK(player.options.typicalTime == 7);
-    CHECK([preview.text containsString:@"2.7 s"] && [preview.text containsString:@"15 s"]);
+    CHECK([preview.text containsString:@"1.3 s"] && [preview.text containsString:@"15 s"]);
     auto restored = [CHAutoOptions new];
     [restored load:NSUserDefaults.standardUserDefaults];
     CHECK(restored.openingMoves == 5 && restored.typicalTime == 7 && restored.pace == Pace::Natural);
@@ -605,7 +641,7 @@ static void checkLabels(UIView *v, CGFloat width) {
     board.contacts = [NSMutableArray array];
     board.test = test;
     board.player = player;
-    board.playerColor = board.flipped = test == Stuck || test == BlackOpening ||
+    board.playerColor = board.flipped = gridTest(test) || test == Stuck || test == BlackOpening ||
         test == HeldForTurn || test == ReleasedBeforeTurn;
     [self.window.rootViewController.view addSubview:board];
     __weak TestBoard *weakBoard = board;
@@ -629,6 +665,7 @@ static void checkLabels(UIView *v, CGFloat width) {
     };
     NSString *position = board.playerColor || test == WrongTurn ? e4 : start;
     if (test == Promote || test == UnclearPromotion || test == LatePromotion) position = promotion;
+    if (gridTest(test)) position = blackPawn;
     if (test == Forced) position = forced;
     if (test == Takeback) {
         [board observe:@"rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2"];
@@ -659,6 +696,7 @@ static void checkLabels(UIView *v, CGFloat width) {
 
     NSString *candidate = board.playerColor ? @"e7e5" : @"e2e4";
     if (test == Promote || test == UnclearPromotion || test == LatePromotion) candidate = @"g7g8n";
+    if (gridTest(test)) candidate = @[@"a2a1q", @"a2a1r", @"a2a1b", @"a2a1n"][test > GridKnight ? 0 : test - GridQueen];
     if (test == Illegal) candidate = @"e2e6";
     if (test == Takeback) candidate = @"g1f3";
     UIView *cover = (test == Covered || test == CoveredAfterSelection)
@@ -730,7 +768,8 @@ static void checkLabels(UIView *v, CGFloat width) {
         [player offer:candidate alternative:nil fen:board.position board:board choices:Choices{}];
     }
     int delay = 800;
-    if (square || test == LatePromotion || test == UnclearPromotion) delay = 2200;
+    if (square || test == LatePromotion || test == UnclearPromotion || test == IncompleteGrid) delay = 2400;
+    if (test == MovedBoard || test == TemporaryLayout) delay = 1200;
     if (test == Delayed || test == ConfirmBeforeRetry || test == TapOnly || test == NoEvidence ||
         test == BusyRetry || test == LateDuringRetry) delay = 2200;
     if (test == Unsettled) delay = 1600;
@@ -776,10 +815,10 @@ static void checkLabels(UIView *v, CGFloat width) {
                 CHECK(parts.count >= 3 && fabs(parts[1].doubleValue - (board.lastRelease - board.turnStarted)) < .18);
                 break;
             }
-            case TapOnly: case NoEvidence: case UnclearPromotion: case BusyRetry:
+            case TapOnly: case NoEvidence: case UnclearPromotion: case IncompleteGrid: case BusyRetry:
                 CHECK(board.releases == 2 && !board.moves && player.skipped && !player.lastMove);
                 break;
-            case Pause: case Rotate: case CoveredAfterSelection: case CorrectedDuringTouch: case ClockDuringTouch:
+            case Pause: case Rotate: case CoveredAfterSelection: case CorrectedDuringTouch: case ClockDuringTouch: case MovedBoard:
                 CHECK(board.releases == 1 && player.skipped);
                 break;
             case CancelTouch:

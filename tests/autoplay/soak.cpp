@@ -84,6 +84,7 @@ int main(int argc, char **argv) {
             int n = chess::legalMoves(fen.c_str(), moves, 256);
             if (!n) break;
             Decision d;
+            d.startingClock = initial;
             d.pieces = b.pieces;
             d.moveNumber = b.moveNumber;
             std::string choice, after;
@@ -118,9 +119,9 @@ int main(int argc, char **argv) {
                 d.recapture = d.capture && square(choice[2], choice[3]) == game.lastCapture;
                 auto level = difficulty(d);
                 double u = draw(), v = draw();
-                double raw = thinkTime(timing, level, u, v);
                 Deadline deadline;
-                deadline.plan(0, latency, timing, level, u, v);
+                deadline.plan(0, latency, timing, level, u, v, d, std::max(0., clock - latency), hurry, draw());
+                double raw = deadline.due;
                 double before = clock;
                 deadline.constrain(0, latency, std::max(0., clock - latency), d, level, hurry);
                 double wait = deadline.wait(latency);

@@ -9,7 +9,7 @@ TWEAK_NAME = Chess
 
 Chess_FILES      = Tweak.xm GameReview.mm engine.mm StockfishBridge.cpp maia.mm
 Chess_FILES      += AutoPlay/AutoPlayer.mm AutoPlay/BoardInput.mm AutoPlay/Options.mm AutoPlay/Panel.mm AutoPlay/PlayerClock.mm
-Chess_FILES      += AutoPlay/NewGameQueue.mm
+Chess_FILES      += AutoPlay/NewGameQueue.mm AutoPlay/PromotionPicker.mm
 Chess_FRAMEWORKS = UIKit Foundation QuartzCore CoreML JavaScriptCore SafariServices
 Chess_LIBRARIES  = substrate
 Chess_CFLAGS     = -fobjc-arc -Wno-deprecated-declarations -Isf/src -std=c++17

@@ -43,7 +43,7 @@ NSString *durationText(double seconds) {
     CHPlayerClock *_reader;
     TurnClock _clock;
     ClockGains _gains;
-    double _beforeGesture;
+    double _beforeGesture, _startingClock;
     ClockSide _lastSource;
     NSString *_primary, *_alternative;
     Choices _choices;
@@ -100,9 +100,12 @@ NSString *durationText(double seconds) {
         _lastSource = _options.clockSide;
         _clock = {};
         _gains = {};
+        _startingClock = NoClock;
     }
     if (_options.clockSide == ClockSide::Off) return NoClock;
-    return _clock.update(now(), [self clockValue]);
+    double remaining = _clock.update(now(), [self clockValue]);
+    if (_startingClock <= 0 && _clock.visible && remaining > 0) _startingClock = remaining;
+    return remaining;
 }
 
 - (Timing)timing {
@@ -114,8 +117,10 @@ NSString *durationText(double seconds) {
     Decision d;
     d.moveNumber = _game.completed + 1;
     if (_game.board.pieces) d.pieces = _game.board.pieces;
-    if (_options.pace == Pace::Natural && _lastSource == _options.clockSide)
+    if (_options.pace == Pace::Natural && _lastSource == _options.clockSide) {
         d.observedGain = _gains.amount();
+        d.startingClock = _startingClock;
+    }
     return d;
 }
 
@@ -137,16 +142,19 @@ NSString *durationText(double seconds) {
     // Use the center of the timing distribution without drawing a move or
     // changing the scheduled deadline as the player drags the slider.
     const auto d = [self turnInfo];
-    auto estimate = [&](Difficulty level) {
+    auto estimate = [&](Difficulty level, double roll = 1.) {
         Deadline preview;
-        preview.plan(0, 0, t, level, .5, .5);
+        preview.plan(0, 0, t, level, .5, .5, d, remaining, int(_options.hurrySeconds), roll);
         preview.constrain(0, 0, remaining, d, level, int(_options.hurrySeconds));
         return durationText(preview.wait(0));
     };
     if (_options.forcedOnly)
         return [NSString stringWithFormat:@"Only legal reply · about %@ including analysis.", estimate(Difficulty::Forced)];
-    return [NSString stringWithFormat:@"Routine %@  ·  Critical %@\nEstimates include engine time.",
-            estimate(Difficulty::Routine), estimate(Difficulty::Critical)];
+    NSString *critical = estimate(Difficulty::Critical);
+    NSString *extended = estimate(Difficulty::Critical, 0);
+    NSString *detail = [critical isEqual:extended] ? @"Estimates include engine time." :
+        [NSString stringWithFormat:@"Occasional longer think ≈ %@ incl. analysis", extended];
+    return [NSString stringWithFormat:@"Routine %@  ·  Critical %@\n%@", estimate(Difficulty::Routine), critical, detail];
 }
 
 - (int)searchLimitMs {
@@ -214,6 +222,7 @@ NSString *durationText(double seconds) {
     _clock = {};
     _gains = {};
     _beforeGesture = NoClock;
+    _startingClock = NoClock;
     _early = NO;
     _prefersDrag = NO;
     _fen = _stopReason = _lastMove = nil;
@@ -248,7 +257,8 @@ NSString *durationText(double seconds) {
         }
     }
     [_heldTouches removeAllObjects];
-    if (!_options.enabled || self.inOpening) return;
+    if (!_options.enabled) return;
+    if (self.inOpening) { [self remaining]; return; }
     if (takeback) { [self hold:@"Takeback · your turn"]; return; }
     if (held) { [self hold:@"You took over this turn"]; return; }
     // Sample before either engine starts. Maia can be loading just
@@ -271,6 +281,7 @@ NSString *durationText(double seconds) {
     if (orientationChanged || takeback || b.initial()) _gains = {};
     if (_game.observe(b, int(player))) {
         if (b.initial()) {
+            _startingClock = NoClock;
             _early = NO;
             _prefersDrag = NO;
             _lastMove = nil;
@@ -283,6 +294,7 @@ NSString *durationText(double seconds) {
                 if (_decision.choices.onlyDefense) reason = @"Tough defense";
                 else if (_decision.riskyExchange) reason = @"Material at risk";
             }
+            if (_deadline.extraFraction > 0) reason = [reason stringByAppendingString:@" · Long think"];
             _lastMove = [NSString stringWithFormat:@"%@ · %.1f s · %@%@%@", _planned, _input.deliveredAt - _turnStart,
                          reason, _deadline.limited ? @" · Clock limited" : @"",
                          _input.retried ? @" · Drag retry" : @""];
@@ -425,7 +437,8 @@ NSString *durationText(double seconds) {
     Timing t = [self timing];
     const double ready = now();
     if (_once) _deadline.start(_turnStart, ready, t.pace, 0);
-    else _deadline.plan(_turnStart, ready, t, _level, quantile(), quantile());
+    else _deadline.plan(_turnStart, ready, t, _level, quantile(), quantile(),
+                        d, [self remaining], int(_options.hurrySeconds), quantile());
     _countdownStart = ready;
     _waitForStableBoard = 0;
     _waiting = YES;

@@ -234,11 +234,50 @@ static void testPacing() {
     }
     Timing slow{Pace::Natural, 120, 0};
     Deadline quick, patient;
-    quick.plan(0, 0, slow, Difficulty::Complex, .05, .02);
-    patient.plan(0, 0, slow, Difficulty::Complex, .95, .98);
+    quick.plan(0, 0, slow, Difficulty::Complex, .05, .02, basic, 60, 5, 1);
+    patient.plan(0, 0, slow, Difficulty::Complex, .95, .98, basic, 60, 5, 1);
     quick.constrain(0, 0, 60, basic, Difficulty::Complex);
     patient.constrain(0, 0, 60, basic, Difficulty::Complex);
     assert(quick.limited && patient.limited && quick.due * 1.7 < patient.due);
+}
+
+static void testLongThinks() {
+    Decision d;
+    d.moveNumber = 24;
+    d.startingClock = 180;
+    d.observedGain = 2;
+    d.choices = {.92, 3, false};
+    constexpr int hurry = 5;
+    auto chance = [&](double remaining, Difficulty level) { return longChance(remaining, d, level, hurry); };
+    auto plan = [&](double remaining, Difficulty level, double roll, Timing t = {}) {
+        Deadline deadline;
+        deadline.plan(0, .1, t, level, .5, .5, d, remaining, hurry, roll);
+        deadline.constrain(0, .1, remaining, d, level, hurry);
+        return deadline;
+    };
+    for (auto level : {Difficulty::Forced, Difficulty::Routine}) {
+        assert(chance(120, level) == 0 && plan(120, level, 0).due < 1.);
+    }
+    const auto hard = Difficulty::Critical;
+    const auto normal = Difficulty::Normal;
+    assert(chance(120, normal) >= .05 && chance(120, normal) < chance(120, Difficulty::Complex));
+    assert(chance(120, Difficulty::Complex) < chance(120, hard) && chance(120, hard) <= .20);
+    assert(!chance(NoClock, hard) && !chance(12, hard));
+    assert(plan(120, hard, 0, {Pace::Fixed, 4, 0}).due == 4.1);
+    assert(!plan(120, hard, 0, {Pace::Natural, 0, 0}).due);
+    auto extended = plan(120, hard, .01);
+    assert(extended.due > 12 && extended.due > plan(120, hard, .99).due);
+    extended.constrain(0, 1, 4, d, hard, hurry);
+    assert(!extended.wait(1));
+    d.startingClock = 600;
+    assert(plan(120, hard, .01).due < 10 && chance(120, hard) < .15);
+    assert(plan(420, hard, .01).due > 20);
+    d.startingClock = 60;
+    const double withGain = chance(37, hard);
+    d.observedGain = 0;
+    assert(chance(37, hard) < withGain);
+    d.moveNumber = 5;
+    assert(chance(55, normal) == 0);
 }
 
 // Replay quantized clock readings, stalled views, missing labels and both
@@ -261,7 +300,8 @@ static void testClockReplays() {
         if (i % 4) clock.update(turn, std::floor(actual));
         actual = std::max(0., actual - (ready - turn));
         Deadline deadline;
-        deadline.plan(turn, ready, t, level, draw(), draw());
+        d.startingClock = actual + 180 * draw();
+        deadline.plan(turn, ready, t, level, draw(), draw(), d, actual, hurry, draw());
         double previous = deadline.due;
         for (int step = 0; step < 32; ++step) {
             double elapsed = step ? .05 + draw() * .45 : 0;
@@ -351,6 +391,7 @@ int main() {
     testClocks();
     testIncrements();
     testPacing();
+    testLongThinks();
     testClockReplays();
     testOpening();
     std::puts("Auto Play clock, pacing, delay, validation and opening tests passed");

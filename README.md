@@ -16,7 +16,7 @@ To choose the opening yourself, open **♟ → Auto Play**, turn it on, choose *
 - **Natural** uses **Typical think time** as a guide. Forced replies and straightforward recaptures are quick. Close choices, risky sacrifices and tough defenses can earn a longer think. Stockfish compares the top evaluations and tracks changes to its preferred move. Maia considers how spread out its move probabilities are. Search time counts toward the pause.
 - **Fixed** waits after the suggestion is ready. Optional jitter is under **More options**. An upgrade keeps the old fixed delay. Select Natural to try the new timing.
 - Both controls go from **0 to 120 seconds**. Use the slider for large changes and **− / +** for an exact value. Zero skips the added delay. Engine work and the gesture still take time.
-- As you move the slider, the caption under **Natural** estimates routine and critical think times using the selected clock. Each move still gets its own timing.
+- As you move the slider, **Natural** previews routine and critical think times, including engine time. When the clock allows, it also shows an example of a longer think. Obvious replies skip this extra pause.
 
 ### Your clock
 
@@ -25,6 +25,8 @@ To choose the opening yourself, open **♟ → Auto Play**, turn it on, choose *
 Both modes shorten waits as time runs down. Stockfish can finish a search early when the clock drops. **More options → Skip delays at or below** lets you choose 5, 10, 15 or 30 seconds. A zero reading stops the move. If the timer disappears, the last reading counts down for that turn only. Without a reading, Auto Play uses the chosen pace. Enable **Require a clock** to wait for a reading each turn instead.
 
 On increment clocks, **Natural** can use a portion of the time gained after each move. Look for **Increment** beside the clock after three consistent gains on confirmed moves. If the gains stop, Auto Play goes back to budgeting from the remaining time alone. A clock correction can shorten a pending wait but never extend it.
+
+**Natural** compares the current clock with the first reading it saw in this game. That first reading is an estimate of the starting time if you joined midgame. It also accounts for the game phase, estimated increment and your low-time setting. With enough time, eligible decisions have a 5–20% chance of a longer think, weighted toward close evaluations and changes in the engine's first choice. The chance is drawn once per decision. Missing or tight clocks disable the extra pause.
 
 ### Auto new game
 
@@ -38,7 +40,7 @@ The assistant must be active in the foreground. It recognizes English and German
 - Opening settings pauses pending input. Long-press **♟** to pause the entire assistant. An interruption, a takeback to your turn or a move the app cannot confirm can leave the turn with you.
 - **More options** includes a countdown ring, **Forced moves only** and **Second choice**. The last confirmed move shows its elapsed time and difficulty.
 - **Move gesture → Auto** tries two taps. If the same position is observed again after delivery, it can retry once with a drag. A confirmed retry makes drag the preference for that game. Choose **Drag** directly if your board only selects the piece. **Tap** disables retries.
-- If the board opens midgame without move history, the assistant may need one legal move to confirm the turn. For promotion, pick the requested piece yourself if the app cannot identify a unique control.
+- If the board opens midgame without move history, the assistant may need one legal move to confirm the turn. For promotion, Auto Play follows the engine's choice, including underpromotions. It recognizes labeled buttons and the centered four-piece picker. If the picker is incomplete or covered, the assistant leaves the choice to you.
 
 ## Opponent predictions
 

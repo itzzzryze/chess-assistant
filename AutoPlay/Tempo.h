@@ -48,6 +48,7 @@ struct Decision {
     int pieces = 32;
     Choices choices;
     double observedGain = 0;
+    double startingClock = NoClock;
     bool inCheck = false;
     bool givesCheck = false;
     bool capture = false;
@@ -71,7 +72,9 @@ inline double maiaAmbiguity(double first, double second) {
 
 inline Difficulty difficulty(const Decision& d) {
     if (d.legal == 1) return Difficulty::Forced;
-    if (d.mateInOne || (d.recapture && !d.riskyExchange) || (d.castle && !d.inCheck))
+    if (d.mateInOne || (d.recapture && !d.riskyExchange) || (d.castle && !d.inCheck) ||
+        (!d.riskyExchange && !d.choices.onlyDefense && d.choices.changes == 0 &&
+         d.choices.ambiguity < .045 && !d.inCheck))
         return Difficulty::Routine;
     double score = 0.46 * std::clamp(d.choices.ambiguity, 0.0, 1.0);
     score += 0.20 * std::clamp((d.legal - 5) / 30.0, 0.0, 1.0);
@@ -97,9 +100,8 @@ struct Timing {
     double jitter = 0;
 };
 
-// Draw once per decision. Resampling on every clock tick would keep moving the
-// goalposts. The two quantiles give mostly ordinary pauses and occasional long
-// thinks, with less spread for forced replies.
+// The two quantiles vary the ordinary pause. Deadline::plan draws the
+// occasional longer pause separately, once per decision.
 inline double thinkTime(const Timing& t, Difficulty level, double u, double v) {
     const double seconds = std::clamp(t.seconds, 0.0, MaxThink);
     if (seconds == 0) return 0;
@@ -108,16 +110,16 @@ inline double thinkTime(const Timing& t, Difficulty level, double u, double v) {
     if (t.pace == Pace::Fixed)
         return std::clamp(seconds + (2 * u - 1) * std::clamp(t.jitter, 0.0, 2.0), 0.0, MaxThink);
     if (level == Difficulty::Forced)
-        return std::min(seconds * 0.18, 0.45) * (0.65 + 0.7 * u);
+        return std::min(seconds * 0.10, 0.24) * (0.65 + 0.7 * u);
     double factor = 1.0;
     switch (level) {
-        case Difficulty::Routine: factor = 0.39; break;
+        case Difficulty::Routine: factor = 0.18; break;
         case Difficulty::Complex: factor = 1.55; break;
         case Difficulty::Critical: factor = 2.15; break;
         default: break;
     }
     const double spread = std::exp(0.82 * (u + v - 1.0));
-    return std::min(MaxThink, seconds * factor * spread);
+    return std::min(level == Difficulty::Routine ? 2.5 : MaxThink, seconds * factor * spread);
 }
 
 // Allocate more of the remaining clock to a difficult endgame decision than
@@ -144,31 +146,72 @@ inline double clockBudget(double remaining, const Decision& d, Difficulty level,
     return std::min({MaxThink, available, remaining * 0.10});
 }
 
+// Compare the spendable clock to the first reading in this game. The same
+// remaining time can be comfortable in blitz and tight in a longer game.
+inline double headroom(double remaining, const Decision& d, int hurry) {
+    if (!std::isfinite(remaining) || remaining <= hurry) return 0;
+    const double base = std::max(remaining, d.startingClock);
+    const double gain = std::clamp(d.observedGain, 0., 10.);
+    const double reserve = hurry + std::clamp(.065 * base, 5., 35.);
+    const double fraction = (remaining - reserve) / (.52 * base);
+    const double perMove = (remaining - reserve) / (d.pieces <= 8 ? 18 : d.moveNumber <= 10 ? 38 : 28);
+    return std::clamp(std::min(fraction + gain * .04, (perMove + .55 * gain) / 2.5), 0., 1.);
+}
+
+inline double longChance(double remaining, const Decision& d, Difficulty level, int hurry) {
+    if (level <= Difficulty::Routine || remaining <= hurry || d.mateInOne) return 0;
+    const double room = headroom(remaining, d, hurry);
+    if (room < .25 || (d.moveNumber <= 6 && level == Difficulty::Normal)) return 0;
+    const double difficultyWeight = level == Difficulty::Critical ? .10 : level == Difficulty::Complex ? .055 : 0;
+    const double uncertainty = .025 * std::clamp(d.choices.ambiguity, 0., 1.) +
+                               .025 * std::clamp(d.choices.changes / 3., 0., 1.);
+    return .05 + room * (difficultyWeight + uncertainty);
+}
+
 // In Natural mode a turn begins when the position arrives. Searching is part
 // of that time. Fixed mode preserves the old delay *after* analysis, subject to
 // the same clock limit. A clock correction can shorten but never extend a turn.
 struct Deadline {
     double due = 0;
     double share = 1;
+    double extraFraction = 0;
     bool limited = false;
 
     void start(double turn, double ready, Pace pace, double desired) {
         due = (pace == Pace::Natural ? turn : ready) + std::clamp(desired, 0.0, MaxThink);
         share = 1;
+        extraFraction = 0;
         limited = false;
     }
-    void plan(double turn, double ready, const Timing& t, Difficulty level, double u, double v) {
-        start(turn, ready, t.pace, thinkTime(t, level, u, v));
+    void plan(double turn, double ready, const Timing& t, Difficulty level, double u, double v,
+              const Decision& d, double remaining, int hurry, double roll) {
+        double desired = thinkTime(t, level, u, v);
+        const bool natural = t.pace == Pace::Natural && t.seconds > 0;
+        const bool extended = natural && roll < longChance(remaining, d, level, hurry);
+        if (extended) {
+            double scale = level == Difficulty::Critical ? 4.5 : level == Difficulty::Complex ? 3.6 : 2.8;
+            desired = std::max(desired, t.seconds * scale * (.78 + .55 * v));
+        }
+        start(turn, ready, t.pace, desired);
         // Keep variation even when the chosen typical time dwarfs the budget.
         // Use the same draw throughout this turn, including clock corrections.
-        if (t.pace == Pace::Natural)
+        if (natural) {
             share = 0.5 + 0.25 * std::clamp(u + v, 0.0, 2.0);
+            if (extended) extraFraction = .085 + .07 * u;
+            else if (level >= Difficulty::Complex)
+                share *= 1 + headroom(remaining, d, hurry) * (level == Difficulty::Critical ? .65 : .30);
+        }
     }
     void constrain(double turn, double now, double remaining, const Decision& d, Difficulty level, int hurry = 5) {
         if (remaining < 0 || !std::isfinite(remaining)) return;
         const double accounted = remaining + std::max(0.0, now - turn);
+        double allowance = std::min(.10 * accounted, share * clockBudget(accounted, d, level, hurry));
+        if (extraFraction > 0) {
+            const double room = headroom(accounted, d, hurry);
+            allowance = std::max(allowance, extraFraction * room * (accounted - hurry));
+        }
         const double cap = remaining <= hurry ? now :
-            std::min(turn + share * clockBudget(accounted, d, level, hurry), now + remaining - hurry);
+            std::min(turn + allowance, now + remaining - hurry);
         if (cap < due) { due = cap; limited = true; }
     }
     double wait(double now) const { return std::max(0.0, due - now); }

@@ -1,4 +1,6 @@
 #import "BoardInput.h"
+#import "PromotionPicker.h"
+#include <initializer_list>
 #include "Position.h"
 #include "../AutoPlaySequence.h"
 
@@ -70,7 +72,8 @@ using AutoStep = AutoPlaySequence::Step;
     CGRect _frame;
     int _from, _to;
     BOOL _flipped;
-    NSString *_promotion;
+    CHPromotionPicker *_promotion;
+    double _settleUntil;
     BOOL _ended, _retrying;
     double _verifyAfter, _promotionUntil;
     CHBoardEvent *_contact;
@@ -89,7 +92,9 @@ using AutoStep = AutoPlaySequence::Step;
         _window = board.window;
         _frame = [board convertRect:board.bounds toView:_window];
         if (move.length == 5) {
-            _promotion = @{@"q":@"queen", @"r":@"rook", @"b":@"bishop", @"n":@"knight"}[[move substringFromIndex:4]];
+            _promotion = [[CHPromotionPicker alloc] initWithWindow:_window boardFrame:_frame
+                                                             piece:[move characterAtIndex:4]];
+            if (!_promotion) return nil;
         }
     }
     return self;
@@ -120,7 +125,13 @@ using AutoStep = AutoPlaySequence::Step;
     if (scene && (scene.activationState != UISceneActivationStateForegroundActive ||
                   (scene.keyWindow && scene.keyWindow != _window))) return NO;
     CGRect now = [board convertRect:board.bounds toView:_window];
-    return CGRectEqualToRect(_frame, now);
+    // UIKit can round the board edges differently during the selection
+    // animation. Allow at most a small fraction of a square on every edge.
+    const CGFloat tolerance = MIN(2.0, CGRectGetWidth(_frame) / 160);
+    return fabs(CGRectGetMinX(now) - CGRectGetMinX(_frame)) <= tolerance &&
+           fabs(CGRectGetMaxX(now) - CGRectGetMaxX(_frame)) <= tolerance &&
+           fabs(CGRectGetMinY(now) - CGRectGetMinY(_frame)) <= tolerance &&
+           fabs(CGRectGetMaxY(now) - CGRectGetMaxY(_frame)) <= tolerance;
 }
 
 - (CGPoint)point:(int)square {
@@ -145,33 +156,33 @@ using AutoStep = AutoPlaySequence::Step;
     if (_retrying) _retried = YES;
 }
 
-// Never guess a row on the board. Only choose an unambiguous labeled control
-// belonging to a promotion UI. Otherwise the player can pick the piece.
-- (UIControl *)promotionControl {
-    NSMutableArray *stack = [NSMutableArray arrayWithObject:_window];
-    UIControl *choice = nil;
-    int visited = 0;
-    while (stack.count && ++visited <= 1000) {
-        UIView *v = stack.lastObject;
-        [stack removeLastObject];
-        if (v.hidden || v.alpha < 0.05 || !v.userInteractionEnabled) continue;
-        [stack addObjectsFromArray:v.subviews];
-        if (![v isKindOfClass:UIControl.class] || !((UIControl *)v).enabled) continue;
-        NSString *label = [NSString stringWithFormat:@"%@ %@", v.accessibilityLabel ?: @"",
-                                                   v.accessibilityIdentifier ?: @""];
-        if (![label localizedCaseInsensitiveContainsString:_promotion]) continue;
-        BOOL promotion = [label localizedCaseInsensitiveContainsString:@"promot"];
-        for (UIView *parent = v; parent && !promotion; parent = parent.superview) {
-            promotion = [NSStringFromClass(parent.class) localizedCaseInsensitiveContainsString:@"promot"] ||
-                        [parent.accessibilityIdentifier localizedCaseInsensitiveContainsString:@"promot"];
+- (BOOL)choosePiece:(UIView *)view {
+    if ([view isKindOfClass:UIControl.class]) {
+        UIControl *control = (UIControl *)view;
+        for (UIControlEvents event : {UIControlEventTouchUpInside, UIControlEventPrimaryActionTriggered}) {
+            if (!(control.allControlEvents & event)) continue;
+            [control sendActionsForControlEvents:event];
+            return YES;
         }
-        if (!promotion) continue;
-        CGPoint center = [v convertPoint:CGPointMake(CGRectGetMidX(v.bounds), CGRectGetMidY(v.bounds)) toView:_window];
-        if (![[_window hitTest:center withEvent:nil] isDescendantOfView:v]) continue;
-        if (choice) return nil;
-        choice = (UIControl *)v;
     }
-    return choice;
+    if ([view accessibilityActivate]) return YES;
+    if (_ended || ![self ready] || [_promotion choice] != view) return NO;
+    // Some pickers draw four non-interactive images and handle the tap on
+    // their common parent. Only address the already verified cell.
+    CGPoint point = [view convertPoint:CGPointMake(CGRectGetMidX(view.bounds), CGRectGetMidY(view.bounds))
+                              toView:_window];
+    UIView *receiver = [_window hitTest:point withEvent:nil];
+    if (!receiver || receiver == _board || receiver == _window) return NO;
+    CHBoardEvent *event = [CHBoardEvent new];
+    event.contact = [CHBoardTouch new];
+    event.contact.receiver = receiver;
+    event.contact.boardWindow = _window;
+    _contact = event;
+    if (![event sendPhase:UITouchPhaseBegan at:point]) return NO;
+    if (_ended) return YES;
+    if (![self ready] || [_window hitTest:point withEvent:nil] != receiver) return NO;
+    _contact = nil;
+    return [event sendPhase:UITouchPhaseEnded at:point];
 }
 
 - (void)start {
@@ -179,7 +190,23 @@ using AutoStep = AutoPlaySequence::Step;
 }
 
 - (void)performStep {
-    if (![self ready]) { [self stop:CHGestureStopped]; return; }
+    if (_ended) return;
+    if (![self ready]) {
+        // Between touches a short layout pass can temporarily hide the board.
+        // Never hold a live contact or use a stale target through that pass.
+        double now = NSProcessInfo.processInfo.systemUptime;
+        if (!_settleUntil) _settleUntil = now + .45;
+        if (!_ended && !_contact && _board.window == _window && now < _settleUntil)
+            [self queueStepAfter:60];
+        else [self stop:CHGestureStopped];
+        return;
+    }
+    if (_settleUntil && _refreshPosition && !_refreshPosition()) {
+        [self stop:CHGestureStopped];
+        return;
+    }
+    if (_settleUntil && ![self ready]) { [self stop:CHGestureStopped]; return; }
+    _settleUntil = 0;
     if (_sequence.step == AutoStep::Verify) {
         // Ask for one last reading before a retry. The callback may confirm a
         // delayed move, rotate the board or invalidate this entire sequence.
@@ -190,14 +217,14 @@ using AutoStep = AutoPlaySequence::Step;
         _retrying = YES;
     }
     if (_sequence.step == AutoStep::Promote) {
-        UIControl *control = [self promotionControl];
+        UIView *control = [_promotion choice];
         if (!control) {
             if (NSProcessInfo.processInfo.systemUptime < _promotionUntil) [self queueStepAfter:130];
             else [self stop:CHGesturePromotion];
             return;
         }
         [self reachedDestination];
-        [control sendActionsForControlEvents:UIControlEventTouchUpInside];
+        if (![self choosePiece:control]) { [self stop:CHGesturePromotion]; return; }
         if (!_ended) [self gestureEnded];
         return;
     }
@@ -261,8 +288,8 @@ using AutoStep = AutoPlaySequence::Step;
     if (_sequence.step == AutoStep::Verify) { [self awaitConfirmation]; return; }
     if (_sequence.step == AutoStep::Promote) {
         // A system sheet can take longer to appear than an inline picker.
-        _promotionUntil = NSProcessInfo.processInfo.systemUptime + 0.9;
-        [self queueStepAfter:250];
+        _promotionUntil = NSProcessInfo.processInfo.systemUptime + 1.5;
+        [self queueStepAfter:120];
         return;
     }
     [self queueStepAfter:_timing.nextTapMs];
