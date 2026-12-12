@@ -149,11 +149,7 @@ NSString *secondsText(double seconds) {
 }
 
 - (void)addPicker {
-    auto pick = [self button:@"Pick opening" action:@selector(pickOpening)];
-    [pick setImage:[UIImage systemImageNamed:@"book"] forState:UIControlStateNormal];
-    pick.tintColor = highlight();
-    [pick setTitle:@"  Pick opening" forState:UIControlStateNormal];
-    [self addArrangedSubview:pick];
+    [self addArrangedSubview:[self button:@"Pick opening" action:@selector(pickOpening)]];
     if (!_o.repertoire.count) return;
     NSMutableArray *lines = [NSMutableArray array];
     for (int i = 0; i < int(book::Slot::Unknown); ++i) {

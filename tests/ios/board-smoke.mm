@@ -261,7 +261,10 @@ static void checkOpeningPicker() {
         apply:^(CHOpeningChoices draft) { saved = draft; }];
     auto nav = [[UINavigationController alloc] initWithRootViewController:picker];
     nav.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
-    nav.view.frame = CGRectMake(0,0,375,720);
+    auto window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    window.rootViewController = nav;
+    window.hidden = NO;
+    [window layoutIfNeeded];
     [nav.view layoutIfNeeded];
     UISegmentedControl *side = (UISegmentedControl *)control(picker.view, @"Playing as");
     UISegmentedControl *reply = (UISegmentedControl *)control(picker.view, @"White’s first move");
@@ -292,6 +295,9 @@ static void checkOpeningPicker() {
     search.text = @"";
     [search.delegate searchBar:search textDidChange:@""];
     [nav.view layoutIfNeeded];
+    [picker.view layoutIfNeeded];
+    [table layoutIfNeeded];
+    CHECK(table.bounds.size.height > 100 && table.visibleCells.count > 1);
     auto renderer = [[UIGraphicsImageRenderer alloc] initWithSize:nav.view.bounds.size];
     [[renderer PNGDataWithActions:^(UIGraphicsImageRendererContext *context) {
         [nav.view.layer renderInContext:context.CGContext];
@@ -302,6 +308,7 @@ static void checkOpeningPicker() {
     CHECK(!saved);
     auto button = picker.navigationItem.rightBarButtonItem;
     [UIApplication.sharedApplication sendAction:button.action to:button.target from:button forEvent:nil];
+    window.hidden = YES;
     CHECK(saved.count == 3 && [saved[@"White"] isEqual:@"london"] &&
           [saved[@"e4"] isEqual:@"sicilian"] && [saved[@"d4"] isEqual:@"grunfeld"]);
     NSString *suite = @"dev.chess.BoardSmoke.openings";

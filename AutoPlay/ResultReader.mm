@@ -110,6 +110,15 @@ CHScreenResult *CHAccessibleResult(UIWindow *window, NSInteger player) {
         line.element = item;
         line.frame = v ? [v convertRect:v.bounds toView:window] :
                          [window convertRect:item.accessibilityFrame fromCoordinateSpace:window.screen.coordinateSpace];
+        // Virtual buttons can expose only a container-relative frame when
+        // VoiceOver is off. Convert from the owning view, including scroll.
+        if ([item isKindOfClass:UIAccessibilityElement.class]) {
+            auto element = (UIAccessibilityElement *)item;
+            UIView *owner = element.accessibilityContainer;
+            CGRect frame = element.accessibilityFrameInContainerSpace;
+            if ([owner isKindOfClass:UIView.class] && owner.window == window && !CGRectIsEmpty(frame))
+                line.frame = [owner convertRect:frame toView:window];
+        }
         [lines addObject:line];
     }
     return resolve(window, CHMatchResult(lines, window.bounds.size, player));
