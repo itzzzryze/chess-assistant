@@ -28,6 +28,10 @@ On increment clocks, **Natural** can use a portion of the time gained after each
 
 **Natural** compares the current clock with the first reading it saw in this game. That first reading is an estimate of the starting time if you joined midgame. It also accounts for the game phase, estimated increment and your low-time setting. With enough time, eligible decisions have a 5–20% chance of a longer think, weighted toward close evaluations and changes in the engine's first choice. The chance is drawn once per decision. Missing or tight clocks disable the extra pause.
 
+**Opening familiarity and difficult moves.** Natural timing recognizes 1,534 quiet position–move pairs from the Lichess openings catalogue. A new move in a familiar position can still need calculation. A late change in Stockfish's first choice, a single saving defense or a large material offer can outweigh the opening shortcut. Multiple ways to recapture get a separate assessment. In rapid games with ample time, an exceptional decision can take a minute. A costly turn reduces the chance of another long pause on the next turn.
+
+The configured engine rating modestly adjusts familiar openings and the length of difficult decisions. The app does not fetch account ratings. For measurements across time controls, rating bands and titled games, see the [timing study and test plan](docs/practice-timing.md).
+
 ### Auto new game
 
 Open **♟** and enable **Auto new game** to queue another game at the time control shown on the result screen. It defaults to off and works with Auto Play off. For example, **Neue 3 + 2** queues another 3+2 game. Tap **Cancel** during the three-second countdown to stay on the result screen.
