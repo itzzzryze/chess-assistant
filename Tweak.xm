@@ -2472,8 +2472,9 @@ static void fetchMove(NSString *fen) {
     int multipv = compare ? MAX((int)gArrowCount, 2) : (int)gArrowCount;
     if (gElo < 1600) multipv = MAX(multipv, 8);
     else if (gElo < 2000) multipv = MAX(multipv, 4);
-    int searchLimit = gAutoPlayer.searchLimitMs;
-    EngineGoPlayer([fen UTF8String], (int)depth, rating, multipv, searchLimit,
+    EngineGoPlayer([fen UTF8String], (int)depth, rating, multipv, ^int{
+        return generation == gSearchGeneration ? gAutoPlayer.searchLimitMs : 0;
+    },
              ^(const EngineLine *lines, int count) {
 
         int pick = (count > 0) ? humanizedPickIndex(lines, count, rating) : 0;

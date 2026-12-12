@@ -30,6 +30,10 @@ struct Lines {
 using Ticket = std::uint64_t;
 Ticket interrupt();
 Ticket currentTicket();
-Lines search(Ticket ticket, const std::string& fen, int depth, int elo, int multipv, int maxMillis);
+// Ask this player search for its best result so far. Grading and opponent
+// searches can share a ticket, but must never receive this request.
+bool finishPlayerSearch(Ticket ticket);
+Lines search(Ticket ticket, const std::string& fen, int depth, int elo, int multipv, int maxMillis,
+             bool player = false);
 
 } // namespace chess

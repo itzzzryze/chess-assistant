@@ -36,6 +36,7 @@ bool load(Position& pos, StateInfo& state, const char *fen) {
 std::atomic<Ticket> generation{0};
 std::mutex activeLock;
 Engine *active = nullptr;
+Ticket activePlayer = 0;
 
 class Searcher {
     Engine engine;
@@ -93,7 +94,7 @@ public:
         });
     }
 
-    Lines run(Ticket ticket, const std::string& fen, int depth, int elo, int multipv, int maxMillis) {
+    Lines run(Ticket ticket, const std::string& fen, int depth, int elo, int multipv, int maxMillis, bool player) {
         if (ticket != generation.load()) return {};
         result = {};
         lastBest.clear();
@@ -113,12 +114,14 @@ public:
         {
             std::lock_guard<std::mutex> guard(activeLock);
             active = &engine;
+            activePlayer = player ? ticket : 0;
             if (ticket != generation.load()) engine.stop();
         }
         engine.wait_for_search_finished();
         {
             std::lock_guard<std::mutex> guard(activeLock);
             active = nullptr;
+            activePlayer = 0;
         }
         if (ticket != generation.load()) return {};
         // A time limit can cut off a multi-PV update partway through. Only
@@ -226,11 +229,18 @@ Ticket interrupt() {
     return next;
 }
 
-Lines search(Ticket ticket, const std::string& fen, int depth, int elo, int multipv, int maxMillis) {
+bool finishPlayerSearch(Ticket ticket) {
+    std::lock_guard<std::mutex> guard(activeLock);
+    if (!active || !ticket || ticket != activePlayer || ticket != generation.load()) return false;
+    active->stop();
+    return true;
+}
+
+Lines search(Ticket ticket, const std::string& fen, int depth, int elo, int multipv, int maxMillis, bool player) {
     if (ticket != currentTicket() || !validPosition(fen.c_str())) return {};
     // NNUE loading only happens on the search queue. UI validation only needs
     // the small bitboard tables, even when the primary engine is Maia.
     static auto worker = std::make_unique<Searcher>();
-    return worker->run(ticket, fen, depth, elo, multipv, maxMillis);
+    return worker->run(ticket, fen, depth, elo, multipv, maxMillis, player);
 }
 } // namespace chess

@@ -62,6 +62,21 @@ int main() {
     CHECK(background.get().count == 0);
     CHECK(search(old, start, 8, 3500, 1, 0).count == 0);
     CHECK(search(next, start, 8, 3500, 1, 0).count == 1);
+    auto turn = interrupt();
+    auto running = std::async(std::launch::async, [&]{ return search(turn, start, 32, 3500, 3, 5000, true); });
+    CHECK(running.wait_for(milliseconds(80)) == std::future_status::timeout);
+    CHECK(!finishPlayerSearch(next));
+    CHECK(finishPlayerSearch(turn));
+    CHECK(running.wait_for(seconds(1)) == std::future_status::ready);
+    auto early = running.get();
+    CHECK(currentTicket() == turn && early.count);
+    for (int k = 0; k < early.count; ++k)
+        CHECK(inspectMove(start.c_str(), early.lines[k].move, d, after));
+    CHECK(!finishPlayerSearch(turn));
+    auto grading = std::async(std::launch::async, [&]{ return search(turn, start, 32, 3500, 2, 200); });
+    CHECK(grading.wait_for(milliseconds(30)) == std::future_status::timeout);
+    CHECK(!finishPlayerSearch(turn));
+    CHECK(grading.get().count);
     auto duration = duration_cast<milliseconds>(steady_clock::now() - startTime).count();
     std::printf("Stockfish 18 move validation, MultiPV, timed search (%lld ms) and interruption passed in %lld ms\n",
                 (long long)ms, (long long)duration);
