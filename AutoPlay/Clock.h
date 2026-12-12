@@ -46,9 +46,52 @@ inline double parseClock(std::string_view text, bool timerRole = false) {
         hm = hm.substr(first + 1);
         if (hours < 0 || hours > 23 || hm.size() != 2) return NoClock;
     }
+    if (timerRole && hm.empty()) return seconds + fraction; // compact ":09"
     const int minutes = number(hm, 3);
     if (minutes < 0 || (first != hm.npos && minutes >= 60)) return NoClock;
     return hours * 3600 + minutes * 60 + seconds + fraction;
+}
+
+// Accessibility values can spell out the units. Match a full duration in
+// descending unit order and never scan a sentence for arbitrary numbers.
+inline double spokenClock(std::string_view text) {
+    if (text.empty() || text.size() > 96) return NoClock;
+    auto spaces = [&]() {
+        while (!text.empty() && text.front() == ' ') text.remove_prefix(1);
+    };
+    auto eat = [&](std::string_view word) {
+        if (text.substr(0, word.size()) != word) return false;
+        text.remove_prefix(word.size());
+        return true;
+    };
+    spaces();
+    int previous = 3601;
+    double total = 0;
+    while (!text.empty()) {
+        auto end = text.find(' ');
+        if (end == text.npos || end == 0) return NoClock;
+        auto number = text.substr(0, end);
+        text.remove_prefix(end);
+        spaces();
+        int scale;
+        if (eat("hour") || eat("hr")) scale = 3600;
+        else if (eat("minute") || eat("min")) scale = 60;
+        else if (eat("second") || eat("sec")) scale = 1;
+        else return NoClock;
+        eat("s");
+        if (scale >= previous || (scale > 1 && number.find_first_of(".,") != number.npos)
+            || number.find_first_not_of("0123456789.,") != number.npos) return NoClock;
+        double value = parseClock(number, true);
+        if (value < 0 || (scale == 3600 && value > 23)) return NoClock;
+        total += scale * value;
+        previous = scale;
+        if (text.empty()) break;
+        if (text.front() != ',' && text.front() != ' ') return NoClock;
+        if (eat(",") && text.empty()) return NoClock;
+        spaces();
+        if (eat("and ")) { spaces(); if (text.empty()) return NoClock; }
+    }
+    return previous < 3601 ? total : NoClock;
 }
 
 struct ClockCandidate {

@@ -190,6 +190,40 @@ static void checkLabels(UIView *v, CGFloat width) {
     self.bottom.text = @"10:00";
     CHECK([reader readBoard:board player:0 flipped:YES side:ClockSide::Below] == 600);
     CHECK([reader readBoard:board player:0 flipped:NO side:ClockSide::Off] == NoClock);
+    self.bottom.text = @"９ ∶ ０１";
+    CHECK([reader readBoard:board player:0 flipped:NO side:ClockSide::Auto] == 541);
+    self.bottom.text = @"9.5";
+    CHECK([reader readBoard:board player:0 flipped:NO side:ClockSide::Auto] == 9.5);
+    self.bottom.hidden = YES;
+    auto timer = [[UIView alloc] initWithFrame:self.bottom.frame];
+    timer.accessibilityIdentifier = @"PlayerClock";
+    [self.window.rootViewController.view addSubview:timer];
+    // Install digits in reverse view order, with unrelated numbers elsewhere.
+    NSArray *parts = @[@"1", @":", @"32", @".4"];
+    for (int i = 3; i >= 0; --i) {
+        UILabel *part = [[UILabel alloc] initWithFrame:CGRectMake(20*i, 1, 19, 26)];
+        part.text = parts[i];
+        [timer addSubview:part];
+    }
+    CHECK(fabs([reader readBoard:board player:0 flipped:NO side:ClockSide::Auto] - 92.4) < .001);
+    ((UILabel *)timer.subviews.lastObject).text = @"0";
+    CHECK(fabs([reader readBoard:board player:0 flipped:NO side:ClockSide::Auto] - 32.4) < .001);
+    for (UIView *part in timer.subviews.copy) [part removeFromSuperview];
+    timer.accessibilityValue = @"2 minutes, 5 seconds";
+    CHECK([reader readBoard:board player:0 flipped:NO side:ClockSide::Auto] == 125);
+    timer.accessibilityValue = nil;
+    CATextLayer *layer = [CATextLayer layer];
+    layer.frame = timer.bounds;
+    layer.string = [[NSAttributedString alloc] initWithString:@"0:08,2"];
+    [timer.layer addSublayer:layer];
+    CHECK(fabs([reader readBoard:board player:0 flipped:NO side:ClockSide::Auto] - 8.2) < .001);
+    [timer removeFromSuperview];
+    self.bottom.hidden = NO;
+    self.bottom.text = @"10:00";
+    CHECK([reader readBoard:board player:0 flipped:NO side:ClockSide::Auto] == 600);
+    self.bottom.text = @"Rating 1500";
+    CHECK([reader readBoard:board player:0 flipped:NO side:ClockSide::Auto] == NoClock);
+    self.bottom.text = @"10:00";
 
     CHAutoPlayer *player = board.player;
     [player menuOpened];

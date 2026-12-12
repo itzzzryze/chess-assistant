@@ -17,54 +17,119 @@ bool clockHint(NSString *name) {
     return false;
 }
 
+bool namedClock(UIView *view) {
+    return clockHint(NSStringFromClass(view.class)) || clockHint(view.accessibilityIdentifier);
+}
+
 bool clockRole(UIView *view) {
     UIView *v = view;
     for (int i = 0; v && i < 3; ++i, v = v.superview)
-        if (clockHint(NSStringFromClass(v.class)) || clockHint(v.accessibilityIdentifier)) return true;
+        if (namedClock(v)) return true;
     return false;
 }
 
-double timeValue(NSString *text, bool role) {
+double timeValue(NSString *text, bool allowBare) {
     if (![text isKindOfClass:NSString.class] || !text.length || text.length > 40) return NoClock;
     // Arabic-Indic digits, bidi marks and spaced colons occur in localized clocks.
     char buf[40];
     size_t n = 0;
+    bool gap = false;
     for (NSUInteger i = 0; i < text.length; ++i) {
         unichar c = [text characterAtIndex:i];
-        if (c == 0x200e || c == 0x200f || c == 0x061c) continue;
-        if (c == ' ' || c == 0xa0 || c == 0x2009 || c == 0x202f) {
-            if (n && buf[n - 1] != ':' && i + 1 < text.length && [text characterAtIndex:i + 1] != ':')
-                return NoClock;
-            continue;
-        }
+        if ((c >= 0x2066 && c <= 0x2069) || c == 0x200e || c == 0x200f || c == 0x061c) continue;
+        if (c == ' ' || c == 0xa0 || c == 0x2009 || c == 0x202f) { gap = true; continue; }
         if (c >= 0x0660 && c <= 0x0669) c = '0' + c - 0x0660;
         if (c >= 0x06f0 && c <= 0x06f9) c = '0' + c - 0x06f0;
+        if (c >= 0xff10 && c <= 0xff19) c = '0' + c - 0xff10;
         if (c == 0x2236 || c == 0xff1a) c = ':';
-        if (c == 0x066b) c = '.';
-        if (c > 127) return NoClock;
+        if (c == 0x066b || c == 0xff0e) c = '.';
+        if (c > 127 || (gap && n && buf[n - 1] != ':' && c != ':' && c != 's')) return NoClock;
         buf[n++] = char(c);
+        gap = false;
     }
-    return parseClock({buf, n}, role);
+    const std::string_view field(buf, n);
+    double value = parseClock(field, allowBare);
+    // A paired clock can switch from 0:10 to 9.9 on a new label. An unmarked
+    // decimal is still subject to the same location and pairing checks.
+    if (!allowBare && value < 0 && field.find_first_of(".,") != field.npos) {
+        double seconds = parseClock(field, true);
+        if (seconds >= 0 && seconds < 10) return seconds;
+    }
+    return value;
 }
 
-double readValue(UIView *view, bool role) {
+double accessibleTime(NSString *text, bool allowBare) {
+    if (![text isKindOfClass:NSString.class] || !text.length || text.length > 96) return NoClock;
+    double seconds = timeValue(text, allowBare);
+    if (seconds >= 0) return seconds;
+    const char *spoken = text.lowercaseString.UTF8String;
+    return spoken ? spokenClock(spoken) : NoClock;
+}
+
+struct ClockPart {
+    CGRect rect;
+    NSString *text;
+};
+
+// A clock can draw minutes, separator, seconds and tenths independently.
+// Combine just one tightly aligned row, in screen order. A timer wrapper
+// containing two distinct clocks, a rating or a name will fail this parse.
+double joinedTime(UIView *view, bool role) {
+    std::vector<ClockPart> parts;
+    auto add = [&](CGRect rect, NSString *text) {
+        if (text.length && text.length <= 16 && !CGRectIsEmpty(rect) && CGRectIntersectsRect(view.bounds, rect))
+            parts.push_back({rect, text});
+    };
+    if (view.subviews.count >= 2 && view.subviews.count <= 12) {
+        for (UIView *v in view.subviews) {
+            if (![v isKindOfClass:UILabel.class] || v.hidden || v.alpha < 0.05) continue;
+            add([v convertRect:v.bounds toView:view], ((UILabel *)v).text);
+        }
+    }
+    if (role && parts.empty() && view.layer.sublayers.count <= 12) {
+        for (CALayer *layer in view.layer.sublayers) {
+            if (![layer isKindOfClass:CATextLayer.class] || layer.hidden || layer.opacity < .05) continue;
+            id value = ((CATextLayer *)layer).string;
+            if ([value isKindOfClass:NSAttributedString.class]) value = [value string];
+            if ([value isKindOfClass:NSString.class]) add(layer.frame, value);
+        }
+        if (parts.size() == 1) return timeValue(parts[0].text, true);
+    }
+    if (parts.size() < 2) return NoClock;
+    std::sort(parts.begin(), parts.end(), [](const auto& a, const auto& b) {
+        return CGRectGetMinX(a.rect) < CGRectGetMinX(b.rect);
+    });
+    NSMutableString *text = [NSMutableString string];
+    CGRect last = parts.front().rect;
+    for (const auto& part : parts) {
+        if (text.length) {
+            const CGFloat height = MAX(CGRectGetHeight(last), CGRectGetHeight(part.rect));
+            const CGFloat gap = CGRectGetMinX(part.rect) - CGRectGetMaxX(last);
+            if (gap < -3 || gap > 0.6 * height || fabs(CGRectGetMidY(last) - CGRectGetMidY(part.rect)) > 0.5 * height)
+                return NoClock;
+        }
+        [text appendString:part.text];
+        last = part.rect;
+    }
+    // Never concatenate isolated numbers like a player's rating and score.
+    if ([text rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@":.,∶：٫．"]].location == NSNotFound)
+        return NoClock;
+    return timeValue(text, role);
+}
+
+double readValue(UIView *view, bool role, bool trusted = false) {
+    const bool bare = trusted || (role && (view.superview.subviews.count <= 1 || namedClock(view)));
     if ([view isKindOfClass:UILabel.class]) {
-        double seconds = timeValue(((UILabel *)view).text, role);
+        double seconds = timeValue(((UILabel *)view).text, bare);
+        if (seconds >= 0) return seconds;
+    } else {
+        double seconds = joinedTime(view, role);
         if (seconds >= 0) return seconds;
     }
     if (!role) return NoClock;
-    double seconds = timeValue(view.accessibilityValue, true);
+    double seconds = accessibleTime(view.accessibilityValue, bare);
     if (seconds >= 0) return seconds;
-    seconds = timeValue(view.accessibilityLabel, true);
-    if (seconds >= 0) return seconds;
-    for (CALayer *layer in view.layer.sublayers) {
-        if (![layer isKindOfClass:CATextLayer.class] || layer.hidden || layer.opacity < .05) continue;
-        id value = ((CATextLayer *)layer).string;
-        if ([value isKindOfClass:NSAttributedString.class]) value = [value string];
-        seconds = timeValue(value, true);
-        if (seconds >= 0) return seconds;
-    }
-    return NoClock;
+    return accessibleTime(view.accessibilityLabel, bare);
 }
 
 bool geometry(UIView *view, CGRect board, ClockCandidate& candidate) {
@@ -86,13 +151,13 @@ bool geometry(UIView *view, CGRect board, ClockCandidate& candidate) {
     __weak UIView *_board;
     __weak UIView *_label;
     BOOL _role;
-    double _scanAt;
+    double _scanAt, _missUntil;
     ClockSide _source;
 }
 - (void)reset {
     _label = nil;
     _board = nil;
-    _scanAt = 0;
+    _scanAt = _missUntil = 0;
 }
 
 - (double)readBoard:(UIView *)board player:(NSInteger)player flipped:(BOOL)flipped side:(ClockSide)side {
@@ -111,17 +176,17 @@ bool geometry(UIView *view, CGRect board, ClockCandidate& candidate) {
     UIView *known = _label;
     // Re-read text on every tick, but only walk the hierarchy on a cache miss
     // or to periodically check for replacement/ambiguous labels.
-    if (now < _scanAt) {
-        if (!known) return NoClock;
+    if (!known && now < _missUntil) return NoClock;
+    if (known && now < _scanAt) {
         ClockCandidate c{};
         if (known.window == board.window && visible(known) && geometry(known, bounds, c) && c.below == below) {
-            double value = readValue(known, _role);
+            double value = readValue(known, _role, true);
             if (value >= 0) return value;
         }
     }
 
     _label = nil;
-    _scanAt = now + 0.45;
+    _missUntil = now + 0.35;
     std::vector<ClockCandidate> candidates;
     NSMutableArray<UIView *> *views = [NSMutableArray array];
     NSMutableArray<UIView *> *pending = [NSMutableArray arrayWithObject:board.window];
@@ -130,12 +195,19 @@ bool geometry(UIView *view, CGRect board, ClockCandidate& candidate) {
         UIView *v = pending.lastObject;
         [pending removeLastObject];
         if (v == board || v.hidden || v.alpha < 0.05) continue;
-        [pending addObjectsFromArray:v.subviews];
         ClockCandidate c{};
-        if (!geometry(v, bounds, c)) continue;
+        if (!geometry(v, bounds, c)) {
+            [pending addObjectsFromArray:v.subviews];
+            continue;
+        }
         c.timerRole = clockRole(v);
-        c.seconds = readValue(v, c.timerRole);
-        if (c.seconds < 0) continue;
+        c.seconds = readValue(v, c.timerRole, v == known);
+        if (c.seconds < 0) {
+            [pending addObjectsFromArray:v.subviews];
+            continue;
+        }
+        // Once a complete timer is recognized, its individual digits must
+        // never compete with it as independent clock candidates.
         candidates.push_back(c);
         [views addObject:v];
     }
@@ -143,6 +215,7 @@ bool geometry(UIView *view, CGRect board, ClockCandidate& candidate) {
     if (selected < 0) return NoClock;
     _label = views[selected];
     _role = candidates[selected].timerRole;
+    _missUntil = 0;
     _scanAt = now + 2.5;
     return candidates[selected].seconds;
 }

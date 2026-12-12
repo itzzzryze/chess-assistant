@@ -21,6 +21,14 @@ static void testClocks() {
     assert(parseClock("0:00") == 0);
     assert(parseClock("0.3", true) == 0.3);
     assert(parseClock("7s", true) == 7);
+    assert(parseClock(":09.5", true) == 9.5);
+    assert(spokenClock("1 hour, 2 minutes and 3.5 seconds") == 3723.5);
+    assert(spokenClock("4 min 11 sec") == 251);
+    assert(spokenClock(" 0 seconds ") == 0);
+    for (auto s : {"", " ", "10 minutes game", "5 seconds ago", "1:04 seconds", "1 hour 1 hour",
+                   "2 seconds 4 minutes", "60 seconds", "5.5 minutes", "4 minutes and ", "50 moves",
+                   "3 minutes 60 seconds", "1 minute, 2 sec blitz"})
+        assert(spokenClock(s) == NoClock);
     for (auto s : {"", "5", "10+5", "7.4", "1:60", "4:4", ":15", "01:1:19", "0:00.",
                    "2:4.5", "1:3:3", "24:00:00", "1:02.3214", "21:67:04", "-1:22", "a:15",
                    "1200", "11:24 PM", "0:00:00:00", "10:00 ", "1:00\n", "0..1"})
