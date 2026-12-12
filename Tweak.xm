@@ -7,7 +7,7 @@
 #import <malloc/malloc.h>
 #import "engine.h"
 #import "AutoPlay/Panel.h"
-#include <atomic>
+#include <mutex>
 #import "GameReview.h"
 #import "maia.h"
 
@@ -39,6 +39,8 @@ static void enginePollTick(void);
 static NSUInteger gSearchGeneration;
 static BOOL      gEnabled = YES;
 static NSString *gLastFen = nil;
+static NSString *gLastEngineFEN = nil;
+static NSString *gLastEncoded = nil;
 static __weak UIView *gSearchBoard;
 static __weak id gOnlineGame = nil;
 static NSDate   *gLoadTime = nil;
@@ -72,8 +74,28 @@ static CGFloat gEvalLabelAlpha = 1.0;
 static BOOL gShowEvalLabels = YES;
 static BOOL gUseMaia = NO;
 static CHAutoPlayer *gAutoPlayer;
-static std::atomic<bool> gFreshSwiftFEN{false};
-static std::atomic<bool> gFreshSwiftTCN{false};
+// Swift property callbacks can run off the main thread. Publish the entire
+// snapshot and its freshness together. UIKit consumes it on the main queue.
+struct BoardSnapshot {
+    NSString *value;
+    bool fen;
+    bool fresh;
+};
+static std::mutex gSnapshotLock;
+static BoardSnapshot gSnapshot{};
+
+static void publishSnapshot(NSString *value, bool fen) {
+    NSString *copy = [value copy];
+    std::lock_guard<std::mutex> guard(gSnapshotLock);
+    gSnapshot = {copy, fen, true};
+}
+
+static BoardSnapshot takeSnapshot() {
+    std::lock_guard<std::mutex> guard(gSnapshotLock);
+    BoardSnapshot snapshot = gSnapshot;
+    gSnapshot.fresh = false;
+    return snapshot;
+}
 static NSMutableString *gUciSeq = nil;
 static NSString *gPgnStartFen = nil;
 static BOOL gShowEvalBar = YES;
@@ -685,6 +707,12 @@ static void showSettingsMenu(void);
     [pan setTranslation:CGPointZero inView:container];
 }
 + (void)handleLongPress:(UILongPressGestureRecognizer *)lp {
+    if (lp.state == UIGestureRecognizerStateEnded || lp.state == UIGestureRecognizerStateCancelled) {
+        // A recognizer can consume the button's touchUpInside entirely.
+        // Suppress only this press, never the next independent tap.
+        dispatch_async(dispatch_get_main_queue(), ^{ gSkipNextTap = NO; });
+        return;
+    }
     if (lp.state != UIGestureRecognizerStateBegan) return;
     gSkipNextTap = YES;
     toggleAssistant();
@@ -1980,6 +2008,15 @@ static BOOL detectBoardFlipped(UIView *board) {
 static void setMyColor(NSInteger c, NSString *src) {
     if (gMyColor != c) {
         dbg([NSString stringWithFormat:@"COLOR %ld -> %ld  (%@)", (long)gMyColor, (long)c, src]);
+        // A position can be seen before the app identifies our side.
+        // Re-evaluate the same FEN once the player is known.
+        [gAutoPlayer reset];
+        ++gSearchGeneration;
+        ++gOpponentRequest;
+        EngineCancel();
+        gLastFen = gLastEngineFEN = gLastEncoded = gOpponentFen = nil;
+        gQualHave = NO;
+        clearArrow();
     }
     gMyColor = c;
 }
@@ -2057,7 +2094,7 @@ static void configureAutoPlay(void) {
     gAutoPlayer.notice = ^(NSString *text) { showQualityToast(text, UIColor.systemOrangeColor); };
     gAutoPlayer.countdown = ^(double fraction, NSInteger seconds) { updateCountdown(fraction, seconds); };
     gAutoPlayer.refreshPosition = ^{ enginePollTick(); };
-    gAutoPlayer.awaitingBoard = ^{ gFreshSwiftFEN = false; gFreshSwiftTCN = false; };
+    gAutoPlayer.awaitingBoard = ^{ (void)takeSnapshot(); };
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification
         object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
             [gAutoPlayer resignActive];
@@ -2534,7 +2571,6 @@ static void fetchMove(NSString *fen) {
 
 static __weak id gEngineCtrl = nil;
 static __weak id gHookedEngine = nil;
-static NSString *gLastEngineFEN = nil;
 
 typedef struct { uint64_t w0; uint64_t w1; } RawSwiftString;
 
@@ -2544,7 +2580,6 @@ static SwiftGetFenFunc gOrigSwiftGetFen = NULL;
 typedef NSString *(*SwiftStringBridgeFunc)(uint64_t w0, uint64_t w1);
 static SwiftStringBridgeFunc gSwiftStringBridge = NULL;
 
-static NSString *gSwiftFEN = nil;
 static BOOL gSwiftHookActive = NO;
 
 static RawSwiftString hook_swiftGetFen(void *self) {
@@ -2555,8 +2590,7 @@ static RawSwiftString hook_swiftGetFen(void *self) {
                 NSString *ns = gSwiftStringBridge(result.w0, result.w1);
                 if ([ns isKindOfClass:[NSString class]] && ns.length > 10
                     && [ns containsString:@"/"]) {
-                    gSwiftFEN = [ns copy];
-                    gFreshSwiftFEN = true;
+                    publishSnapshot(ns, true);
                 }
             } @catch (NSException *e) {}
         }
@@ -2566,7 +2600,6 @@ static RawSwiftString hook_swiftGetFen(void *self) {
 
 typedef RawSwiftString (*SwiftGetTcnFunc)(void *self);
 static SwiftGetTcnFunc gOrigSwiftGetTcn = NULL;
-static NSString *gSwiftTCN = nil;
 
 static RawSwiftString hook_swiftGetTcn(void *self) {
     RawSwiftString result = gOrigSwiftGetTcn(self);
@@ -2575,8 +2608,7 @@ static RawSwiftString hook_swiftGetTcn(void *self) {
             @try {
                 NSString *ns = gSwiftStringBridge(result.w0, result.w1);
                 if ([ns isKindOfClass:[NSString class]] && ns.length > 0) {
-                    gSwiftTCN = [ns copy];
-                    gFreshSwiftTCN = true;
+                    publishSnapshot(ns, false);
                 }
             } @catch (NSException *e) {}
         }
@@ -2666,6 +2698,35 @@ static id findOnlineGame(UIView *board) {
 
 static BOOL drivePuzzle(UIView *board);
 
+static void consumeBoardPosition(NSString *fen, BOOL fresh) {
+    if (!fen.length) return;
+    if (!gBoardView.window || !isBoardOnScreen(gBoardView)) {
+        for (UIWindow *window in UIApplication.sharedApplication.windows) {
+            if (window == gBtnWin || window == gMenuWin) continue;
+            UIView *board = findBoardArea(window, 0);
+            if (board) { gBoardView = board; break; }
+        }
+    }
+    if (!gBoardView.window) return;
+    if (!gDrawBoard.window || !isBoardOnScreen(gDrawBoard)) gDrawBoard = gBoardView;
+    UIView *board = activeBoard();
+    BOOL currentBoard = (gLastFen && board == gSearchBoard) || (gOpponentFen && gOpponentBoard == board);
+    // Never replay an old snapshot onto a newly opened board. A cached value
+    // can still report a change delivered synchronously by the last contact.
+    if (!fresh && !currentBoard) return;
+    if (currentBoard && [fen isEqualToString:gLastEngineFEN] &&
+        ([fen isEqualToString:gLastFen] || [fen isEqualToString:gOpponentFen])) {
+        if (fresh) observeAutoPlay(fen, YES);
+        return;
+    }
+    gLastEngineFEN = [fen copy];
+    parseFEN(fen);
+    if (!gPuzzleCtx) ReviewRecordPosition(fen, gMyColor, gBoardView);
+    if (gMyColor >= 0 && gMyColor != gSide) { analyzeUserMove(fen); return; }
+    gForcedFlip = -1;
+    fetchMove(fen);
+}
+
 static void enginePollTick(void) {
     if (!gEnabled || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
 
@@ -2729,64 +2790,11 @@ static void enginePollTick(void) {
     }
 
     if (gSwiftHookActive) {
-        // A cached value alone is not evidence that the two taps failed.
-        bool freshFEN = gFreshSwiftFEN.exchange(false);
-        NSString *sfn = gSwiftFEN;
-        if (sfn.length > 10 && [sfn containsString:@"/"]) {
-            if ([sfn isEqualToString:gLastEngineFEN]) {
-                if (freshFEN) observeAutoPlay(sfn, YES);
-                return;
-            }
-            gLastEngineFEN = [sfn copy];
-            parseFEN(sfn);
-            if (gBoardView && !gPuzzleCtx) ReviewRecordPosition(sfn, gMyColor, gBoardView);
-
-            if (gMyColor >= 0 && gMyColor != gSide) { analyzeUserMove(sfn); return; }
-
-            dbg([NSString stringWithFormat:@"SWIFT FEN: %@",
-                 [sfn substringToIndex:MIN(sfn.length, 55)]]);
-
-            if (!gBoardView || ![(UIView *)gBoardView window]) {
-                for (UIWindow *win in [UIApplication sharedApplication].windows) {
-                    if (win == gBtnWin || win == gMenuWin) continue;
-                    UIView *board = findBoardArea(win, 0);
-                    if (board) { gBoardView = board; break; }
-                }
-            }
-            fetchMove(sfn);
-            return;
-        }
-
-        bool freshTCN = gFreshSwiftTCN.exchange(false);
-        NSString *tcn = gSwiftTCN;
-        if (tcn.length > 0) {
-            NSString *startFEN = @"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
-            NSString *decoded = decodeTCNToFEN(startFEN, tcn);
-            if (decoded.length > 10 && [decoded containsString:@"/"]) {
-                if ([decoded isEqualToString:gLastEngineFEN]) {
-                    if (freshTCN) observeAutoPlay(decoded, YES);
-                    return;
-                }
-                gLastEngineFEN = [decoded copy];
-                parseFEN(decoded);
-
-                if (gMyColor >= 0 && gMyColor != gSide) { analyzeUserMove(decoded); return; }
-
-                dbg([NSString stringWithFormat:@"SWIFT TCN→FEN: %@",
-                     [decoded substringToIndex:MIN(decoded.length, 55)]]);
-
-                if (!gBoardView || ![(UIView *)gBoardView window]) {
-                    for (UIWindow *win in [UIApplication sharedApplication].windows) {
-                        if (win == gBtnWin || win == gMenuWin) continue;
-                        UIView *board = findBoardArea(win, 0);
-                        if (board) { gBoardView = board; break; }
-                    }
-                }
-                fetchMove(decoded);
-                return;
-            }
-        }
-
+        BoardSnapshot snapshot = takeSnapshot();
+        if (!snapshot.value.length) return;
+        NSString *fen = snapshot.fen ? snapshot.value :
+            decodeTCNToFEN(@"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", snapshot.value);
+        consumeBoardPosition(fen, snapshot.fresh);
         return;
     }
 
@@ -2861,36 +2869,11 @@ static void enginePollTick(void) {
         }
     }
 
-    if (!fen) return;
-    if ([fen isEqualToString:gLastEngineFEN]) {
-        observeAutoPlay(fen, YES);
-        return;
-    }
-    gLastEngineFEN = [fen copy];
-    parseFEN(fen);
-    if (gBoardView && !gPuzzleCtx) ReviewRecordPosition(fen, gMyColor, gBoardView);
-
-    if (gMyColor >= 0 && gMyColor != gSide) { analyzeUserMove(fen); return; }
-
-    dbg([NSString stringWithFormat:@"ENGINE FEN: %@",
-         [fen substringToIndex:MIN(fen.length, 55)]]);
-
-    if (!gBoardView || ![(UIView *)gBoardView window]) {
-        for (UIWindow *win in [UIApplication sharedApplication].windows) {
-            if (win == gBtnWin || win == gMenuWin) continue;
-            UIView *board = findBoardArea(win, 0);
-            if (board) { gBoardView = board; break; }
-        }
-    }
-
-    gForcedFlip = -1;
-    gDrawBoard = gBoardView;
-    fetchMove(fen);
+    consumeBoardPosition(fen, YES);
 }
 
 typedef void (*OrigLayout)(id, SEL);
 static NSMutableDictionary *gOrigLayouts = nil;
-static NSString *gLastEncoded = nil;
 static NSDate   *gLastLayoutCheck = nil;
 
 static void refreshCurrentBoard(void) {
@@ -3368,6 +3351,11 @@ static void hook_layoutSubviews(id self, SEL _cmd) {
 
     if (!isBoardOnScreen(boardSelf)) return;
 
+    if (gBoardView != boardSelf) {
+        gLastLayoutCheck = nil;
+        gLastEncoded = nil;
+        gLastEngineFEN = nil;
+    }
     gBoardView = boardSelf;
 
     reassertArrow(gDrawBoard);
@@ -3666,7 +3654,7 @@ static void hook_layoutSubviews(id self, SEL _cmd) {
                 ReviewRecordPosition(currentFEN, gMyColor, boardSelf);
             if (gMyColor >= 0 && gMyColor != gSide) {
 
-                dispatch_async(dispatch_get_main_queue(), ^{ analyzeUserMove(currentFEN); });
+                analyzeUserMove(currentFEN);
                 return;
             }
             dbg([NSString stringWithFormat:@"FEN: %@", [currentFEN substringToIndex:MIN(currentFEN.length, 55)]]);
@@ -3683,11 +3671,20 @@ static void hook_layoutSubviews(id self, SEL _cmd) {
 typedef void (*OrigSetEncoded)(id, SEL, NSString *);
 static OrigSetEncoded gOrigSetEncoded = NULL;
 
-static void hook_setEncodedMoves(id self, SEL _cmd, NSString *encoded) {
-    if (gOrigSetEncoded) gOrigSetEncoded(self, _cmd, encoded);
-    if (!gEnabled) return;
-    if (!encoded) encoded = @"";
+static void consumeEncodedMoves(id self, NSString *encoded) {
+    if (!gEnabled || !self) return;
     @try {
+        if (gBotBoard && isBoardOnScreen(gBotBoard)) return;
+        if (gOnlineGame && self != gOnlineGame && gBoardView.window) {
+            id visible = findOnlineGame(gBoardView);
+            if (visible && visible != self) return;
+        }
+        // A queue hop may have allowed another update to supersede the first.
+        SEL getter = NSSelectorFromString(@"encodedMoves");
+        if ([self respondsToSelector:getter]) {
+            NSString *latest = ((NSString *(*)(id, SEL))objc_msgSend)(self, getter);
+            if (latest) encoded = latest;
+        }
         gOnlineGame = self;
         gOnlineSeen = [NSDate date];
         dumpMoveSelectors(self, @"game");
@@ -3701,15 +3698,25 @@ static void hook_setEncodedMoves(id self, SEL _cmd, NSString *encoded) {
         if (currentFEN.length) {
             parseFEN(currentFEN);
             if (gMyColor >= 0 && gMyColor != gSide) {
-                dispatch_async(dispatch_get_main_queue(), ^{ analyzeUserMove(currentFEN); });
+                analyzeUserMove(currentFEN);
                 return;
             }
             dbg([NSString stringWithFormat:@"FEN(setter): %@", [currentFEN substringToIndex:MIN(currentFEN.length, 55)]]);
             gForcedFlip = -1;
-            dispatch_async(dispatch_get_main_queue(), ^{ fetchMove(currentFEN); });
+            fetchMove(currentFEN);
         }
     } @catch (NSException *ex) {
         dbg([NSString stringWithFormat:@"setter err: %@", ex.reason]);
+    }
+}
+
+static void hook_setEncodedMoves(id self, SEL _cmd, NSString *encoded) {
+    if (gOrigSetEncoded) gOrigSetEncoded(self, _cmd, encoded);
+    NSString *snapshot = [encoded copy] ?: @"";
+    if (NSThread.isMainThread) consumeEncodedMoves(self, snapshot);
+    else {
+        __weak id game = self;
+        dispatch_async(dispatch_get_main_queue(), ^{ consumeEncodedMoves(game, snapshot); });
     }
 }
 
