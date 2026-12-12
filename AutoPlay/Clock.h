@@ -151,14 +151,17 @@ struct TurnClock {
     double sampledAt = 0;
     bool visible = false;
 
+    double estimate(double now) const {
+        return sample < 0 ? NoClock : std::max(0.0, sample - std::max(0.0, now - sampledAt));
+    }
+
     double update(double now, double value) {
         visible = value >= 0 && std::isfinite(value);
         if (visible && value != sample) {
             sample = value;
             sampledAt = now;
         }
-        if (sample < 0) return NoClock;
-        return std::max(0.0, sample - std::max(0.0, now - sampledAt));
+        return estimate(now);
     }
 };
 

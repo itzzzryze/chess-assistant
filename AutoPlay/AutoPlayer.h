@@ -39,6 +39,7 @@
 @property(nonatomic, readonly) NSString *status;
 @property(nonatomic, readonly) NSString *lastMove;
 @property(nonatomic, readonly) NSString *clockText;
+@property(nonatomic, readonly) NSString *timingPreview;
 @property(nonatomic, readonly) BOOL canPlayOnce;
 @property(nonatomic, readonly) BOOL canSkip;
 @property(nonatomic, readonly) BOOL canTakeOver;

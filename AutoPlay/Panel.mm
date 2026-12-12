@@ -56,7 +56,7 @@ NSString *secondsText(double seconds) {
     UIStackView *_actions;
     UISlider *_delaySlider;
     UIStepper *_delayStep;
-    UILabel *_state, *_clock, *_last, *_delayValue, *_opening, *_jitterValue, *_percent;
+    UILabel *_state, *_clock, *_last, *_delayValue, *_preview, *_opening, *_jitterValue, *_percent;
 }
 
 - (instancetype)initWithPlayer:(CHAutoPlayer *)player dismiss:(void (^)(void))dismiss {
@@ -144,6 +144,7 @@ NSString *secondsText(double seconds) {
     _turn = nil;
     _actions = nil;
     _clock = nil;
+    _preview = nil;
     _opening = nil;
     _state = label(@"", YES);
     _last = label(@"", YES);
@@ -180,8 +181,9 @@ NSString *secondsText(double seconds) {
     _delayStep.accessibilityValue = _delaySlider.accessibilityValue = _delayValue.text;
     [_delayStep addTarget:self action:@selector(stepDelay:) forControlEvents:UIControlEventValueChanged];
     [self addArrangedSubview:row(_delaySlider, _delayStep)];
-    [self addArrangedSubview:label(natural ? @"Quick on forced replies, longer on close calls. Includes engine time."
-                                         : @"Wait this long after the engine is ready.", YES)];
+    _preview = label(@"", YES);
+    _preview.accessibilityIdentifier = @"AutoPlayTimingPreview";
+    [self addArrangedSubview:_preview];
     [self addArrangedSubview:divider()];
     [self addArrangedSubview:label(@"My clock")];
     [self segments:@[@"Auto", @"Below", @"Above", @"Off"] selected:int(_o.clockSide)
@@ -260,6 +262,7 @@ NSString *secondsText(double seconds) {
     _once.hidden = !_o.enabled && !_once.enabled;
     if (!_o.enabled) return;
     _clock.text = _player.clockText;
+    _preview.text = _player.timingPreview;
     _opening.text = [NSString stringWithFormat:@"First %ld %@", (long)_o.openingMoves, _o.openingMoves == 1 ? @"move" : @"moves"];
     NSString *action = [self turnTitle];
     _turn.accessibilityLabel = action;
@@ -321,6 +324,7 @@ NSString *secondsText(double seconds) {
     if (_o.pace == Pace::Natural) _o.typicalTime = seconds;
     else _o.fixedDelay = seconds;
     _delayStep.accessibilityValue = _delaySlider.accessibilityValue = _delayValue.text = secondsText(seconds);
+    _preview.text = _player.timingPreview;
     [_o save:NSUserDefaults.standardUserDefaults];
 }
 - (void)openingOn:(UISwitch *)s {
@@ -353,6 +357,7 @@ NSString *secondsText(double seconds) {
 - (void)jitter:(UISlider *)s {
     _o.jitter = round(s.value * 10) / 10;
     s.accessibilityValue = _jitterValue.text = [NSString stringWithFormat:@"±%.1f s", _o.jitter];
+    _preview.text = _player.timingPreview;
     [_o save:NSUserDefaults.standardUserDefaults];
 }
 - (void)percent:(UISlider *)s {

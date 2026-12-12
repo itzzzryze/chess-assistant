@@ -16,6 +16,7 @@ To choose the opening yourself, open **♟ → Auto Play**, turn it on, choose *
 - **Natural** uses **Typical think time** as a guide. Forced replies and straightforward recaptures are quick. Close choices, risky sacrifices and tough defenses can earn a longer think. Stockfish compares the top evaluations and tracks changes to its preferred move. Maia considers how spread out its move probabilities are. Search time counts toward the pause.
 - **Fixed** waits after the suggestion is ready. Optional jitter is under **More options**. An upgrade keeps the old fixed delay. Select Natural to try the new timing.
 - Both controls go from **0 to 120 seconds**. Use the slider for large changes and **− / +** for an exact value. Zero skips the added delay. Engine work and the gesture still take time.
+- As you move the slider, the caption under **Natural** estimates routine and critical think times using the selected clock. Each move still gets its own timing.
 
 ### Your clock
 

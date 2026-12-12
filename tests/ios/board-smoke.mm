@@ -312,9 +312,17 @@ static void checkLabels(UIView *v, CGFloat width) {
     [mode sendActionsForControlEvents:UIControlEventValueChanged];
     UISlider *delay = (UISlider *)control(panel, @"Typical think time");
     CHECK(delay);
+    UILabel *preview = nil;
+    for (UIView *item in panel.arrangedSubviews)
+        if ([item.accessibilityIdentifier isEqual:@"AutoPlayTimingPreview"]) preview = (UILabel *)item;
+    CHECK(preview && [preview.text containsString:@"Routine"] && [preview.text containsString:@"Critical"]);
     delay.value = 1;
     [delay sendActionsForControlEvents:UIControlEventValueChanged];
     CHECK(player.options.typicalTime == 120);
+    CHECK([preview.text isEqual:player.timingPreview] && ![preview.text containsString:@"120 s"]);
+    self.bottom.text = @"0:04";
+    CHECK([player.timingPreview containsString:@"No extra wait"]);
+    self.bottom.text = @"10:00";
     UIStepper *step = (UIStepper *)control(panel, @"Adjust seconds");
     CHECK(step && step.value == step.maximumValue);
     step.value -= 1;
@@ -323,6 +331,7 @@ static void checkLabels(UIView *v, CGFloat width) {
     delay.value = sliderFromSeconds(7);
     [delay sendActionsForControlEvents:UIControlEventValueChanged];
     CHECK(player.options.typicalTime == 7);
+    CHECK([preview.text containsString:@"2.7 s"] && [preview.text containsString:@"15 s"]);
     auto restored = [CHAutoOptions new];
     [restored load:NSUserDefaults.standardUserDefaults];
     CHECK(restored.openingMoves == 5 && restored.typicalTime == 7 && restored.pace == Pace::Natural);

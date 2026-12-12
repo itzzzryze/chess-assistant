@@ -26,6 +26,13 @@ NSString *displayClock(double value) {
     if (t < 10) return [NSString stringWithFormat:@"0:%04.1f", value];
     return [NSString stringWithFormat:@"%ld:%02ld", (long)t/60, (long)t%60];
 }
+
+NSString *durationText(double seconds) {
+    if (seconds <= 0) return @"0 s";
+    if (seconds < .1) return @"<0.1 s";
+    if (seconds >= 10 || floor(seconds) == seconds) return [NSString stringWithFormat:@"%.0f s", seconds];
+    return [NSString stringWithFormat:@"%.1f s", seconds];
+}
 } // namespace
 
 @implementation CHAutoPlayer {
@@ -97,14 +104,54 @@ NSString *displayClock(double value) {
     return _clock.update(now(), [self clockValue]);
 }
 
-- (int)searchLimitMs {
-    if (!_options.enabled || ![self eligible] || self.inOpening || _game.skipped) return 0;
+- (Timing)timing {
+    return {_options.pace, _options.pace == Pace::Natural ? _options.typicalTime : _options.fixedDelay,
+            _options.jitterEnabled ? _options.jitter : 0};
+}
+
+- (Decision)turnInfo {
     Decision d;
     d.moveNumber = _game.completed + 1;
-    d.pieces = _game.board.pieces;
+    if (_game.board.pieces) d.pieces = _game.board.pieces;
+    if (_options.pace == Pace::Natural && _lastSource == _options.clockSide)
+        d.observedGain = _gains.amount();
+    return d;
+}
+
+- (NSString *)timingPreview {
+    Timing t = [self timing];
+    double remaining = [self clockValue];
+    if (remaining < 0 && _options.clockSide != ClockSide::Off && _lastSource == _options.clockSide)
+        remaining = _clock.estimate(now());
+    if (remaining == 0) return @"Auto Play stops when your clock reaches zero.";
+    if (t.seconds == 0 || (remaining > 0 && remaining <= _options.hurrySeconds))
+        return @"No extra wait. The engine still needs time to choose a move.";
+    if (t.pace == Pace::Fixed) {
+        if (t.jitter > 0)
+            return [NSString stringWithFormat:@"After analysis, wait %@ to %@ when time allows.",
+                    durationText(thinkTime(t, Difficulty::Normal, 0, 0)),
+                    durationText(thinkTime(t, Difficulty::Normal, 1, 1))];
+        return @"Wait this long after analysis when time allows.";
+    }
+    // Use the center of the timing distribution without drawing a move or
+    // changing the scheduled deadline as the player drags the slider.
+    const auto d = [self turnInfo];
+    auto estimate = [&](Difficulty level) {
+        Deadline preview;
+        preview.plan(0, 0, t, level, .5, .5);
+        preview.constrain(0, 0, remaining, d, level, int(_options.hurrySeconds));
+        return durationText(preview.wait(0));
+    };
+    if (_options.forcedOnly)
+        return [NSString stringWithFormat:@"Only legal reply · about %@ including analysis.", estimate(Difficulty::Forced)];
+    return [NSString stringWithFormat:@"Routine %@  ·  Critical %@\nEstimates include engine time.",
+            estimate(Difficulty::Routine), estimate(Difficulty::Critical)];
+}
+
+- (int)searchLimitMs {
+    if (!_options.enabled || ![self eligible] || self.inOpening || _game.skipped) return 0;
     const double remaining = [self remaining];
-    if (_options.pace == Pace::Natural) d.observedGain = _gains.amount();
-    return playerSearchMs(remaining, d, int(_options.hurrySeconds), _options.pace, _options.typicalTime);
+    return playerSearchMs(remaining, [self turnInfo], int(_options.hurrySeconds), _options.pace, _options.typicalTime);
 }
 
 - (BOOL)canPlayOnce { return _primary.length && !_input && [self eligible]; }
@@ -331,7 +378,7 @@ NSString *displayClock(double value) {
     if (!_once && _options.alternateEnabled && _alternative.length &&
         arc4random_uniform(100) < _options.alternatePercent) chosen = _alternative;
 
-    Decision d;
+    Decision d = [self turnInfo];
     std::string after;
     if (!chess::inspectMove(_fen.UTF8String, chosen.UTF8String, d, after) ||
         !readBoard(after, _expected)) {
@@ -340,8 +387,6 @@ NSString *displayClock(double value) {
     }
     d.moveNumber = _game.completed + 1;
     d.choices = _choices;
-    if (_options.pace == Pace::Natural && _lastSource == _options.clockSide)
-        d.observedGain = _gains.amount();
     d.recapture = d.capture && _game.lastCapture == square([chosen characterAtIndex:2], [chosen characterAtIndex:3]);
     _decision = d;
     if (!_once && _options.forcedOnly && d.legal != 1) return;
@@ -349,8 +394,7 @@ NSString *displayClock(double value) {
     _planned = chosen;
     _expectedFen = std::move(after);
     _stopReason = nil;
-    Timing t{_options.pace, _options.pace == Pace::Natural ? _options.typicalTime : _options.fixedDelay,
-             _options.jitterEnabled ? _options.jitter : 0};
+    Timing t = [self timing];
     const double ready = now();
     if (_once) _deadline.start(_turnStart, ready, t.pace, 0);
     else _deadline.plan(_turnStart, ready, t, _level, quantile(), quantile());
