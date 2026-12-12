@@ -4,7 +4,7 @@ Run commands from the repository root. No test connects to a chess account.
 
 ## Quick checks
 
-Use a C++17 compiler and Node 20 or newer. These checks cover settings ranges, time formats, clock selection, search budgets, manual openings, touch sequences and PGN export.
+Use a C++17 compiler and Node 20 or newer. These checks cover settings ranges, time formats, clock selection, search budgets, manual openings, touch sequences and PGN export. The pacing suite replays 50,000 seeded turns with coarse readings, missing labels, clock corrections and increments. It checks that a pending deadline never moves later and that time pressure removes any remaining wait.
 
 ```bash
 tests/autoplay/run.sh

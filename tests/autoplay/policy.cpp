@@ -241,6 +241,49 @@ static void testPacing() {
     assert(quick.limited && patient.limited && quick.due * 1.7 < patient.due);
 }
 
+// Replay quantized clock readings, stalled views, missing labels and both
+// directions of server correction at different points in an engine search.
+static void testClockReplays() {
+    std::mt19937 random(760235);
+    auto draw = [&]() { return double(random()) / random.max(); };
+    for (int i = 0; i < 50000; ++i) {
+        Timing t{i % 2 ? Pace::Natural : Pace::Fixed, secondsFromStep(random() % (MaxStep + 1)), 2 * draw()};
+        const auto level = Difficulty(random() % 5);
+        const int hurry = HurrySeconds[random() % 4];
+        Decision d;
+        d.pieces = 2 + random() % 31;
+        d.moveNumber = 1 + random() % 70;
+        if (i % 3 == 0) d.observedGain = 10 * draw();
+        const double turn = 100000 * draw(), ready = turn + 8 * draw();
+        double actual = (i % 3 == 0 ? 3600 : 120) * draw();
+        double now = ready;
+        TurnClock clock;
+        if (i % 4) clock.update(turn, std::floor(actual));
+        actual = std::max(0., actual - (ready - turn));
+        Deadline deadline;
+        deadline.plan(turn, ready, t, level, draw(), draw());
+        double previous = deadline.due;
+        for (int step = 0; step < 32; ++step) {
+            double elapsed = step ? .05 + draw() * .45 : 0;
+            now += elapsed;
+            actual = std::max(0., actual - elapsed);
+            if (step == 10) actual = 15 * draw();
+            if (step == 20) actual += 120 * draw();
+            const double scale = actual < 10 ? 10 : 1;
+            const double label = std::floor(actual * scale) / scale;
+            const double reading = (step % 8 < 3 || (i % 4 == 0 && step < 5)) ? NoClock : label;
+            const double estimate = clock.update(now, reading);
+            if (estimate >= 0) assert(estimate <= clock.sample);
+            deadline.constrain(turn, now, estimate, d, level, hurry);
+            const double wait = deadline.wait(now);
+            assert(deadline.due <= previous && std::isfinite(wait) && wait <= MaxThink + 1e-8);
+            if (estimate >= 0) assert(wait <= std::max(0., estimate - hurry) + 1e-8);
+            if (t.seconds == 0 || (estimate >= 0 && estimate <= hurry)) assert(wait == 0);
+            previous = deadline.due;
+        }
+    }
+}
+
 static void testOpening() {
     Board start = board(Initial);
     assert(start.initial());
@@ -308,6 +351,7 @@ int main() {
     testClocks();
     testIncrements();
     testPacing();
+    testClockReplays();
     testOpening();
     std::puts("Auto Play clock, pacing, delay, validation and opening tests passed");
 }
