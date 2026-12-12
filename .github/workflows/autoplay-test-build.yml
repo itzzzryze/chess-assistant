@@ -1,0 +1,88 @@
+name: Auto Play iPhone test build
+on:
+  push:
+    branches: [feature/autoplay-controls]
+    paths:
+      - '*.xm'
+      - '*.mm'
+      - '*.cpp'
+      - '*.h'
+      - 'Makefile'
+      - 'AutoPlay/**'
+      - 'scripts/*-ios.sh'
+      - 'scripts/test-ipa.sh'
+      - '.github/workflows/autoplay-test-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Check timing, opening handoff, gesture policy, and PGN export
+        run: |
+          set -euo pipefail
+          echo "THEOS=$RUNNER_TEMP/theos" >> "$GITHUB_ENV"
+          for test in tests/autoplay-sequence.cpp tests/autoplay/policy.cpp; do
+            c++ -std=c++17 -Wall -Wextra -Werror -pedantic "$test" -o "$RUNNER_TEMP/check"
+            "$RUNNER_TEMP/check"
+          done
+          node --test tests/lichess-review.test.cjs
+
+      - name: Install pinned Theos toolchain and iOS SDK
+        run: |
+          set -euo pipefail
+          git clone --quiet https://github.com/theos/theos.git "$THEOS"
+          git -C "$THEOS" checkout -q 8167f59de02fd32cf45b16bfcb1330dfa5c9974c
+          git -C "$THEOS" submodule update --init --recursive -j4
+          cd "$RUNNER_TEMP"
+          curl -fLsS --retry 3 -o toolchain.tar.xz 'https://github.com/L1ghtmann/llvm-project/releases/download/test-210562a/iOSToolchain-x86_64.tar.xz'
+          curl -fLsS --retry 3 -o sdk.tar.xz 'https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS16.5.sdk.tar.xz'
+          echo 'a72a7a577e2fbe2838b6b5e9c72034fa7d114af96f0e1d4b016f18730ce4056e  toolchain.tar.xz' | sha256sum -c
+          echo '5e0fd3f01266cce4ce012d4a99b38eb56578fca40d09edc81cd83dee958202fb  sdk.tar.xz' | sha256sum -c
+          tar xf toolchain.tar.xz -C "$THEOS/toolchain"
+          tar xf sdk.tar.xz -C "$THEOS/sdks"
+          echo "$THEOS/toolchain/linux/iphone/bin" >> "$GITHUB_PATH"
+
+      - name: Build Stockfish 18 for arm64
+        run: |
+          git clone --depth 1 --branch sf_18 https://github.com/official-stockfish/Stockfish.git sf
+          test "$(git -C sf rev-parse HEAD)" = cb3d4ee9b47d0c5aae855b12379378ea1439675c
+          make -C sf/src net
+          scripts/build-stockfish-ios.sh
+
+      - name: Verify Maia model and build assistant
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download maia-model --repo epic0001/chess-assistant --pattern maia3_5m.mlpackage.zip --output model.zip
+          echo '2bcb6da75fad98af225bdb178c8aebe40da592394f52b48f2be63b03273a8053  model.zip' | sha256sum -c
+          unzip -q model.zip -d "$RUNNER_TEMP/model"
+          model="$RUNNER_TEMP/model/maia3_5m.mlpackage"
+          cp "$model/Manifest.json" maia_mfst.json
+          cp "$model/Data/com.apple.CoreML/model.mlmodel" maia_model.bin
+          cp "$model/Data/com.apple.CoreML/weights/weight.bin" maia_wghts.bin
+          make -j3 all FINALPACKAGE=1
+
+      - name: Verify the packaged IPA and single assistant link
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v2.5.5 --pattern 'ChessAssistant_v2.5.5_Chess4.10.22_arm64.ipa' --output "$RUNNER_TEMP/base.ipa"
+          name="ChessAssistant-AutoPlay-${GITHUB_SHA:0:7}"
+          scripts/test-ipa.sh "$RUNNER_TEMP/base.ipa" "$name.ipa"
+          echo "NAME=$name" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.NAME }}
+          path: ${{ env.NAME }}.ipa
+          compression-level: 0
+          if-no-files-found: error
