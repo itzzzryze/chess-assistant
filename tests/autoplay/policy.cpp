@@ -68,6 +68,8 @@ static void testPacing() {
     basic.moveNumber = 20;
     basic.legal = 32;
     basic.ambiguity = stockfishAmbiguity(200, 0);
+    assert(difficulty(basic) == Difficulty::Routine);
+    basic.ambiguity = stockfishAmbiguity(100, 0);
     assert(difficulty(basic) == Difficulty::Normal);
     basic.ambiguity = stockfishAmbiguity(47, 45);
     assert(difficulty(basic) == Difficulty::Complex);
@@ -115,7 +117,14 @@ static void testPacing() {
         if (step) assert(seconds > secondsFromStep(step-1));
     }
     assert(secondsFromStep(MaxStep) == MaxThink);
-    assert(searchLimitMs(5, basic) == 80);
+    assert(searchLimitMs(5, basic) <= 80);
+    assert(searchLimitMs(1, basic) < searchLimitMs(5, basic));
+    for (Input method : {Input::Automatic, Input::Tap, Input::Drag}) {
+        assert(gestureTiming(30).delivery(method) == gestureTiming(NoClock).delivery(method));
+        assert(gestureTiming(10).delivery(method) < gestureTiming(30).delivery(method));
+        assert(gestureTiming(4).delivery(method) < gestureTiming(10).delivery(method));
+        assert(gestureTiming(4).delivery(method) >= .10);
+    }
     assert(searchLimitMs(NoClock, basic) == 0);
     assert(searchLimitMs(120, basic) < searchLimitMs(900, basic));
 
@@ -138,11 +147,18 @@ static void testPacing() {
     for (int hurry : HurrySeconds) {
         d.start(0, 0, Pace::Natural, 120);
         d.constrain(0, 0, hurry + 0.1, basic, Difficulty::Critical, hurry);
-        assert(d.wait(0) > 0 && d.wait(0) < .1);
+        assert(d.wait(0) >= 0 && d.wait(0) < .1);
         d.constrain(0, 0, hurry, basic, Difficulty::Critical, hurry);
         assert(d.wait(0) == 0);
         assert(searchLimitMs(hurry, basic, hurry) <= 100);
     }
+    Timing slow{Pace::Natural, 120, 0};
+    Deadline quick, patient;
+    quick.plan(0, 0, slow, Difficulty::Complex, .05, .02);
+    patient.plan(0, 0, slow, Difficulty::Complex, .95, .98);
+    quick.constrain(0, 0, 60, basic, Difficulty::Complex);
+    patient.constrain(0, 0, 60, basic, Difficulty::Complex);
+    assert(quick.limited && patient.limited && quick.due * 1.7 < patient.due);
 }
 
 static void testOpening() {

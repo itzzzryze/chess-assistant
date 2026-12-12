@@ -16,6 +16,25 @@ enum class Input { Automatic, Tap, Drag };
 enum class ClockSide { Auto, Below, Above, Off };
 enum class Difficulty { Forced, Routine, Normal, Complex, Critical };
 
+struct GestureTiming {
+    int tapMs = 50;
+    int nextTapMs = 150;
+    int dragStartMs = 35;
+    int dragStepMs = 18;
+    static constexpr int DragSteps = 8;
+
+    double delivery(Input input) const {
+        return (input == Input::Drag ? dragStartMs + DragSteps * dragStepMs :
+                                      2 * tapMs + nextTapMs) / 1000.0;
+    }
+};
+
+inline GestureTiming gestureTiming(double remaining) {
+    if (remaining < 0 || remaining > 20) return {};
+    if (remaining > 7) return {40, 90, 30, 15};
+    return {30, 60, 25, 12};
+}
+
 struct Decision {
     int legal = 0;
     int moveNumber = 1;
@@ -33,7 +52,7 @@ struct Decision {
 };
 
 inline double stockfishAmbiguity(int firstCP, int secondCP) {
-    return std::exp(-std::abs(double(firstCP) - secondCP) / 85.0);
+    return std::exp(-std::abs(double(firstCP) - secondCP) / 50.0);
 }
 
 inline double maiaAmbiguity(double first, double second) {
@@ -51,10 +70,10 @@ inline Difficulty difficulty(const Decision& d) {
     if (d.capture) score += 0.10;
     if (d.givesCheck) score += 0.08;
     if (d.promotion) score += 0.15;
-    if (d.moveNumber <= 6 && !d.inCheck && !d.promotion) score -= 0.24;
+    if (d.moveNumber <= 6 && !d.inCheck && !d.promotion) score -= 0.32;
     if (score < 0.19) return Difficulty::Routine;
     if (score < 0.49) return Difficulty::Normal;
-    if (score < 0.71) return Difficulty::Complex;
+    if (score < 0.79) return Difficulty::Complex;
     return Difficulty::Critical;
 }
 
@@ -92,14 +111,16 @@ inline double thinkTime(const Timing& t, Difficulty level, double u, double v) {
 inline double clockBudget(double remaining, const Decision& d, Difficulty level, int hurry = 5) {
     if (remaining < 0) return MaxThink;
     if (remaining <= hurry) return 0;
-    const double moves = d.pieces <= 8 ? 15.0 : (d.moveNumber <= 10 ? 36.0 : 25.0);
+    const double moves = d.pieces <= 8 ? 20.0 : (d.moveNumber <= 10 ? 40.0 : 30.0);
     double weight = 1.0;
     if (level == Difficulty::Critical) weight = 1.85;
     else if (level == Difficulty::Complex) weight = 1.40;
     else if (level == Difficulty::Routine) weight = 0.61;
     else if (level == Difficulty::Forced) weight = 0.22;
-    const double reserve = std::min(12.0, 1.0 + 0.045 * remaining);
-    double available = (remaining - reserve) * weight / moves;
+    // Future touches and board updates use real time, even at zero delay.
+    // Budget them before deciding how much of a short clock is free to spend.
+    const double reserve = std::min(12.0, 1.0 + 0.045 * remaining) + moves * 0.24;
+    double available = std::max(0.0, remaining - reserve) * weight / moves;
     if (remaining < hurry + 25) available *= (remaining - hurry) / 25;
     return std::min({MaxThink, available, remaining * 0.10});
 }
@@ -109,17 +130,26 @@ inline double clockBudget(double remaining, const Decision& d, Difficulty level,
 // the same clock limit. A clock correction can shorten but never extend a turn.
 struct Deadline {
     double due = 0;
+    double share = 1;
     bool limited = false;
 
     void start(double turn, double ready, Pace pace, double desired) {
         due = (pace == Pace::Natural ? turn : ready) + std::clamp(desired, 0.0, MaxThink);
+        share = 1;
         limited = false;
+    }
+    void plan(double turn, double ready, const Timing& t, Difficulty level, double u, double v) {
+        start(turn, ready, t.pace, thinkTime(t, level, u, v));
+        // Keep variation even when the chosen typical time dwarfs the budget.
+        // Use the same draw throughout this turn, including clock corrections.
+        if (t.pace == Pace::Natural)
+            share = 0.5 + 0.25 * std::clamp(u + v, 0.0, 2.0);
     }
     void constrain(double turn, double now, double remaining, const Decision& d, Difficulty level, int hurry = 5) {
         if (remaining < 0 || !std::isfinite(remaining)) return;
         const double accounted = remaining + std::max(0.0, now - turn);
         const double cap = remaining <= hurry ? now :
-            std::min(turn + clockBudget(accounted, d, level, hurry), now + remaining - hurry);
+            std::min(turn + share * clockBudget(accounted, d, level, hurry), now + remaining - hurry);
         if (cap < due) { due = cap; limited = true; }
     }
     double wait(double now) const { return std::max(0.0, due - now); }
@@ -127,7 +157,9 @@ struct Deadline {
 
 inline int searchLimitMs(double remaining, const Decision& d, int hurry = 5) {
     if (remaining < 0 || !std::isfinite(remaining)) return 0; // use the configured depth
-    if (remaining <= 5) return 80;
+    if (remaining <= 2) return 30;
+    if (remaining <= 5) return 55;
+    if (remaining <= 10) return 80;
     const double budget = clockBudget(remaining, d, Difficulty::Normal, hurry);
     return int(std::clamp(650.0 * budget, 100.0, 8000.0));
 }

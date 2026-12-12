@@ -83,15 +83,16 @@ int main(int argc, char **argv) {
                 d.changes = result.lines[0].changes;
                 d.recapture = d.capture && square(choice[2], choice[3]) == game.lastCapture;
                 auto level = difficulty(d);
-                double raw = thinkTime(timing, level, draw(), draw());
+                double u = draw(), v = draw();
+                double raw = thinkTime(timing, level, u, v);
                 Deadline deadline;
-                deadline.start(0, latency, timing.pace, raw);
+                deadline.plan(0, latency, timing, level, u, v);
                 double before = clock;
                 deadline.constrain(0, latency, std::max(0., clock - latency), d, level);
                 double wait = deadline.wait(latency);
                 CHECK(wait >= 0 && wait <= raw && wait <= MaxThink);
                 if (clock - latency <= 5) { CHECK(wait == 0); ++s.pressure; }
-                double delivery = .25;
+                double delivery = gestureTiming(std::max(0., clock - latency - wait)).delivery(Input::Automatic);
                 clock -= wait + latency + delivery;
                 ++s.moves;
                 if (level == Difficulty::Forced) ++s.forced;

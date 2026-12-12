@@ -274,7 +274,8 @@ NSString *displayClock(double value) {
     Timing t{_options.pace, _options.pace == Pace::Natural ? _options.typicalTime : _options.fixedDelay,
              _options.jitterEnabled ? _options.jitter : 0};
     const double ready = now();
-    _deadline.start(_turnStart, ready, t.pace, _once ? 0 : thinkTime(t, _level, quantile(), quantile()));
+    if (_once) _deadline.start(_turnStart, ready, t.pace, 0);
+    else _deadline.plan(_turnStart, ready, t, _level, quantile(), quantile());
     _countdownStart = ready;
     _waiting = YES;
     ++_generation;
@@ -304,6 +305,7 @@ NSString *displayClock(double value) {
     if (_countdown) _countdown(-1, 0);
     CHBoardInput *input = [[CHBoardInput alloc] initWithBoard:_board move:_planned flipped:_flipped input:_options.input];
     if (!input) { [self hold:@"Board unavailable"]; return; }
+    input.timing = gestureTiming([self remaining]);
     __weak CHAutoPlayer *weakSelf = self;
     NSUInteger generation = _generation;
     input.canContinue = ^BOOL{

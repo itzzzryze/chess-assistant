@@ -10,6 +10,7 @@ typedef NS_ENUM(NSInteger, CHGestureResult) {
 // object on any turn change, manual interaction, pause or replacement board.
 @interface CHBoardInput : NSObject
 @property(nonatomic, readonly) BOOL retried;
+@property(nonatomic) autoplay::GestureTiming timing;
 @property(nonatomic, copy) BOOL (^canContinue)(void);
 @property(nonatomic, copy) void (^awaitingBoard)(void);
 @property(nonatomic, copy) void (^finished)(CHGestureResult);

@@ -186,11 +186,12 @@ using AutoStep = AutoPlaySequence::Step;
     event.contact.boardWindow = _window;
     _contact = event;
     if (![event sendPhase:UITouchPhaseBegan at:point]) { [self stop:CHGestureFailed]; return; }
-    if (!_ended) [self continueContact:_sequence.step == AutoStep::Drag ? 8 : 0];
+    if (!_ended) [self continueContact:_sequence.step == AutoStep::Drag ? autoplay::GestureTiming::DragSteps : 0];
 }
 
 - (void)continueContact:(int)remaining {
-    int delay = _sequence.step == AutoStep::Drag ? (remaining == 8 ? 35 : 18) : 50;
+    int delay = _sequence.step == AutoStep::Drag ?
+        (remaining == autoplay::GestureTiming::DragSteps ? _timing.dragStartMs : _timing.dragStepMs) : _timing.tapMs;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delay * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
         CHBoardEvent *event = _contact;
         if (!event || ![self ready] || event.contact.receiver.window != _window) {
@@ -214,7 +215,7 @@ using AutoStep = AutoPlaySequence::Step;
 
 - (void)gestureEnded {
     _sequence.gestureEnded(_promotion != nil);
-    int delay = 150;
+    int delay = _timing.nextTapMs;
     if (_sequence.step == AutoStep::Promote) delay = 320;
     if (_sequence.step == AutoStep::Verify) {
         // Ignore an animation's first frame and allow two 500 ms board polls.
