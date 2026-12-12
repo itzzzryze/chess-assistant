@@ -1,0 +1,35 @@
+name: Attach verified MenuMotion IPA
+on:
+  push:
+    branches: [release/menu-42bd5b2]
+    paths: ['.github/workflows/release-menu.yml']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Reassemble and verify the original-font build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ipa=ChessAssistant_v2.10.0_Chess4.10.22_arm64.ipa
+          path=Payload/Chess.app/Frameworks/Chess.dylib
+          gh release download v2.5.5 -p ChessAssistant_v2.5.5_Chess4.10.22_arm64.ipa -O "$ipa"
+          echo "3c669575914ebf833fe54298779ce82aec2ad0a80a8a17710e53cb8ad72d778a  $ipa" | sha256sum -c
+          unzip -p "$ipa" "$path" > base
+          mkdir -p "$(dirname "$path")"
+          zstd -d --long=31 --patch-from=base menu210.zst -o "$path"
+          echo "047518c1aa2a879cbd4fae764f2f5acf227a0bf1bb7fb623f1bc18bb20ac7479  $path" | sha256sum -c
+          chmod 755 "$path"
+          zip -q "$ipa" "$path"
+          unzip -tq "$ipa"
+          unzip -p "$ipa" "$path" | cmp - "$path"
+          sha256sum "$ipa" | tee SHA256SUMS.txt
+          gh release create v2.10.0 "$ipa" SHA256SUMS.txt --latest --target 42bd5b22d8e075eebc07c3f9c9e326602e5b9a72 --title 'Chess Assistant v2.10.0 for iOS — MenuMotion and opening repertoire' --notes 'The floating button opens the compact six-tab MenuMotion ImGui window with original Tahoma fonts, animated controls and adjustable scaling. Preview and save 52 openings for White and Black.
+
+          The arm64 IPA requires signing. All 81 simulator scenarios passed using the fallback fonts. The attached build includes original Tahoma and has not been tested on a physical iPhone. For bot practice and analysis only.'
