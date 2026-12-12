@@ -68,8 +68,18 @@ enum Scenario {
     ConfirmBeforeRetry, FastReply, Resume, EarlyHandoff, Hurry, ClockOff, WrongClockZero,
     OnlyOneInOpening, MissedTurn, ManualBeforeOffer, Transient, Unsettled, BusyRetry,
     Takeback, Syncing, LateClock, MissingClock, BypassMissingClock, OffWithoutClock,
-    EstimatedClock, ManualDuringClockWait, CoveredDestination, CoveredDrag, CoveredPlace, Total
+    EstimatedClock, ManualDuringClockWait, CoveredDestination, CoveredDrag, CoveredPlace,
+    HeldForTurn, ReleasedBeforeTurn, Total
 };
+
+@interface TestFinger : UITouch
+@property(nonatomic, weak) UIView *owner;
+@property(nonatomic) UITouchPhase current;
+@end
+@implementation TestFinger
+- (UIView *)view { return _owner; }
+- (UITouchPhase)phase { return _current; }
+@end
 
 @interface TestBoard : UIView
 @property(nonatomic, strong) CHAutoPlayer *player;
@@ -457,7 +467,8 @@ static void checkLabels(UIView *v, CGFloat width) {
     board.contacts = [NSMutableArray array];
     board.test = test;
     board.player = player;
-    board.playerColor = board.flipped = test == Stuck || test == BlackOpening;
+    board.playerColor = board.flipped = test == Stuck || test == BlackOpening ||
+        test == HeldForTurn || test == ReleasedBeforeTurn;
     [self.window.rootViewController.view addSubview:board];
     __weak TestBoard *weakBoard = board;
     player.validBoard = ^BOOL(UIView *candidate, NSInteger color, BOOL flipped, NSString *fen) {
@@ -478,6 +489,20 @@ static void checkLabels(UIView *v, CGFloat width) {
     if (test == Takeback) {
         [board observe:@"rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2"];
         position = e5;
+    }
+    if (test == HeldForTurn || test == ReleasedBeforeTurn) {
+        [board observe:start];
+        auto finger = [TestFinger new];
+        finger.owner = board;
+        finger.current = UITouchPhaseBegan;
+        [player trackContact:finger];
+        if (test == HeldForTurn) {
+            finger.current = UITouchPhaseStationary;
+            [board observe:position];
+            CHECK(player.skipped);
+        }
+        finger.current = UITouchPhaseEnded;
+        [player trackContact:finger];
     }
     board.position = position;
     [board observe:position];
@@ -607,7 +632,7 @@ static void checkLabels(UIView *v, CGFloat width) {
                 CHECK(!board.contacts.count && player.skipped && [player.status containsString:@"Takeback"]);
                 break;
             case Skip: case Hold: case ClockZero: case Illegal: case Covered: case ManualBeforeOffer: case Unsettled:
-            case ManualDuringClockWait: case CoveredDestination:
+            case ManualDuringClockWait: case CoveredDestination: case HeldForTurn:
                 CHECK(!board.contacts.count && player.skipped);
                 break;
             case Menu: case NotForced: case Replaced: case WrongTurn: case Preflight: case CorrectedFEN: case MissedTurn:

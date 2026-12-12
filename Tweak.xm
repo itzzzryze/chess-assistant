@@ -836,8 +836,7 @@ static void setupFloatingButton(void) {
     // Real board input always takes precedence. Our gestures are sent to the
     // target view directly and never enter UIWindow's event stream.
     if (event.type == UIEventTypeTouches && gEnabled && self != gBtnWin) {
-        for (UITouch *touch in event.allTouches)
-            if (touch.phase == UITouchPhaseBegan) [gAutoPlayer manualTouch:touch.view];
+        for (UITouch *touch in event.allTouches) [gAutoPlayer trackContact:touch];
     }
     %orig;
 }

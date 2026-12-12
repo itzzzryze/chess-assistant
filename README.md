@@ -28,7 +28,7 @@ On increment clocks, **Natural** can use a portion of the time gained after each
 
 ### Staying in control
 
-- Touch the board or tap **Skip this turn** to play the current move yourself. **Resume turn** re-enables it. **Play once** uses the current suggestion without changing your opening or enabling continuous play.
+- Touch the board or tap **Skip this turn** to play the current move yourself. If your finger is already down when your turn starts, the move stays yours. **Resume turn** re-enables it. **Play once** uses the current suggestion without changing your opening or enabling continuous play.
 - Opening settings pauses pending input. Long-press **♟** to pause the entire assistant. An interruption, a takeback to your turn or a move the app cannot confirm can leave the turn with you.
 - **More options** includes a countdown ring, **Forced moves only** and **Second choice**. The last confirmed move shows its elapsed time and difficulty.
 - **Move gesture → Auto** tries two taps. If the same position is observed again after delivery, it can retry once with a drag. A confirmed retry makes drag the preference for that game. Choose **Drag** directly if your board only selects the piece. **Tap** disables retries.

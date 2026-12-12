@@ -57,6 +57,7 @@ NSString *durationText(double seconds) {
     std::string _expectedFen;
     Board _expected;
     CHBoardInput *_input;
+    NSHashTable<UITouch *> *_heldTouches;
     NSString *_stopReason;
 }
 
@@ -208,6 +209,7 @@ NSString *durationText(double seconds) {
 - (void)reset {
     [self invalidateSuggestion];
     [_reader reset];
+    [_heldTouches removeAllObjects];
     _board = nil;
     _game = {};
     _clock = {};
@@ -234,6 +236,26 @@ NSString *durationText(double seconds) {
     std::string placement(fen.UTF8String);
     placement.resize(placement.find(' '));
     return !chess::nextPosition(_expectedFen.c_str(), placement.c_str()).empty();
+}
+
+- (void)startTurnAfterTakeback:(BOOL)takeback {
+    if (!_game.ourTurn()) return;
+    BOOL held = NO;
+    for (UITouch *touch in _heldTouches) {
+        if (touch.phase == UITouchPhaseBegan || touch.phase == UITouchPhaseMoved ||
+            touch.phase == UITouchPhaseStationary) {
+            held = YES;
+            break;
+        }
+    }
+    [_heldTouches removeAllObjects];
+    if (!_options.enabled || self.inOpening) return;
+    if (takeback) { [self hold:@"Takeback · your turn"]; return; }
+    if (held) { [self hold:@"You took over this turn"]; return; }
+    // Sample before either engine starts. Maia can be loading just
+    // as a timer disappears or switches to a new view.
+    [self remaining];
+    _gains.nextTurn(_game.completed, _clock.visible ? _clock.sample : NoClock);
 }
 
 - (void)observe:(NSString *)fen board:(UIView *)board player:(NSInteger)player
@@ -271,17 +293,8 @@ NSString *durationText(double seconds) {
         _clock = {};
         _stopReason = nil;
         _turnStart = now();
-        if (_options.enabled && _game.ourTurn() && !self.inOpening && !takeback) {
-            // Sample before either engine starts. Maia can be loading just
-            // as a timer disappears or switches to a new view.
-            [self remaining];
-            _gains.nextTurn(_game.completed, _clock.visible ? _clock.sample : NoClock);
-        }
-        if (takeback) {
-            _lastMove = nil;
-            if (_options.enabled && _game.ourTurn() && !self.inOpening)
-                [self hold:@"Takeback · your turn"];
-        }
+        if (takeback) _lastMove = nil;
+        [self startTurnAfterTakeback:takeback];
     } else if (orientationChanged) {
         [self hold:@"Board rotated · your turn"];
     } else if (![_fen isEqualToString:fen]) {
@@ -361,12 +374,28 @@ NSString *durationText(double seconds) {
     else [self schedule];
 }
 
+// A manual drag can start while the opponent is moving. Only yield the new
+// turn if a finger is still down when it starts. A completed touch on the
+// opponent's turn must not skip the next automatic reply.
+- (void)trackContact:(UITouch *)touch {
+    if (touch.phase == UITouchPhaseEnded || touch.phase == UITouchPhaseCancelled) {
+        [_heldTouches removeObject:touch];
+    } else if (touch.phase == UITouchPhaseBegan) {
+        if (_game.ourTurn()) [self manualTouch:touch.view];
+        else if (_options.enabled && _board && [touch.view isDescendantOfView:_board]) {
+            if (!_heldTouches) _heldTouches = [NSHashTable weakObjectsHashTable];
+            [_heldTouches addObject:touch];
+        }
+    }
+}
+
 - (void)manualTouch:(UIView *)view {
     if (!(_options.enabled || _once || _input) || !_game.ourTurn() || (_game.skipped && !_once) || !_board) return;
     if ([view isDescendantOfView:_board]) [self hold:@"You took over this turn"];
 }
 
 - (void)resignActive {
+    [_heldTouches removeAllObjects];
     if ((_options.enabled || _once || _input) && _game.ourTurn()) [self hold:@"App interrupted · your turn"];
     else [self stopInput];
 }
