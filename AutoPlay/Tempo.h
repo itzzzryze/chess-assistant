@@ -35,11 +35,18 @@ inline GestureTiming gestureTiming(double remaining) {
     return {30, 60, 25, 12};
 }
 
+struct Choices {
+    // 0 is a clear favourite, 1 means the top two options are equally plausible.
+    double ambiguity = 0.5;
+    int changes = 0;
+    bool onlyDefense = false;
+};
+
 struct Decision {
     int legal = 0;
     int moveNumber = 1;
     int pieces = 32;
-    int changes = 0;
+    Choices choices;
     bool inCheck = false;
     bool givesCheck = false;
     bool capture = false;
@@ -47,8 +54,7 @@ struct Decision {
     bool castle = false;
     bool promotion = false;
     bool mateInOne = false;
-    // 0 is a clear favourite, 1 means the top two options are equally plausible.
-    double ambiguity = 0.5;
+    bool riskyExchange = false;
 };
 
 inline double stockfishAmbiguity(int firstCP, int secondCP) {
@@ -57,20 +63,27 @@ inline double stockfishAmbiguity(int firstCP, int secondCP) {
 
 inline double maiaAmbiguity(double first, double second) {
     if (!std::isfinite(first) || first <= 0 || !std::isfinite(second)) return 0.5;
-    return std::clamp(second / first, 0.0, 1.0);
+    // The top two can be far apart even when the remaining probability is
+    // spread over many plausible alternatives.
+    return std::clamp(std::max(second / first, 1 - 2 * first), 0.0, 1.0);
 }
 
 inline Difficulty difficulty(const Decision& d) {
     if (d.legal == 1) return Difficulty::Forced;
-    if (d.mateInOne || d.recapture || (d.castle && !d.inCheck)) return Difficulty::Routine;
-    double score = 0.46 * std::clamp(d.ambiguity, 0.0, 1.0);
+    if (d.mateInOne || (d.recapture && !d.riskyExchange) || (d.castle && !d.inCheck))
+        return Difficulty::Routine;
+    double score = 0.46 * std::clamp(d.choices.ambiguity, 0.0, 1.0);
     score += 0.20 * std::clamp((d.legal - 5) / 30.0, 0.0, 1.0);
-    score += std::min(0.20, 0.065 * d.changes);
+    score += std::min(0.20, 0.065 * d.choices.changes);
     if (d.inCheck) score += 0.24;
     if (d.capture) score += 0.10;
     if (d.givesCheck) score += 0.08;
     if (d.promotion) score += 0.15;
     if (d.moveNumber <= 6 && !d.inCheck && !d.promotion) score -= 0.32;
+    // A wide evaluation gap can signal a single saving defense. Also allow
+    // time for lines that offer material, even on a recapture square.
+    if (d.choices.onlyDefense || d.riskyExchange)
+        score = std::max(0.52, score + (d.choices.onlyDefense ? 0.42 : 0.32));
     if (score < 0.19) return Difficulty::Routine;
     if (score < 0.49) return Difficulty::Normal;
     if (score < 0.79) return Difficulty::Complex;

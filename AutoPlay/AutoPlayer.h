@@ -52,7 +52,7 @@
 - (void)observe:(NSString *)fen board:(UIView *)board player:(NSInteger)player
         flipped:(BOOL)flipped fresh:(BOOL)fresh;
 - (void)offer:(NSString *)move alternative:(NSString *)alt fen:(NSString *)fen
-        board:(UIView *)board ambiguity:(double)ambiguity changes:(int)changes;
+        board:(UIView *)board choices:(autoplay::Choices)choices;
 - (void)noSuggestion;
 - (void)invalidateSuggestion;
 - (void)reset;

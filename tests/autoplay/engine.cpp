@@ -46,6 +46,16 @@ int main() {
     CHECK(!validPosition("8/8/8/8/8/8/8/kK6 w - - 0 1"));
     CHECK(validPosition(start.c_str()));
     checkSnapshots();
+    {
+        const char *position = "4k3/5p2/8/8/2B5/8/8/4K3 w - - 0 16";
+        autoplay::Decision move;
+        std::string after;
+        CHECK(inspectMove(position, "c4f7", move, after));
+        CHECK(move.riskyExchange && move.givesCheck && move.capture);
+        CHECK(autoplay::difficulty(move) >= autoplay::Difficulty::Complex);
+        CHECK(inspectMove(position, "c4b5", move, after));
+        CHECK(!move.riskyExchange && move.givesCheck && !move.capture);
+    }
     CHECK(decodeHistory(start.c_str(), "").position == start);
     auto opening = decodeHistory(start.c_str(), "mC0Kgv5Q");
     CHECK(opening.moves == "e2e4 e7e5 g1f3 b8c6 ");

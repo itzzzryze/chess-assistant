@@ -15,6 +15,24 @@ struct EngineLine {
 
 namespace chess {
 
+inline autoplay::Choices compareLines(const EngineLine *lines, int count) {
+    autoplay::Choices result;
+    if (!lines || count < 1) return result;
+    result.changes = lines[0].changes;
+    if (count < 2 || !lines[0].hasScore || !lines[1].hasScore) return result;
+    const auto& first = lines[0];
+    const auto& second = lines[1];
+    if (first.isMate || second.isMate) {
+        result.ambiguity = first.isMate && second.isMate && (first.score > 0) == (second.score > 0) ? .6 : 0;
+        result.onlyDefense = !first.isMate && first.score >= -150 && second.isMate && second.score < 0;
+    } else {
+        result.ambiguity = autoplay::stockfishAmbiguity(first.score, second.score);
+        result.onlyDefense = first.score >= -120 && first.score <= 150 && second.score <= -250 &&
+                             double(first.score) - second.score >= 180;
+    }
+    return result;
+}
+
 bool validPosition(const char *fen);
 int legalMoves(const char *fen, char *out, int maxMoves);
 bool inspectMove(const char *fen, const char *uci, autoplay::Decision& info, std::string& after);

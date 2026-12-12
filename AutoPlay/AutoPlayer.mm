@@ -37,8 +37,7 @@ NSString *displayClock(double value) {
     TurnClock _clock;
     ClockSide _lastSource;
     NSString *_primary, *_alternative;
-    double _ambiguity;
-    int _changes;
+    Choices _choices;
     BOOL _menu, _once, _early, _waiting, _noMove, _sent;
     double _turnStart, _countdownStart, _waitForStableBoard;
     Deadline _deadline;
@@ -198,8 +197,13 @@ NSString *displayClock(double value) {
             _lastMove = nil;
         } else if ([self confirmsMove:b fen:fen]) {
             if (_input.retried) _prefersDrag = YES;
+            NSString *reason = levelName(_level);
+            if (_level >= Difficulty::Complex) {
+                if (_decision.choices.onlyDefense) reason = @"Tough defense";
+                else if (_decision.riskyExchange) reason = @"Material at risk";
+            }
             _lastMove = [NSString stringWithFormat:@"%@ · %.1f s · %@%@%@", _planned, now() - _turnStart,
-                         levelName(_level), _deadline.limited ? @" · Clock limited" : @"",
+                         reason, _deadline.limited ? @" · Clock limited" : @"",
                          _input.retried ? @" · Drag retry" : @""];
             if (_trace) _trace([@"confirmed " stringByAppendingString:_lastMove]);
         }
@@ -226,13 +230,12 @@ NSString *displayClock(double value) {
 }
 
 - (void)offer:(NSString *)move alternative:(NSString *)alt fen:(NSString *)fen
-        board:(UIView *)board ambiguity:(double)ambiguity changes:(int)changes {
+        board:(UIView *)board choices:(Choices)choices {
     if (board != _board || ![_fen isEqualToString:fen] || !_game.ourTurn() || _input) return;
     if (!move.length) { [self noSuggestion]; return; }
     _primary = [move copy];
     _alternative = [alt copy];
-    _ambiguity = ambiguity;
-    _changes = changes;
+    _choices = choices;
     _noMove = NO;
     if (!_waiting) [self schedule];
 }
@@ -317,8 +320,7 @@ NSString *displayClock(double value) {
         return;
     }
     d.moveNumber = _game.completed + 1;
-    d.ambiguity = _ambiguity;
-    d.changes = _changes;
+    d.choices = _choices;
     d.recapture = d.capture && _game.lastCapture == square([chosen characterAtIndex:2], [chosen characterAtIndex:3]);
     _decision = d;
     if (!_once && _options.forcedOnly && d.legal != 1) return;

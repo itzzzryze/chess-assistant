@@ -100,12 +100,7 @@ int main(int argc, char **argv) {
                 choice = result.lines[0].move;
                 CHECK(chess::inspectMove(fen.c_str(), choice.c_str(), d, after));
                 CHECK(d.legal == n && d.pieces == b.pieces);
-                if (result.count > 1 && result.lines[0].hasScore && result.lines[1].hasScore) {
-                    if (result.lines[0].isMate || result.lines[1].isMate)
-                        d.ambiguity = result.lines[0].isMate && result.lines[1].isMate ? .6 : 0;
-                    else d.ambiguity = stockfishAmbiguity(result.lines[0].score, result.lines[1].score);
-                }
-                d.changes = result.lines[0].changes;
+                d.choices = chess::compareLines(result.lines.data(), result.count);
                 d.recapture = d.capture && square(choice[2], choice[3]) == game.lastCapture;
                 auto level = difficulty(d);
                 double u = draw(), v = draw();

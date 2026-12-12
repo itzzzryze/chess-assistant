@@ -482,7 +482,7 @@ static void checkLabels(UIView *v, CGFloat width) {
     UIView *cover = (test == Covered || test == CoveredAfterSelection)
         ? [[UIView alloc] initWithFrame:board.frame] : nil;
     if (test == Covered) [self.window.rootViewController.view addSubview:cover];
-    [player offer:candidate alternative:nil fen:position board:board ambiguity:.5 changes:0];
+    [player offer:candidate alternative:nil fen:position board:board choices:Choices{}];
     if (test == Transient) CHECK(!board.contacts.count && polls == 1);
     if (test == LateClock || test == MissingClock || test == ManualDuringClockWait)
         CHECK(!board.contacts.count && [player.status isEqual:@"Waiting for your clock"]);
@@ -524,7 +524,7 @@ static void checkLabels(UIView *v, CGFloat width) {
     }
     if (test == CorrectedFEN) {
         [board observe:[position stringByReplacingOccurrencesOfString:@"KQkq" withString:@"-"]];
-        [player offer:candidate alternative:nil fen:position board:board ambiguity:.5 changes:0];
+        [player offer:candidate alternative:nil fen:position board:board choices:Choices{}];
     }
     if (test == ClockDuringTouch) later(100, ^{ self.bottom.text = @"0:00"; });
     if (test == ClockDrop) {
@@ -542,7 +542,7 @@ static void checkLabels(UIView *v, CGFloat width) {
         board.position = [position stringByReplacingOccurrencesOfString:@"0 1" withString:@"0 6"];
         [board observe:board.position];
         CHECK(player.completed == 5 && !player.inOpening && !player.hidingHints);
-        [player offer:candidate alternative:nil fen:board.position board:board ambiguity:.5 changes:0];
+        [player offer:candidate alternative:nil fen:board.position board:board choices:Choices{}];
     }
     int delay = 800;
     if (test == Delayed || test == ConfirmBeforeRetry || test == TapOnly || test == NoEvidence || test == BusyRetry) delay = 2200;
@@ -557,7 +557,7 @@ static void checkLabels(UIView *v, CGFloat width) {
             [board.contacts removeAllObjects];
             board.position = [position stringByReplacingOccurrencesOfString:@"0 1" withString:@"0 2"];
             [board observe:board.position];
-            [player offer:candidate alternative:nil fen:board.position board:board ambiguity:.5 changes:0];
+            [player offer:candidate alternative:nil fen:board.position board:board choices:Choices{}];
         });
     }
     later(delay, ^{

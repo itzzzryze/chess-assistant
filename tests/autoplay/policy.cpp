@@ -1,5 +1,6 @@
 #include "../../AutoPlay/Clock.h"
 #include "../../AutoPlay/Position.h"
+#include "../../StockfishBridge.h"
 #include <cassert>
 #include <cstdio>
 #include <random>
@@ -67,11 +68,11 @@ static void testPacing() {
     Decision basic;
     basic.moveNumber = 20;
     basic.legal = 32;
-    basic.ambiguity = stockfishAmbiguity(200, 0);
+    basic.choices.ambiguity = stockfishAmbiguity(200, 0);
     assert(difficulty(basic) == Difficulty::Routine);
-    basic.ambiguity = stockfishAmbiguity(100, 0);
+    basic.choices.ambiguity = stockfishAmbiguity(100, 0);
     assert(difficulty(basic) == Difficulty::Normal);
-    basic.ambiguity = stockfishAmbiguity(47, 45);
+    basic.choices.ambiguity = stockfishAmbiguity(47, 45);
     assert(difficulty(basic) == Difficulty::Complex);
     basic.inCheck = true;
     assert(difficulty(basic) == Difficulty::Critical);
@@ -81,6 +82,37 @@ static void testPacing() {
     assert(difficulty(basic) == Difficulty::Forced);
     assert(maiaAmbiguity(.9, .02) < maiaAmbiguity(.46, .45));
     assert(maiaAmbiguity(0, 0) == 0.5);
+    assert(maiaAmbiguity(.15, .06) > maiaAmbiguity(.6, .24));
+
+    EngineLine lines[2];
+    lines[0].hasScore = lines[1].hasScore = true;
+    lines[0].score = -5;
+    lines[1].score = -340;
+    Decision defense;
+    defense.moveNumber = 16;
+    defense.legal = 24;
+    defense.choices = chess::compareLines(lines, 2);
+    assert(defense.choices.onlyDefense && difficulty(defense) >= Difficulty::Complex);
+    lines[1].score = -3;
+    lines[1].isMate = true;
+    lines[0].changes = 3;
+    defense.choices = chess::compareLines(lines, 2);
+    defense.inCheck = true;
+    assert(defense.choices.onlyDefense && difficulty(defense) == Difficulty::Critical);
+    assert(!chess::compareLines(lines, 1).onlyDefense);
+    lines[0].score = -550;
+    assert(!chess::compareLines(lines, 2).onlyDefense);
+    lines[0].score = 3;
+    lines[0].isMate = true;
+    assert(chess::compareLines(lines, 2).ambiguity == 0);
+    lines[1].score = 4;
+    assert(chess::compareLines(lines, 2).ambiguity > .5);
+    defense.recapture = true;
+    assert(difficulty(defense) == Difficulty::Routine);
+    defense.riskyExchange = true;
+    assert(difficulty(defense) >= Difficulty::Complex);
+    defense.mateInOne = true;
+    assert(difficulty(defense) == Difficulty::Routine);
 
     Timing t;
     t.seconds = 8;

@@ -113,7 +113,7 @@ bool validPolicy(NSString *fen, const MaiaResult& result) {
                 [self finish:@"Opening ended too soon"];
                 return;
             }
-            [_player offer:move alternative:nil fen:_position board:self ambiguity:.5 changes:0];
+            [_player offer:move alternative:nil fen:_position board:self choices:autoplay::Choices{}];
             [_player manualTouch:self];
         }
         NSString *after = apply(_position, move);
@@ -143,7 +143,7 @@ bool validPolicy(NSString *fen, const MaiaResult& result) {
                 }
                 self.expected = @(result.move);
                 [self.player offer:self.expected alternative:@(result.moves[1]) fen:fen board:self
-                         ambiguity:autoplay::maiaAmbiguity(result.policy[0], result.policy[1]) changes:0];
+                           choices:autoplay::Choices{autoplay::maiaAmbiguity(result.policy[0], result.policy[1])}];
             });
         });
     });
@@ -173,8 +173,7 @@ bool validPolicy(NSString *fen, const MaiaResult& result) {
     }, ^(const EngineLine *lines, int count) {
         NSString *move = count ? @(lines[0].move) : nil;
         NSString *alt = count > 1 ? @(lines[1].move) : nil;
-        int changes = count ? lines[0].changes : 0;
-        double ambiguity = count > 1 ? autoplay::stockfishAmbiguity(lines[0].score, lines[1].score) : .5;
+        auto choices = chess::compareLines(lines, count);
         dispatch_async(dispatch_get_main_queue(), ^{
             if (reads < 2 || !limit || limit > 100 || !move || !apply(fen, move) ||
                 NSProcessInfo.processInfo.systemUptime - start > 4) {
@@ -182,7 +181,7 @@ bool validPolicy(NSString *fen, const MaiaResult& result) {
                 return;
             }
             self.expected = move;
-            [self.player offer:move alternative:alt fen:fen board:self ambiguity:ambiguity changes:changes];
+            [self.player offer:move alternative:alt fen:fen board:self choices:choices];
         });
     });
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 80 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{

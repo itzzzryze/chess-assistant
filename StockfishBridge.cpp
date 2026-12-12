@@ -175,6 +175,9 @@ bool inspectMove(const char *fen, const char *uci, autoplay::Decision& d, std::s
         d.capture = pos.capture(move);
         d.castle = move.type_of() == CASTLING;
         d.promotion = move.type_of() == PROMOTION;
+        // Static exchange evaluation is local to the destination square.
+        // A loss of more than a pawn warrants thought even in a winning line.
+        d.riskyExchange = !pos.see_ge(move, -PawnValue);
         pos.do_move(move, next);
         after = pos.fen();
         d.mateInOne = d.givesCheck && !MoveList<LEGAL>(pos).size();

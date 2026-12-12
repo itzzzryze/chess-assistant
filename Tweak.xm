@@ -2118,12 +2118,12 @@ static void configureAutoPlay(void) {
 }
 
 static void applyEngineResult(NSString *bestmove, NSArray *extraMoves, BOOL isMate, int mateIn,
-                              double rawEval, UIView *drawBoard, double ambiguity, int changes) {
+                              double rawEval, UIView *drawBoard, autoplay::Choices choices) {
     if (gAutoPlayer.hidingHints) {
         // Keep Play once available during an unassisted opening without
         // revealing the engine's choice, evaluation or predicted replies.
         clearOpeningHints();
-        [gAutoPlayer offer:bestmove alternative:nil fen:gLastFen board:drawBoard ambiguity:ambiguity changes:changes];
+        [gAutoPlayer offer:bestmove alternative:nil fen:gLastFen board:drawBoard choices:choices];
         return;
     }
 
@@ -2182,7 +2182,7 @@ static void applyEngineResult(NSString *bestmove, NSArray *extraMoves, BOOL isMa
     } else {
         dbg(@"no board ref for arrow");
     }
-    [gAutoPlayer offer:bestmove alternative:altMove fen:gLastFen board:board ambiguity:ambiguity changes:changes];
+    [gAutoPlayer offer:bestmove alternative:altMove fen:gLastFen board:board choices:choices];
 }
 
 static BOOL fenHasBothKings(NSString *fen) {
@@ -2473,7 +2473,7 @@ static void fetchMove(NSString *fen) {
         char choices[2 * 6]{};
         forced = StockfishLegalMoves(fen.UTF8String, choices, 2) == 1;
         if (forced) {
-            [gAutoPlayer offer:@(choices) alternative:nil fen:fen board:drawBoard ambiguity:0 changes:0];
+            [gAutoPlayer offer:@(choices) alternative:nil fen:fen board:drawBoard choices:autoplay::Choices{0}];
             if (generation != gSearchGeneration) return;
         }
     }
@@ -2507,7 +2507,7 @@ static void fetchMove(NSString *fen) {
                         return;
                     }
                     double ambiguity = r.count > 1 ? autoplay::maiaAmbiguity(r.policy[0], r.policy[1]) : 0;
-                    applyEngineResult(bm, extras, NO, 0, rawWhite, drawBoard, ambiguity, 0);
+                    applyEngineResult(bm, extras, NO, 0, rawWhite, drawBoard, {ambiguity});
                 });
             });
         });
@@ -2560,13 +2560,7 @@ static void fetchMove(NSString *fen) {
         BOOL lmate = (count > 0) ? lines[0].isMate : NO;
         int  lscore = (count > 0) ? lines[0].score : 0;
 
-        double ambiguity = 0.5;
-        int changes = count ? lines[0].changes : 0;
-        if (count > 1 && lines[0].hasScore && lines[1].hasScore) {
-            ambiguity = (lines[0].isMate || lines[1].isMate)
-                ? (lines[0].isMate && lines[1].isMate ? 0.6 : 0)
-                : autoplay::stockfishAmbiguity(lines[0].score, lines[1].score);
-        }
+        auto choices = chess::compareLines(lines, count);
         NSMutableArray *extras = [NSMutableArray array];
         for (int i = 0; i < count; i++) {
             if (i == pick) continue;
@@ -2600,7 +2594,7 @@ static void fetchMove(NSString *fen) {
                 if (lmate) { mate = YES; mateIn = stmWhite ? lscore : -lscore; }
                 else { double cp = lscore / 100.0; rawWhite = stmWhite ? cp : -cp; }
             }
-            applyEngineResult(bm, extras, mate, mateIn, rawWhite, drawBoard, ambiguity, changes);
+            applyEngineResult(bm, extras, mate, mateIn, rawWhite, drawBoard, choices);
             if (gTrackQuality) noteUserEval(snap, mate ? 0 : rawWhite, !mate && hasScore, secondWhite, have2nd);
         });
     });
