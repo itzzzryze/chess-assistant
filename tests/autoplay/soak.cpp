@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <random>
+#include <map>
 
 // Exercise the production search and pacing together in seeded, local games.
 // Simulated clocks let a full tournament run without UI automation or a server.
@@ -18,6 +19,7 @@ using namespace autoplay;
 struct Stats {
     int moves = 0, forced = 0, pressure = 0, flags = 0, manual = 0, lateSearch = 0;
     int byKind[5]{};
+    int flaggedAfterWait = 0, handoffs = 0, pressureSaves = 0;
     double seconds[5]{};
 };
 
@@ -25,6 +27,7 @@ int main(int argc, char **argv) {
     const int games = argc > 1 ? std::atoi(argv[1]) : 6;
     const int depth = argc > 2 ? std::atoi(argv[2]) : 6;
     const int seed = argc > 3 ? std::atoi(argv[3]) : 123;
+    const bool match = argc > 4 && std::string(argv[4]) == "match";
     constexpr int starts[] = {30, 60, 180, 300, 600, 1800};
     std::mt19937 rng(seed);
     auto draw = [&] { return double(rng()) / rng.max(); };
@@ -40,7 +43,9 @@ int main(int argc, char **argv) {
         Timing timing{Pace::Natural, (id / 6) % 2 == 0 ? 5. : 17., 0};
         std::string fen(Initial);
         Game game;
+        std::map<std::string,int> repeats;
         double clock = initial;
+        bool handedOver = false;
         for (int ply = 0; ply < 160; ++ply) {
             Board b;
             CHECK(readBoard(fen, b));
@@ -48,7 +53,9 @@ int main(int argc, char **argv) {
             CHECK(!game.observe(b, me));
             CHECK(game.completed == (ply + (me == 0)) / 2);
             CHECK(game.ourTurn() == (ply % 2 == me));
-            if (b.halfmoves >= 100 || b.pieces <= 2) break;
+            auto position = fen.substr(0, fen.rfind(' ', fen.rfind(' ')-1));
+            if (b.halfmoves >= 100 || b.pieces <= 2 || ++repeats[position] == 3) break;
+            if (b.pieces == 3 && position.substr(0, position.find(' ')).find_first_of("NnBb") != std::string::npos) break;
             char moves[256 * 6]{};
             int n = chess::legalMoves(fen.c_str(), moves, 256);
             if (!n) break;
@@ -58,6 +65,11 @@ int main(int argc, char **argv) {
             std::string choice, after;
             if (game.ourTurn() && !game.manualOpening(opening)) {
                 CHECK(ply / 2 >= opening);
+                if (!handedOver) {
+                    CHECK(ply / 2 == opening);
+                    handedOver = true;
+                    ++s.handoffs;
+                }
                 auto begin = std::chrono::steady_clock::now();
                 int limit = searchLimitMs(clock, d);
                 auto result = chess::search(chess::currentTicket(), fen, depth, 3500, 3, limit);
@@ -84,7 +96,12 @@ int main(int argc, char **argv) {
                 ++s.moves;
                 if (level == Difficulty::Forced) ++s.forced;
                 if (latency > limit / 1000. + .1) ++s.lateSearch;
-                if (clock <= 0) { ++s.flags; break; }
+                if (clock <= 0) {
+                    ++s.flags;
+                    if (wait > 0) ++s.flaggedAfterWait;
+                    break;
+                }
+                if (before - latency <= 5 && raw > before) ++s.pressureSaves;
                 s.byKind[int(level)]++;
                 s.seconds[int(level)] += before - clock;
                 clock += increment;
@@ -95,11 +112,11 @@ int main(int argc, char **argv) {
                     clock = std::max(0.5, clock - std::min(0.025 * initial, 1 + draw() * 5) + increment);
                 }
                 // Vary the opening and opponent replies instead of walking one PV.
-                if (ply < 10 || draw() < .18) choice = moves + 6 * (rng() % n);
+                if ((!match && (ply < 10 || draw() < .18)) || (match && ply < 2)) choice = moves + 6 * (rng() % n);
                 else {
-                    auto result = chess::search(chess::currentTicket(), fen, std::min(depth, 7), 3500, 3, 250);
+                    auto result = chess::search(chess::currentTicket(), fen, match ? std::min(depth, 11) : std::min(depth, 7), 3500, 3, 250);
                     CHECK(result.count);
-                    choice = result.lines[draw() < .7 ? 0 : rng() % result.count].move;
+                    choice = result.lines[draw() < (match && ply > 12 ? .97 : .7) ? 0 : rng() % result.count].move;
                 }
                 CHECK(chess::inspectMove(fen.c_str(), choice.c_str(), d, after));
             }
@@ -119,6 +136,7 @@ int main(int argc, char **argv) {
             starts[i], s.moves, s.manual, s.forced, s.pressure, s.flags, s.lateSearch);
         for (int k = 0; k < 5; ++k)
             std::printf(" %.2f(%d)", s.seconds[k]/std::max(1,s.byKind[k]), s.byKind[k]);
-        std::puts("");
+        std::printf(" handoffs=%d pressure_saves=%d flagged_with_wait=%d\n", s.handoffs, s.pressureSaves, s.flaggedAfterWait);
+        CHECK(!s.flaggedAfterWait);
     }
 }
