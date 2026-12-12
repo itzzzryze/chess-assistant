@@ -1,4 +1,5 @@
 #import "NewGameQueue.h"
+#import "ResultReader.h"
 #include <initializer_list>
 
 // The standard sheet and the live sheet with an ad have distinct outlets.
@@ -188,6 +189,8 @@ BOOL activate(UIView *button, UIView *dialog) {
 }
 } // namespace
 
+NSString *CHNewGameTime(NSString *title) { return timeControl(compact(title)); }
+
 @implementation CHNewGameQueue {
     __weak UIWindow *_window;
     __weak UIView *_target, *_pendingDialog, *_handledDialog;
@@ -207,6 +210,7 @@ BOOL activate(UIView *button, UIView *dialog) {
     if (_resultView == view) return;
     [self pause];
     _resultView = view;
+    _screenResult = nil;
     _handledDialog = nil;
     _handledPosition = nil;
     [self status:view ? [@"Result view " stringByAppendingString:NSStringFromClass(view.class)] : @"Result dismissed"];
@@ -262,6 +266,19 @@ BOOL activate(UIView *button, UIView *dialog) {
         (scene ? scene.windows : (boardWindow ? @[boardWindow] : @[]));
     UIView *button = nil, *native = nil;
     NSString *time = nil;
+    CHScreenResult *screen = _screenResult;
+    if (screen) {
+        // A rendered sheet must still match at the time of activation.
+        if (screen.host != attached || !screen.stillVisible ||
+            NSProcessInfo.processInfo.systemUptime - screen.readAt > 1.8) {
+            [self pause];
+            return;
+        }
+        button = screen.button;
+        time = screen.time;
+        native = attached;
+        roots = @[];
+    }
     for (UIView *root in roots.reverseObjectEnumerator) {
         UIWindow *w = root == attached ? attached.window : (UIWindow *)root;
         if (w.hidden || w.alpha < .05 || (w != _resultView.window && w.windowLevel >= UIWindowLevelAlert)) continue;
@@ -306,8 +323,10 @@ BOOL activate(UIView *button, UIView *dialog) {
         return;
     }
     CGFloat width = MIN(310, CGRectGetWidth(window.bounds) - 24);
-    _cancelButton.frame = CGRectMake(CGRectGetMidX(window.bounds) - width / 2,
-                                     window.safeAreaInsets.top + 6, width, 44);
+    // Keep the result heading unobscured while Vision rechecks a sheet.
+    CGFloat y = screen ? CGRectGetMaxY(window.bounds) - window.safeAreaInsets.bottom - 50 :
+                         window.safeAreaInsets.top + 6;
+    _cancelButton.frame = CGRectMake(CGRectGetMidX(window.bounds) - width / 2, y, width, 44);
     if (now < _due) {
         NSString *name = time.length ? [@"New " stringByAppendingString:time] : @"New game";
         NSString *label = [NSString stringWithFormat:@"%@ in %ld s   ·   Cancel", name, (long)ceil(_due - now)];
@@ -317,7 +336,14 @@ BOOL activate(UIView *button, UIView *dialog) {
     _handledDialog = native;
     _handledPosition = _position;
     [self pause];
-    BOOL sent = activate(button, native);
+    BOOL sent = NO;
+    if (!screen) sent = activate(button, native);
+    else if ([button isKindOfClass:UIControl.class] && actionable(button, window))
+        sent = activate(button, nil);
+    else if (screen.element && (screen.element.accessibilityTraits & UIAccessibilityTraitButton))
+        sent = [screen.element accessibilityActivate];
+    else if ([CHNewGameTime(button.accessibilityLabel) isEqual:time])
+        sent = [button accessibilityActivate];
     [self status:sent ? @"New Game action sent" : @"New Game action unavailable"];
     if (!sent && self.notice) self.notice(@"Tap New Game to continue");
 }

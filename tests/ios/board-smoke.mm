@@ -2,6 +2,7 @@
 #import "AutoPlay/Panel.h"
 #import "AutoPlay/NewGameQueue.h"
 #import "AutoPlay/BoardHUD.h"
+#import "AutoPlay/ResultReader.h"
 #import "AutoPlay/PlayerClock.h"
 #include "AutoPlay/Position.h"
 #include "StockfishBridge.h"
@@ -294,6 +295,7 @@ static void checkLabels(UIView *v, CGFloat width) {
     if (started) return;
     started = YES;
     [self checkNewGame];
+    [self checkRenderedResult];
     [self checkBoardHUD];
     [self run:Normal];
 }
@@ -523,6 +525,57 @@ static void checkLabels(UIView *v, CGFloat width) {
         }
     }
 }
+- (void)checkRenderedResult {
+    // Reproduce the one-minute result without a native result class or UILabels.
+    UIView *sheet = [[UIView alloc] initWithFrame:self.window.bounds];
+    [self.window.rootViewController.view addSubview:sheet];
+    CGFloat width = sheet.bounds.size.width;
+    auto label = ^UIAccessibilityElement *(NSString *text, CGFloat x, CGFloat y, CGFloat w) {
+        UIAccessibilityElement *item = [[UIAccessibilityElement alloc] initWithAccessibilityContainer:sheet];
+        item.accessibilityLabel = text;
+        item.accessibilityFrameInContainerSpace = CGRectMake(width*x, y, width*w, 35);
+        item.accessibilityTraits = UIAccessibilityTraitStaticText;
+        return item;
+    };
+    auto title = label(@"Du hast gewonnen!", .15, 85, .7);
+    auto review = label(@"Partie-Analyse", .1, 347, .8);
+    auto rematch = label(@"Revanche", .1, 419, .39);
+    auto next = label(@"Neue 1 Min", .51, 419, .39);
+    next.accessibilityTraits = UIAccessibilityTraitButton;
+    auto ad = label(@"Shop Now", .1, 631, .8);
+    sheet.accessibilityElements = @[title,review,rematch,next,ad];
+    UIButton *control = [UIButton buttonWithType:UIButtonTypeCustom];
+    control.frame = next.accessibilityFrameInContainerSpace;
+    [sheet addSubview:control];
+    __block int queued = 0;
+    [control addAction:[UIAction actionWithHandler:^(UIAction *) { ++queued; }]
+        forControlEvents:UIControlEventTouchUpInside];
+    CHScreenResult *match = CHAccessibleResult(self.window, 0);
+    CHECK([match.outcome isEqual:@"WIN"] && [match.time isEqual:@"1min"]);
+    CHECK(match.button == control && match.stillVisible);
+    auto queue = [CHNewGameQueue new];
+    queue.resultView = match.host;
+    queue.screenResult = match;
+    [queue pollAt:0 enabled:YES];
+    [queue pollAt:2.99 enabled:YES];
+    CHECK(queued == 0);
+    [queue pollAt:3 enabled:YES];
+    [queue pollAt:7 enabled:YES];
+    CHECK(queued == 1);
+    title.accessibilityLabel = @"Schwarz gewinnt";
+    CHECK([CHAccessibleResult(self.window, 0).outcome isEqual:@"LOSS"]);
+    CHECK([CHAccessibleResult(self.window, 1).outcome isEqual:@"WIN"]);
+    sheet.accessibilityElements = @[title,review,next,ad];
+    CHECK(!CHAccessibleResult(self.window, 0));
+    title.accessibilityLabel = @"Spiel abgebrochen";
+    next.accessibilityLabel = @"Neue 3 + 2";
+    next.accessibilityFrameInContainerSpace = CGRectMake(width*.1, 145, width*.8, 40);
+    control.frame = next.accessibilityFrameInContainerSpace;
+    sheet.accessibilityElements = @[title,next,ad];
+    CHECK([CHAccessibleResult(self.window, 0).outcome isEqual:@"ABORT"]);
+    [sheet removeFromSuperview];
+    CHECK(!match.stillVisible);
+}
 - (void)checkBoardHUD {
     CHECK([CHScoreText(-2.4, 0, NO, .29) isEqual:@"-2.4"]);
     CHECK([CHScoreText(2.4, 0, NO, .71) isEqual:@"+2.4"]);
@@ -578,7 +631,8 @@ static void checkLabels(UIView *v, CGFloat width) {
     CHECK(CHGradeMove(80, 50, 0, facts) == Q_MISS);
     CHECK(CHGradeMove(70, 70, 2, facts) == Q_GREAT);
     facts.inCheck = true;
-    CHECK(CHGradeMove(70, 70, 2, facts) == Q_CRITICAL);
+    CHECK(CHGradeMove(70, 70, 2, facts) == Q_GREAT);
+    for (int i = 0; i < Q_COUNT; ++i) CHECK(![qName(i) isEqual:@"Critical"]);
     facts.materialOffer = true;
     CHECK(CHGradeMove(70, 70, 2, facts) == Q_BRILLIANT);
     facts = {};

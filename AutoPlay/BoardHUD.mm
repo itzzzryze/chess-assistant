@@ -17,7 +17,6 @@ struct Grade {
 const Grade grades[] = {
     {@"Brilliant", @"brilliant", @"!!", 1, 0x1bada6},
     {@"Great", @"great-find", @"!", 2, 0x6496c7},
-    {@"Critical", @"critical", @"!", 2, 0x8977c9},
     {@"Best", @"best", @"★", 2, 0x82b64b},
     {@"Excellent", @"excellent", @"👍", 0, 0x82b64b},
     {@"Good", @"good", @"✓", 1, 0x86a666},
@@ -54,7 +53,7 @@ static NSString *resultKey(NSString *text) {
              NSCharacterSet.letterCharacterSet.invertedSet] componentsJoinedByString:@""];
 }
 
-static NSString *resultTitle(NSString *text, NSInteger player) {
+NSString *CHOutcomeTitle(NSString *text, NSInteger player) {
     // VoiceOver can combine a title and reason in one accessibility element.
     NSString *key = resultKey([text componentsSeparatedByCharactersInSet:
         [NSCharacterSet characterSetWithCharactersInString:@"\n,"]].firstObject);
@@ -113,7 +112,7 @@ UIView *CHFindResultDialog(UIWindow *window, NSInteger player) {
             timed = v;
         if (!heading && !(v.accessibilityTraits & UIAccessibilityTraitButton) &&
             ![v isKindOfClass:UIControl.class] && ![v.superview isKindOfClass:UIControl.class]) {
-            NSString *title = resultTitle(text, player);
+            NSString *title = CHOutcomeTitle(text, player);
             if (title) { heading = v; aborted = [title isEqual:@"ABORT"]; }
         }
     }
@@ -135,7 +134,7 @@ NSString *CHResultText(UIView *dialog, NSInteger player) {
     UILabel *titles[] = {header, popup, live};
     for (UILabel *label : titles) {
         if (![label isKindOfClass:UILabel.class] || label.hidden) continue;
-        NSString *result = resultTitle(viewText(label), player);
+        NSString *result = CHOutcomeTitle(viewText(label), player);
         if (result) return result;
     }
     NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithObject:dialog];
@@ -145,7 +144,7 @@ NSString *CHResultText(UIView *dialog, NSInteger player) {
         if (v.hidden || v.alpha < .05 || [v isKindOfClass:UIControl.class] ||
             [NSStringFromClass(v.class) containsString:@"WebView"]) continue;
         if (!(v.accessibilityTraits & UIAccessibilityTraitButton)) {
-            NSString *result = resultTitle(viewText(v), player);
+            NSString *result = CHOutcomeTitle(viewText(v), player);
             if (result) return result;
         }
         [stack addObjectsFromArray:v.subviews];

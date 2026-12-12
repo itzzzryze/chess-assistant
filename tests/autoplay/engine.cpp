@@ -82,6 +82,7 @@ static void checkGrades() {
 }
 
 int main() {
+    CHECK(currentTicket() != 0); // zero is reserved for an idle player search
     const std::string start(autoplay::Initial);
     CHECK(!validPosition(nullptr));
     CHECK(!validPosition("8/8/8/8/8/8/8/k6K b q - 0 1"));

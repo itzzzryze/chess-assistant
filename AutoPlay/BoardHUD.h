@@ -7,6 +7,7 @@ UIColor *qColor(int grade);
 UIView *CHGradeBadge(int grade, CGFloat size);
 void CHPlaceBadge(UIView *badge, UIView *board, int square, BOOL flipped);
 NSString *CHScoreText(double whitePawns, int whiteMate, BOOL percent, double whiteFraction);
+NSString *CHOutcomeTitle(NSString *text, NSInteger player);
 NSString *CHResultText(UIView *dialog, NSInteger player);
 UIView *CHFindResultDialog(UIWindow *window, NSInteger player);
 

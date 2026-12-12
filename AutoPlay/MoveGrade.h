@@ -3,7 +3,7 @@
 #include "Position.h"
 #include <cmath>
 
-enum { Q_BRILLIANT, Q_GREAT, Q_CRITICAL, Q_BEST, Q_EXCELLENT, Q_GOOD, Q_BOOK, Q_FORCED,
+enum { Q_BRILLIANT, Q_GREAT, Q_BEST, Q_EXCELLENT, Q_GOOD, Q_BOOK, Q_FORCED,
        Q_INACC, Q_MISS, Q_MISTAKE, Q_BLUNDER, Q_COUNT };
 
 // Local grades use the played move and change in estimated winning chances.
@@ -13,7 +13,7 @@ inline int CHGradeMove(double before, double after, double runnerUpGap, const au
     if (move.familiar && loss <= 2) return Q_BOOK;
     if (loss <= .5) {
         if (move.materialOffer && after >= 45) return Q_BRILLIANT;
-        if (runnerUpGap >= 1.5) return move.inCheck || move.riskyExchange ? Q_CRITICAL : Q_GREAT;
+        if (runnerUpGap >= 1.5) return Q_GREAT;
         return Q_BEST;
     }
     if (loss <= 2) return Q_EXCELLENT;

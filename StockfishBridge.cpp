@@ -34,7 +34,8 @@ bool load(Position& pos, StateInfo& state, const char *fen) {
     return !(pos.attackers_to(pos.square<KING>(~us)) & pos.pieces(us));
 }
 
-std::atomic<Ticket> generation{0};
+// Zero denotes an idle player search. The initial search needs a live ticket too.
+std::atomic<Ticket> generation{1};
 std::mutex activeLock;
 Engine *active = nullptr;
 Ticket activePlayer = 0;

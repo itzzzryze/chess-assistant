@@ -40,6 +40,8 @@ Keep the assistant active in the foreground. It uses the app’s own **New game*
 
 ### Staying in control
 
+When a game result has no standard controls, the assistant checks accessibility labels. If a sheet covers the board, it can also recognize the result and time-control text with Apple Vision. Frames stay in memory on the device. If the new-game action is unavailable, tap **New game** yourself.
+
 - Touch the board or tap **Skip this turn** to play the current move yourself. If your finger is already down when your turn starts, the move stays yours. **Resume turn** re-enables it. **Play once** uses the current suggestion without changing your opening or enabling continuous play.
 - Auto Play keeps the display awake while the assistant is enabled and the app is in the foreground. Pausing the assistant, disabling Auto Play or leaving the app releases its hold on auto-lock.
 - After switching apps or unlocking the phone, Auto Play waits for a fresh position and checks whose turn it is. Time already spent counts toward the original delay. A manual skip stays in effect. Opening settings pauses pending input. Long-press the floating button to pause the assistant.

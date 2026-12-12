@@ -8,6 +8,7 @@
 #import "engine.h"
 #import "AutoPlay/Panel.h"
 #import "AutoPlay/NewGameQueue.h"
+#import "AutoPlay/ResultReader.h"
 #import "AutoPlay/BoardHUD.h"
 #include "AutoPlay/BoardHistory.h"
 #include <mutex>
@@ -1825,7 +1826,7 @@ static void updateFloatBtn(void) {
         if (!gFloatBtn) return;
         UIView *result = gNewGameQueue.resultView;
         NSString *face = @"♟";
-        if (result.window) face = CHResultText(result, gResultPlayer) ?: @"♟";
+        if (result.window) face = gNewGameQueue.screenResult.outcome ?: CHResultText(result, gResultPlayer) ?: @"♟";
         else if (gEnabled && gBarHave && !gAutoPlayer.hidingHints) face = currentEvalText();
         gFloatFace.alpha = result.window ? MAX(gButtonAlpha, .95) : gButtonAlpha;
         if (!gCountdownRing) gFloatBtn.accessibilityValue = face;
@@ -3645,17 +3646,70 @@ static void setResultDialog(UIView *dialog) {
 // Keep result detection independent of the queue switch and class hook.
 // A sheet can be attached before its heading is populated or live in a
 // separate window. Polling also clears the result when a reused sheet hides.
+static void acceptScreenResult(CHScreenResult *match) {
+    if (!match.host.window) return;
+    if (!gNewGameQueue.screenResult)
+        dbg([@"Auto new game · Matched result " stringByAppendingString:match.outcome]);
+    setResultDialog(match.host);
+    gNewGameQueue.screenResult = match;
+    updateFloatBtn();
+}
+
 static void refreshResultDialog(void) {
     if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+    static BOOL reading;
+    static NSTimeInterval lastRead;
+    static NSUInteger revision;
+    if (gMenuWin && !gMenuWin.hidden) { ++revision; return; }
+    UIView *board = activeBoard();
     UIWindowScene *scene = activeBoard().window.windowScene ?: gBtnWin.windowScene;
     NSArray *windows = scene ? scene.windows : UIApplication.sharedApplication.windows;
     NSInteger player = gShowingResult && gResultPlayer >= 0 ? gResultPlayer : resultPlayer();
+    UIWindow *candidate = nil;
     for (UIWindow *window in windows.reverseObjectEnumerator) {
-        if (window == gBtnWin || window == gMenuWin) continue;
+        if (window == gBtnWin || window == gMenuWin || window.hidden || window.alpha < .05) continue;
         UIView *dialog = CHFindResultDialog(window, player);
-        if (dialog) { setResultDialog(dialog); return; }
+        if (dialog) {
+            ++revision;
+            gNewGameQueue.screenResult = nil;
+            setResultDialog(dialog);
+            return;
+        }
+        if (window.isKeyWindow || (!candidate && window == board.window)) candidate = window;
     }
-    setResultDialog(nil);
+    // A rendered sheet may expose no UIKit labels. Only read the host
+    // window when it covers a game. No regular board frames go to Vision.
+    if (gNewGameQueue.screenResult.host.window) candidate = gNewGameQueue.screenResult.host.window;
+    if (!candidate || !gEnabled || (!board.window && !gShowingResult && !gBarHave)) {
+        ++revision;
+        setResultDialog(nil);
+        return;
+    }
+    if (gShowingResult && !gNewGameQueue.screenResult) setResultDialog(nil);
+    CGPoint middle = CGPointMake(CGRectGetMidX(candidate.bounds), CGRectGetMidY(candidate.bounds));
+    UIView *cover = [candidate hitTest:middle withEvent:nil];
+    BOOL overBoard = cover && (!board.window || ![cover isDescendantOfView:board]);
+    // Accessibility-only controls can live inside the board's own hosting view.
+    CHScreenResult *accessible = nil;
+    @try { accessible = CHAccessibleResult(candidate, player); }
+    @catch (NSException *exception) { dbg(@"Result accessibility tree unavailable"); }
+    if (accessible) {
+        ++revision;
+        acceptScreenResult(accessible);
+        return;
+    }
+    NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+    if ((!overBoard && !gShowingResult) || reading || now - lastRead < (gShowingResult ? .45 : 1.0)) return;
+    lastRead = now;
+    reading = YES;
+    NSUInteger request = ++revision;
+    CHReadResultImage(candidate, player, ^(CHScreenResult *match) {
+        reading = NO;
+        if (request != revision || !gEnabled || (gMenuWin && !gMenuWin.hidden) ||
+            UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+        if (match) acceptScreenResult(match);
+        else if (gNewGameQueue.screenResult) setResultDialog(nil);
+    });
 }
 
 @interface CHStandardGameOverView : UIView

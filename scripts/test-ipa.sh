@@ -24,7 +24,7 @@ unzip -p build.ipa 'Payload/Chess.app/CHLiveGameOverViewWithAd.nib' | strings > 
 for label in CHLiveGameOverView startNewGameButton newGameTapped; do
     grep -Fx "$label" live-result
 done
-for group in '00 book excellent mistake' '01 brilliant good' '02 best critical great-find miss forced' '03 blunder inaccuracy'; do
+for group in '00 book excellent mistake' '01 brilliant good' '02 best great-find miss forced' '03 blunder inaccuracy'; do
     read -r -a keys <<< "$group"
     unzip -p build.ipa "Payload/Chess.app/Frameworks/IconsBundle${keys[0]}.framework/Assets.car" | strings > catalog
     for key in "${keys[@]:1}"; do
