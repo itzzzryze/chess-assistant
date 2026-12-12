@@ -20,6 +20,14 @@ int legalMoves(const char *fen, char *out, int maxMoves);
 bool inspectMove(const char *fen, const char *uci, autoplay::Decision& info, std::string& after);
 std::string nextPosition(const char *previous, const char *placement, bool allowReply = false);
 
+struct History {
+    std::string position;
+    std::string moves;
+};
+// Validate the full TCN record. An incomplete update must not start a search
+// on a prefix of the game or count as a completed manual move.
+History decodeHistory(const char *start, const char *encoded);
+
 struct Lines {
     std::array<EngineLine, 8> lines{};
     int count = 0;

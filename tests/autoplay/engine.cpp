@@ -18,6 +18,17 @@ int main() {
     CHECK(!validPosition("8/8/8/8/8/8/8/k6K b q - 0 1"));
     CHECK(!validPosition("8/8/8/8/8/8/8/kK6 w - - 0 1"));
     CHECK(validPosition(start.c_str()));
+    CHECK(decodeHistory(start.c_str(), "").position == start);
+    auto opening = decodeHistory(start.c_str(), "mC0Kgv5Q");
+    CHECK(opening.moves == "e2e4 e7e5 g1f3 b8c6 ");
+    CHECK(opening.position == "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3");
+    for (auto invalid : {"m", "mC0", "mC0Kg%", "mCmd", "mC0Kgv5Qee", "mE", "m{", "mCmC"})
+        CHECK(decodeHistory(start.c_str(), invalid).position.empty());
+    for (auto castle : {"eh", "eg"})
+        CHECK(decodeHistory("4k3/8/8/8/8/8/8/R3K2R w KQ - 0 1", castle).moves == "e1g1 ");
+    CHECK(decodeHistory("4k3/6P1/8/8/8/8/8/4K3 w - - 0 32", "2^").moves == "g7g8n ");
+    CHECK(decodeHistory("4k3/8/8/8/8/8/1p6/4K3 b - - 0 32", "j~").moves == "b2b1q ");
+    CHECK(decodeHistory("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 30", "KR").moves == "e5d6 ");
     char moves[256 * 6];
     CHECK(legalMoves(start.c_str(), moves, 256) == 20);
     autoplay::Decision d;

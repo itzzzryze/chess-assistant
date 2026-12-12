@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstring>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <sstream>
@@ -180,6 +181,49 @@ bool inspectMove(const char *fen, const char *uci, autoplay::Decision& d, std::s
         return true;
     }
     return false;
+}
+
+History decodeHistory(const char *start, const char *encoded) {
+    if (!encoded) return {};
+    constexpr std::string_view alphabet =
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!?{~}(^)[_]@#$";
+    constexpr std::string_view promotions = "qnrb";
+    const std::string_view text(encoded);
+    if (text.size() % 2 || text.size() > 32768) return {};
+    Position pos;
+    std::deque<StateInfo> states(1);
+    if (!load(pos, states.front(), start)) return {};
+    History result;
+    result.moves.reserve(text.size() * 3);
+    for (size_t i = 0; i < text.size(); i += 2) {
+        size_t from = alphabet.find(text[i]), to = alphabet.find(text[i + 1]);
+        if (from >= 64 || to == alphabet.npos) return {};
+        char promote = 0;
+        if (to >= 64) {
+            int file = int(from % 8) + int((to - 64) % 3) - 1;
+            if (file < 0 || file > 7 || (from / 8 != 6 && from / 8 != 1)) return {};
+            promote = promotions[(to - 64) / 3];
+            to = (from / 8 == 6 ? 56 : 0) + file;
+        }
+        Move selected = Move::none();
+        for (auto move : MoveList<LEGAL>(pos)) {
+            if (size_t(move.from_sq()) != from) continue;
+            const bool castle = move.type_of() == CASTLING;
+            // Some move histories encode castling as king-to-rook.
+            if (size_t(move.to_sq()) != to && !(castle &&
+                to == (move.to_sq() > move.from_sq() ? from + 2 : from - 2))) continue;
+            if (bool(promote) != (move.type_of() == PROMOTION)) continue;
+            if (promote && UCIEngine::move(move, false).back() != promote) continue;
+            selected = move;
+            break;
+        }
+        if (selected == Move::none()) return {};
+        result.moves += UCIEngine::move(selected, false);
+        result.moves.push_back(' ');
+        pos.do_move(selected, states.emplace_back());
+    }
+    result.position = pos.fen();
+    return result;
 }
 
 std::string nextPosition(const char *previous, const char *placement, bool allowReply) {

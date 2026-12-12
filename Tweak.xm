@@ -460,45 +460,38 @@ static NSString *generateFEN(void) {
     return fen;
 }
 
-static NSString *TCN_TABLE = @"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!?{~}(^)[_]@#$,./`-*+=";
+static void clearArrow(void);
 
-static int tcnIndex(unichar c) {
-    NSUInteger idx = [TCN_TABLE rangeOfString:[NSString stringWithCharacters:&c length:1]].location;
-    return (idx == NSNotFound) ? -1 : (int)idx;
+static void discardPosition(void) {
+    // A partial update is not a license to finish a move on the old board.
+    [gAutoPlayer invalidateSuggestion];
+    if (gLastFen || gOpponentFen) {
+        ++gSearchGeneration;
+        ++gOpponentRequest;
+        EngineCancel();
+        clearArrow();
+    }
+    gLastFen = gLastEngineFEN = gOpponentFen = nil;
 }
 
 static NSString *decodeTCNToFEN(NSString *initialFEN, NSString *encoded) {
-    parseFEN(initialFEN);
-    gPgnStartFen = [initialFEN copy];
-    if (!gUciSeq) gUciSeq = [NSMutableString string];
-    [gUciSeq setString:@""];
-    for (NSUInteger i = 0; i + 1 < encoded.length; i += 2) {
-        int fromIdx = tcnIndex([encoded characterAtIndex:i]);
-        int toIdx   = tcnIndex([encoded characterAtIndex:i + 1]);
-        if (fromIdx < 0 || fromIdx > 63 || toIdx < 0) continue;
-        int from = fromIdx, to;
-        char promo = 0;
-        if (toIdx <= 63) {
-            to = toIdx;
-        } else {
-            int offset = toIdx - 64;
-            int pieceIdx = offset / 3;
-            int dir = offset % 3;
-            static const char promoChars[] = "qnrb";
-            if (pieceIdx < 4) promo = promoChars[pieceIdx];
-            int fromFile = from % 8;
-            int toFile = fromFile + dir - 1;
-            to = (from >= 48) ? (56 + toFile) : (0 + toFile);
-        }
-        applyMove(from, to, promo);
-        char u[6] = { (char)('a' + from % 8), (char)('1' + from / 8),
-                      (char)('a' + to % 8),   (char)('1' + to / 8),
-                      (char)(promo ? tolower((unsigned char)promo) : 0), 0 };
-        [gUciSeq appendFormat:@"%s ", u];
+    // The timer and each pre-move check can ask for the same record. Replay
+    // it once per change, including takebacks and new starting positions.
+    static NSString *cachedStart, *cachedTCN, *cachedFEN, *cachedMoves;
+    if (!encoded) encoded = @"";
+    if (![initialFEN isEqual:cachedStart] || ![encoded isEqual:cachedTCN]) {
+        auto game = chess::decodeHistory(initialFEN.UTF8String, encoded.UTF8String);
+        if (game.position.empty()) { discardPosition(); return nil; }
+        cachedStart = [initialFEN copy];
+        cachedTCN = [encoded copy];
+        cachedFEN = @(game.position.c_str());
+        cachedMoves = @(game.moves.c_str());
     }
-    NSString *fen = generateFEN();
-    ReviewRecordMoves(initialFEN, [gUciSeq copy], fen, gMyColor);
-    return fen;
+    parseFEN(cachedFEN);
+    gPgnStartFen = cachedStart;
+    if (![gUciSeq isEqual:cachedMoves]) gUciSeq = [cachedMoves mutableCopy];
+    ReviewRecordMoves(cachedStart, cachedMoves, cachedFEN, gMyColor);
+    return cachedFEN;
 }
 
 static NSMutableArray<CALayer *> *gArrowLayers = nil;
@@ -2430,9 +2423,7 @@ static void fetchMove(NSString *fen) {
     if (!gEnabled || !fen.length) return;
     UIView *drawBoard = activeBoard();
     if (!fenHasBothKings(fen) || !StockfishFenLegal(fen.UTF8String)) {
-        [gAutoPlayer invalidateSuggestion];
-        ++gSearchGeneration;
-        gLastFen = nil;
+        discardPosition();
         return;
     }
     observeAutoPlay(fen, YES);
