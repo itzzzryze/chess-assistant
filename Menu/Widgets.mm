@@ -3,7 +3,9 @@
 using namespace ImGui;
 namespace motion {
 namespace {
-ImVec4 muted = ImColor(164,164,164);
+ImVec4 muted = ImColor(176,176,176);
+const ImVec4 accents[] = {ImColor(240,110,30),ImColor(152,201,97),ImColor(62,202,183),
+                          ImColor(104,175,250),ImColor(193,147,250)};
 ImVec4 blend(ImVec4 a, ImVec4 b, float t) { return ImLerp(a,b,t); }
 ImRect rect(float x, float y, float w, float h) { return {x,y,x+w,y+h}; }
 void bevel(ImDrawList *d, ImRect r, ImVec4 base, bool inset = false) {
@@ -100,7 +102,8 @@ bool Panel::check(NSString *title, bool on) {
         anim::Interaction motion(id,r,IsItemHovered(),IsItemActive());
         if (pressed) on = !on;
         ImRect box = rect(x,r.Min.y+11,18,18);
-        bevel(draw,box,style::checkboxBg,true);
+        bevel(draw,box,style::controlBg,true);
+        draw->AddRect(box.Min,box.Max,ImColor(105,105,105));
         float t = anim::Check(id,on,box.Min,18);
         text(title,{x+28,r.GetCenter().y},blend(style::text,style::textStrong,t));
     }
@@ -162,7 +165,7 @@ int Panel::slider(NSString *title, NSString *value, int current, int low, int hi
     bool released = hit(title,r,value,UIAccessibilityTraitAdjustable);
     auto id = GetItemID();
     auto& io = GetIO();
-    bool dragging = IsItemActive() && fabsf(io.MousePos.x-io.MouseClickedPos[0].x)>5;
+    bool dragging = IsItemActive() && IsMousePosValid(&io.MousePos) && fabsf(io.MousePos.x-io.MouseClickedPos[0].x)>5;
     int next = current;
     if ((dragging || released) && !scrolling && !closing) {
         float t = ImSaturate((io.MousePos.x-r.Min.x-6)/(r.GetWidth()-12));
@@ -209,6 +212,38 @@ void Panel::drawTab(NSString *name,int index,float left,float right) {
     text(name,r.GetCenter(),blend(style::textStrong,style::accent,active),true,r.GetWidth()<64 ? 12 : 13,.5f);
 }
 
+void Panel::appearance() {
+    auto& settings=model.settings;
+    begin(@"Menu appearance");
+    note(@"Accent color",true);
+    NSArray *names=@[@"Orange",@"Lime",@"Teal",@"Blue",@"Lilac"];
+    float cell=width/std::size(accents);
+    for (int i=0;i<int(std::size(accents));++i) {
+        ImRect r=rect(x+cell*i,y,cell,44);
+        bool selected=i==settings.accent;
+        if (hit([names[i] stringByAppendingString:@" accent"],r,nil,
+                UIAccessibilityTraitButton | (selected ? UIAccessibilityTraitSelected : 0))) {
+            settings.accent=i;
+            act(Action::Appearance);
+        }
+        auto id=GetItemID();
+        anim::Interaction motion(id,r,IsItemHovered(),IsItemActive());
+        motion.pop=anim::Get(id).Pulse(selected,.25f);
+        float alpha=anim::Get(id).select.To(selected ? 1.f : 0.f);
+        r.Expand({-4,-7});
+        bevel(draw,r,style::controlBg,true);
+        draw->AddRectFilled(r.Min+ImVec2(4,4),r.Max-ImVec2(4,4),ImColor(accents[i]));
+        draw->AddRect(r.Min,r.Max,anim::Tint(style::textStrong,alpha),0,1.5f);
+    }
+    y+=44;
+    if (check(@"Reduce motion",settings.reduceMotion)) {
+        settings.reduceMotion=!settings.reduceMotion;
+        act(Action::Appearance);
+    }
+    if (UIAccessibilityIsReduceMotionEnabled()) note(@"Reduce Motion is on in iOS.");
+    end();
+}
+
 void Panel::header() {
     float top=bounds.Min.y, left=bounds.Min.x+7, right=bounds.Max.x-7;
     bool sub = tab >= Tab::Book;
@@ -220,8 +255,17 @@ void Panel::header() {
         float length = CalcTextSize("Chess ").x;
         PopFont();
         text(@"Assistant",{left+6+length,top+22},style::accent,true,16);
-        draw->AddCircleFilled({right-109,top+22},3.5f,ImColor(model.settings.enabled ? style::toggleOn : style::accent));
-        text(model.settings.enabled ? @"Active" : @"Paused",{right-99,top+22},style::text,false,13);
+        ImRect badge=rect(right-120,top+1,78,41);
+        bool enabled=model.settings.enabled;
+        if (hit(enabled ? @"Pause assistant" : @"Enable assistant",badge)) act(Action::Power);
+        auto id=GetItemID();
+        anim::Interaction motion(id,badge,IsItemHovered(),IsItemActive());
+        motion.pop=anim::Get(id).Pulse(enabled,.35f);
+        float state=anim::Get(id).select.To(enabled ? 1.f : 0.f);
+        badge.Expand({-3,-8});
+        bevel(draw,badge,style::controlBg,true);
+        draw->AddCircleFilled({badge.Min.x+12,top+22},3.5f,ImColor(blend(style::accent,style::toggleOn,state)));
+        text(enabled ? @"Active" : @"Paused",{badge.Min.x+22,top+22},style::textStrong,false,13);
     }
     if (hit(sub ? @"Back" : @"Close",rect(right-40,top,44,43))) back();
     text(sub ? @"‹" : @"×",{right-18,top+21},style::textStrong,true,22,.5f);
@@ -239,9 +283,11 @@ void Panel::go(Tab to) {
     if (to == Tab::Book) {
         draft = [model.player.options.repertoire mutableCopy] ?: [NSMutableDictionary dictionary];
         slot = model.player.playingBlack ? 1 : 0;
+        firstOpening = draft[CHOpeningKey(autoplay::book::Slot(slot))];
     } else draft = nil;
     direction = int(to)>int(tab) ? 1 : -1;
     tab = to;
+    nextGameRead = nextClockRead = 0;
     resetScroll();
     changedPage = true;
     pageStart = GetTime();
@@ -260,17 +306,27 @@ void Panel::notify(NSString *s) {
     if (s.length) { message = s; messageEnd = GetTime()+1.6; }
 }
 void Panel::act(Action a) {
+    nextGameRead = nextClockRead = 0;
     if (model.perform) notify(model.perform(a,model.settings));
 }
 
 void Panel::render(CGRect safe) {
     auto& io = GetIO();
     float dt = io.DeltaTime;
-    if (model.readGame) model.readGame(model.game);
+    // Clock and opening detection inspect host views. Keep them independent
+    // of the rendering frame rate and refresh immediately after edits.
+    if (model.readGame && GetTime()>=nextGameRead) {
+        model.readGame(model.game);
+        nextGameRead = GetTime()+.25;
+    }
     targets.clear();
     changedPage = false;
-    bool reduced = UIAccessibilityIsReduceMotionEnabled();
-    visibility = fade.To(closing ? 0.f : 1.f, reduced ? .001f : closing ? .15f : .25f,false,true);
+    const int accent=ImClamp(model.settings.accent,0,int(std::size(accents))-1);
+    if (accent==0) style::ResetToDefault();
+    else style::ApplyAccent(&accents[accent].x);
+    bool reduced = model.settings.reduceMotion || UIAccessibilityIsReduceMotionEnabled();
+    anim::reduced = reduced;
+    visibility = fade.To(closing ? 0.f : 1.f,closing ? .15f : .25f,false,true);
     const float w = floorf(ImMin(520.f,float(safe.size.width)-16));
     const float h = floorf(ImMin(724.f,float(safe.size.height)-14));
     bounds = rect(roundf(CGRectGetMidX(safe)-w/2),roundf(CGRectGetMidY(safe)-h/2),w,h);
@@ -297,6 +353,7 @@ void Panel::render(CGRect safe) {
         content.Max.y -= 48;
     }
     if (!scrolling) {
+        if (reduced) speed=0;
         scroll = ImClamp(scroll+speed*dt,0.f,limit);
         speed *= expf(-7*dt);
         if (fabsf(speed)<3) speed=0;

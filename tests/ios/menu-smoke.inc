@@ -21,8 +21,12 @@ static void checkMotion(CHAutoPlayer *player, UILabel *clock) {
     model.game.totals[Q_EXCELLENT]=7;
     auto defaults=[[NSUserDefaults alloc] initWithSuiteName:@"dev.chess.BoardSmoke.openings"];
     __block int saves=0;
-    model.perform=^NSString *(motion::Action,motion::Settings&){
+    __block int accent=0;
+    __block bool reduced=false;
+    model.perform=^NSString *(motion::Action action,motion::Settings& s){
         ++saves;
+        if (action==motion::Action::Power) s.enabled=!s.enabled;
+        if (action==motion::Action::Appearance) { accent=s.accent; reduced=s.reduceMotion; }
         [player.options save:defaults];
         return nil;
     };
@@ -104,6 +108,10 @@ static void checkMotion(CHAutoPlayer *player, UILabel *clock) {
     }
     view.frame=CGRectMake(0,0,390,800);
     frame(2);
+    tap(@"Pause assistant");
+    CHECK(find(@"Enable assistant"));
+    tap(@"Enable assistant");
+    CHECK(find(@"Pause assistant"));
     tap(@"Play my opening");
     CHECK(o.openingMoves==5 && player.canTakeOver && find(@"Take over now"));
     tap(@"Hide opening hints");
@@ -161,6 +169,12 @@ static void checkMotion(CHAutoPlayer *player, UILabel *clock) {
         frame(14);
         screenshot(label);
     }
+    tap(@"Teal accent");
+    tap(@"Reduce motion");
+    CHECK(accent==2 && reduced);
+    tap(@"Reduce motion");
+    tap(@"Orange accent");
+    CHECK(!accent && !reduced);
     tap(@"Credits");
     CHECK(find(@"Done"));
     tap(@"Back");

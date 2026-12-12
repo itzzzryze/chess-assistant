@@ -55,9 +55,15 @@ void Panel::pages() {
 void Panel::play() {
     auto p = model.player;
     auto o = p.options;
+    if (GetTime()>=nextClockRead) {
+        status=p.status;
+        clock=p.clockText;
+        timing=p.timingPreview;
+        nextClockRead=GetTime()+.25;
+    }
     begin(@"Auto Play");
     if (check(@"Auto Play",o.enabled)) { o.enabled = !o.enabled; act(Action::Analysis); }
-    note(model.settings.enabled ? p.status : @"Assistant paused. Enable it in Tools.");
+    note(model.settings.enabled ? status : @"Assistant paused. Enable it in Tools.");
     note(p.lastMove);
     if (p.canPlayOnce || p.canSkip || p.canTakeOver) {
         if (button(@"Play once",false,p.canPlayOnce,0)) { [p requestOnce]; close(); }
@@ -109,7 +115,7 @@ void Panel::play() {
         else o.typicalTime = secondsFromStep(tick);
         act(Action::Save);
     }
-    note(p.timingPreview);
+    note(timing);
     if (pace) {
         if (check(@"Jitter",o.jitterEnabled)) { o.jitterEnabled = !o.jitterEnabled; act(Action::Save); }
         if (o.jitterEnabled) {
@@ -121,7 +127,7 @@ void Panel::play() {
     begin(@"My clock");
     int source = segment(@"Clock",@[@"Auto",@"Below",@"Above",@"Off"],int(o.clockSide));
     if (source != int(o.clockSide)) { o.clockSide=ClockSide(source); act(Action::Save); }
-    note(p.clockText);
+    note(clock);
     if (o.clockSide!=ClockSide::Off) {
         note(@"Skip delays at or below",true);
         int selected = 0;
@@ -245,6 +251,7 @@ void Panel::tools() {
     if (button(@"Copy FEN",false,true,0)) act(Action::CopyFEN);
     if (button(@"Copy PGN",false,true,1)) act(Action::CopyPGN);
     end();
+    appearance();
     begin(@"About");
     if (button(@"Debug log",false,true,0)) go(Tab::Log);
     if (button(@"Credits",false,true,1)) go(Tab::Credits);
@@ -257,6 +264,7 @@ void Panel::searchBar() {
     if (side) next = 1+segment(@"Against",@[@"e4",@"d4",@"c4",@"Nf3"],next-1);
     if (next!=slot) {
         slot = next;
+        firstOpening = draft[CHOpeningKey(book::Slot(slot))];
         search = keyboard.text = @"";
         resetScroll();
     }
@@ -270,7 +278,13 @@ void Panel::searchBar() {
     draw->AddRectFilled(r.Min,r.Max,ImColor(style::controlBg));
     draw->AddRect(r.Min,r.Max,ImColor(keyboard.isFirstResponder ? style::accent : style::stroke));
     PushClipRect(r.Min,r.Max-ImVec2(35,0),true);
-    text(search.length ? search : @"Search by name or moves",{x+10,y+22},style::text);
+    PushFont(body,14);
+    float length = CalcTextSize(search.UTF8String).x;
+    float start = x+10-ImMax(0.f,length-width+51);
+    text(search.length ? search : @"Search by name or moves",{start,y+22},style::text);
+    if (keyboard.isFirstResponder && (anim::reduced || fmod(GetTime(),1.)<.6))
+        draw->AddRectFilled({start+length,y+13},{start+length+1.5f,y+31},ImColor(style::accent));
+    PopFont();
     PopClipRect();
     if (search.length) text(@"×",{r.Max.x-17,y+21},style::textStrong,true,18,.5);
     y+=46;
@@ -315,13 +329,16 @@ void Panel::book() {
         y=r.Max.y+1;
         ++count;
     };
+    // Keep the list still when the user expands a line. Pin the saved
+    // choice only on entering a slot, so a tap never reorders the rows.
     if (!query.length) {
         row(nullptr);
-        if (auto favorite=CHOpening(draft,category)) row(favorite);
+        if (firstOpening.length)
+            if (auto favorite=book::find(category,firstOpening.UTF8String)) row(favorite);
     }
     for (const auto& item : book::catalog) {
         if (item.slot!=category) continue;
-        if (!query.length && [selected isEqual:@(item.id)]) continue;
+        if (!query.length && [firstOpening isEqual:@(item.id)]) continue;
         if (query.length) {
             NSString *line=@(item.line);
             NSString *moves=[line stringByReplacingOccurrencesOfString:@"[0-9]+\\." withString:@""

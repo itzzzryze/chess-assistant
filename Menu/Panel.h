@@ -26,7 +26,10 @@ struct Panel {
     NSString *caption = nil;
     float scroll = 0, limit = 0, speed = 0, direction = 1;
     double pageStart = -1, messageEnd = 0;
-    bool closing = false, advanced = false, scrolling = false;
+    bool closing = false, scrolling = false;
+    double nextGameRead = 0, nextClockRead = 0;
+    NSString *status = nil, *clock = nil, *timing = nil;
+    NSString *firstOpening = nil;
     bool changedPage = false;
     float visibility = 0;
     anim::Track fade;
@@ -46,6 +49,7 @@ struct Panel {
     void board();
     void stats();
     void tools();
+    void appearance();
     void book();
     void begin(NSString *title);
     void end();

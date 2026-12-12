@@ -9,8 +9,10 @@
 // number-pop-in, notification-badge, dropdown, tabs and text-state swaps.
 namespace anim
 {
+    inline bool reduced = false;
     inline float Ease(float t, bool spring = false)
     {
+        if (reduced) return 1.f;
         if (t <= 0.f) return 0.f;
         if (t >= 1.f) return 1.f;
         float lo = 0, hi = 1;

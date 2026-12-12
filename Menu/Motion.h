@@ -5,8 +5,10 @@
 
 namespace motion {
 enum class Tab { Play, Engine, Board, Stats, Tools, Book, Log, Credits };
-enum class Action { Save, Analysis, Opponent, Display, Quality, Power, Review, CopyFEN, CopyPGN, Preset };
+enum class Action { Appearance, Save, Analysis, Opponent, Display, Quality, Power, Review, CopyFEN, CopyPGN, Preset };
 struct Settings {
+    int accent = 0;
+    bool reduceMotion = false;
     bool enabled = true, maia = false, opponent = false, opponentMaia = false;
     bool percent = false, bar = true, labels = true, outline = true, colors = true, grades = true;
     int elo = 800, arrows = 1, predictions = 1, thickness = 2;

@@ -15,3 +15,5 @@ Adapted from the supplied MenuMotion source by Kingsley.dev. The palette and mot
 The vendored [Dear ImGui 1.92.9](https://github.com/ocornut/imgui/tree/01380c579715e62fb9a8d6ec0502c4ea83bfde6e) core and Metal backend are covered by the [MIT license](imgui/LICENSE.txt).
 
 The default builds embed Wine Tahoma regular and bold by Larry Snyder, based on Bitstream Vera Sans. See the [font sources and license](fonts/README.md). To use a different local pair, set `MENU_FONT_DIR` to a directory containing `tahoma.ttf` and `tahomabd.ttf` and do a clean build. The fonts are loaded privately from Mach-O sections and are never registered with the system.
+
+For the original font pair, run `python3 scripts/menu-fonts.py /path/to/MenuMotion-Source.zip` and build with `make clean all FINALPACKAGE=1 MENU_FONT_DIR=Menu/local-fonts`. The importer checks both original font hashes and writes only the fonts into an ignored directory. No Windows code runs. Use a clean build whenever changing font directories.

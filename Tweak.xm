@@ -910,6 +910,8 @@ static NSString *ecoName(void) {
 
 static motion::Settings readSettings() {
     motion::Settings s;
+    s.accent=int([NSUserDefaults.standardUserDefaults integerForKey:@"ChessAssist_MenuAccent"]);
+    s.reduceMotion=[NSUserDefaults.standardUserDefaults boolForKey:@"ChessAssist_MenuReduceMotion"];
     s.enabled=gEnabled;
     s.maia=gUseMaia;
     s.elo=int(gElo);
@@ -933,6 +935,10 @@ static motion::Settings readSettings() {
 static NSString *menuAction(motion::Action action, motion::Settings& s) {
     using motion::Action;
     switch (action) {
+        case Action::Appearance:
+            [NSUserDefaults.standardUserDefaults setInteger:s.accent forKey:@"ChessAssist_MenuAccent"];
+            [NSUserDefaults.standardUserDefaults setBool:s.reduceMotion forKey:@"ChessAssist_MenuReduceMotion"];
+            return nil;
         case Action::Review:
             PresentGameReview(gMenuWin.rootViewController);
             return nil;
