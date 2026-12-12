@@ -49,4 +49,28 @@ int main() {
     assert(promotion.step == Step::Verify);
     promotion.observePosition(false);
     assert(promotion.step == Step::Stop);
+
+    AutoPlaySequence drag(autoplay::Input::Drag);
+    assert(drag.step == Step::Drag);
+    drag.gestureEnded(true);
+    assert(drag.step == Step::Promote);
+    drag.gestureEnded(true);
+    drag.observePosition(true);
+    drag.verificationExpired();
+    assert(drag.step == Step::Stop);
+
+    AutoPlaySequence taps(autoplay::Input::Tap);
+    taps.gestureEnded(false);
+    taps.gestureEnded(false);
+    taps.observePosition(true);
+    taps.verificationExpired();
+    assert(taps.step == Step::Stop);
+
+    for (auto input : {autoplay::Input::Automatic, autoplay::Input::Tap, autoplay::Input::Drag}) {
+        AutoPlaySequence cancelled(input);
+        cancelled.observePosition(false);
+        cancelled.gestureEnded(false);
+        cancelled.verificationExpired();
+        assert(cancelled.step == Step::Stop);
+    }
 }

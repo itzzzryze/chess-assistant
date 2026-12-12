@@ -7,9 +7,11 @@
 @property(nonatomic) autoplay::Pace pace;
 @property(nonatomic) autoplay::Input input;
 @property(nonatomic) autoplay::ClockSide clockSide;
+@property(nonatomic) NSInteger hurrySeconds;
 @property(nonatomic) double fixedDelay;
 @property(nonatomic) double typicalTime;
 @property(nonatomic) NSInteger openingMoves;
+@property(nonatomic) NSInteger preferredOpening;
 @property(nonatomic) BOOL forcedOnly;
 @property(nonatomic) BOOL showCountdown;
 @property(nonatomic) BOOL jitterEnabled;
@@ -36,6 +38,7 @@
 @property(nonatomic, readonly) NSString *clockText;
 @property(nonatomic, readonly) BOOL canPlayOnce;
 @property(nonatomic, readonly) BOOL canSkip;
+@property(nonatomic, readonly) BOOL canTakeOver;
 @property(nonatomic, readonly) BOOL skipped;
 @property(nonatomic, readonly) BOOL inOpening;
 @property(nonatomic, readonly) NSInteger completed;

@@ -15,9 +15,10 @@ static NSString *const promoted = @"4k1N1/8/8/8/8/8/8/4K3 b - - 0 32";
 static NSString *document(NSString *file) {
     return [[NSHomeDirectory() stringByAppendingPathComponent:@"Documents"] stringByAppendingPathComponent:file];
 }
+static int currentScenario;
 static void check(bool passed, const char *expression, int line) {
     if (passed) return;
-    NSString *error = [NSString stringWithFormat:@"FAIL at %d: %s", line, expression];
+    NSString *error = [NSString stringWithFormat:@"Scenario %d FAIL at %d: %s", currentScenario, line, expression];
     [error writeToFile:document(@"result") atomically:YES encoding:NSUTF8StringEncoding error:nil];
     NSLog(@"%@",error);
     std::abort();
@@ -49,7 +50,7 @@ enum Scenario {
     Normal, Stuck, DirectDrag, TapOnly, Delayed, NoEvidence, PlayOnce, Skip, Hold,
     Pause, Menu, BlackOpening, WhiteOpening, ClockDrop, ClockZero, WrongTurn,
     Forced, NotForced, Covered, Replaced, Rotate, CancelTouch, Promote, UnclearPromotion,
-    Illegal, Total
+    Illegal, CoveredAfterSelection, Total
 };
 
 @interface TestBoard : UIView
@@ -207,12 +208,18 @@ static void checkLabels(UIView *v, CGFloat width) {
     delay.value = 1;
     [delay sendActionsForControlEvents:UIControlEventValueChanged];
     CHECK(player.options.typicalTime == 120);
+    UIStepper *step = (UIStepper *)control(panel, @"Adjust seconds");
+    CHECK(step && step.value == step.maximumValue);
+    step.value -= 1;
+    [step sendActionsForControlEvents:UIControlEventValueChanged];
+    CHECK(player.options.typicalTime == 119 && secondsFromSlider(delay.value) == 119);
     delay.value = sliderFromSeconds(7);
     [delay sendActionsForControlEvents:UIControlEventValueChanged];
     CHECK(player.options.typicalTime == 7);
     auto restored = [CHAutoOptions new];
     [restored load:NSUserDefaults.standardUserDefaults];
     CHECK(restored.openingMoves == 5 && restored.typicalTime == 7 && restored.pace == Pace::Natural);
+    CHECK(control(panel, @"Take over now").enabled);
 
     for (int width : {320, 390, 430}) {
         auto card = [[UIView alloc] initWithFrame:CGRectMake(0,0,width-40,100)];
@@ -244,6 +251,7 @@ static void checkLabels(UIView *v, CGFloat width) {
     [player menuClosed];
 }
 - (void)run:(Scenario)test {
+    currentScenario = int(test);
     if (test == Total) {
         [@"PASS" writeToFile:document(@"result") atomically:YES encoding:NSUTF8StringEncoding error:nil];
         return;
@@ -282,6 +290,9 @@ static void checkLabels(UIView *v, CGFloat width) {
     NSString *candidate = board.playerColor ? @"e7e5" : @"e2e4";
     if (test == Promote || test == UnclearPromotion) candidate = @"g7g8n";
     if (test == Illegal) candidate = @"e2e6";
+    UIView *cover = (test == Covered || test == CoveredAfterSelection)
+        ? [[UIView alloc] initWithFrame:board.frame] : nil;
+    if (test == Covered) [self.window.rootViewController.view addSubview:cover];
     [player offer:candidate alternative:nil fen:position board:board ambiguity:.5 changes:0];
 
     if (test == Hold) [player manualTouch:board];
@@ -293,12 +304,10 @@ static void checkLabels(UIView *v, CGFloat width) {
             self.bottom.text = @"0:03.5";
         });
     }
-    UIView *cover = nil;
     if (test == Replaced) [board removeFromSuperview];
-    if (test == Covered) {
-        cover = [[UIView alloc] initWithFrame:board.frame];
+    if (test == CoveredAfterSelection) later(80, ^{
         [self.window.rootViewController.view addSubview:cover];
-    }
+    });
     if (test == BlackOpening || test == WhiteOpening) {
         CHECK(!board.contacts.count && player.completed == 0);
         board.position = [position stringByReplacingOccurrencesOfString:@"0 1" withString:@"0 6"];
@@ -320,7 +329,7 @@ static void checkLabels(UIView *v, CGFloat width) {
             case TapOnly: case NoEvidence: case UnclearPromotion:
                 CHECK(board.releases == 2 && !board.moves && player.skipped && !player.lastMove);
                 break;
-            case Pause: case Rotate:
+            case Pause: case Rotate: case CoveredAfterSelection:
                 CHECK(board.releases == 1 && player.skipped);
                 break;
             case CancelTouch:

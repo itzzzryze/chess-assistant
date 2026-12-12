@@ -100,6 +100,13 @@ static void testPacing() {
         assert(std::abs(secondsFromSlider(sliderFromSeconds(seconds)) - seconds) < 1e-8);
     }
     assert(secondsFromSlider(1) == 120);
+    for (int step = 0; step <= MaxStep; ++step) {
+        double seconds = secondsFromStep(step);
+        assert(stepFromSeconds(seconds) == step);
+        assert(secondsFromSlider(float(sliderFromSeconds(seconds))) == seconds);
+        if (step) assert(seconds > secondsFromStep(step-1));
+    }
+    assert(secondsFromStep(MaxStep) == MaxThink);
     assert(searchLimitMs(5, basic) == 80);
     assert(searchLimitMs(NoClock, basic) == 0);
     assert(searchLimitMs(120, basic) < searchLimitMs(900, basic));
@@ -120,6 +127,14 @@ static void testPacing() {
     assert(d.due == until);
     d.start(0, 60, Pace::Natural, 12);
     assert(d.wait(60) == 0);
+    for (int hurry : HurrySeconds) {
+        d.start(0, 0, Pace::Natural, 120);
+        d.constrain(0, 0, hurry + 0.1, basic, Difficulty::Critical, hurry);
+        assert(d.wait(0) > 0 && d.wait(0) < .1);
+        d.constrain(0, 0, hurry, basic, Difficulty::Critical, hurry);
+        assert(d.wait(0) == 0);
+        assert(searchLimitMs(hurry, basic, hurry) <= 100);
+    }
 }
 
 static void testOpening() {

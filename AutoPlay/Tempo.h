@@ -9,6 +9,7 @@ namespace autoplay {
 // unavailable. Zero is a real reading and must never be treated as "untimed".
 constexpr double NoClock = -1;
 constexpr double MaxThink = 120;
+constexpr int HurrySeconds[] = {5, 10, 15, 30};
 
 enum class Pace { Fixed, Natural };
 enum class Input { Automatic, Tap, Drag };
@@ -88,9 +89,9 @@ inline double thinkTime(const Timing& t, Difficulty level, double u, double v) {
 // Allocate more of the remaining clock to a difficult endgame decision than
 // to an ordinary opening move. Leave time to deliver the gesture and to reply
 // again, even if the user's chosen delay is longer than the entire clock.
-inline double clockBudget(double remaining, const Decision& d, Difficulty level) {
+inline double clockBudget(double remaining, const Decision& d, Difficulty level, int hurry = 5) {
     if (remaining < 0) return MaxThink;
-    if (remaining <= 5.0) return 0;
+    if (remaining <= hurry) return 0;
     const double moves = d.pieces <= 8 ? 15.0 : (d.moveNumber <= 10 ? 36.0 : 25.0);
     double weight = 1.0;
     if (level == Difficulty::Critical) weight = 1.85;
@@ -99,7 +100,7 @@ inline double clockBudget(double remaining, const Decision& d, Difficulty level)
     else if (level == Difficulty::Forced) weight = 0.22;
     const double reserve = std::min(12.0, 1.0 + 0.045 * remaining);
     double available = (remaining - reserve) * weight / moves;
-    if (remaining < 30) available *= (remaining - 5) / 25;
+    if (remaining < hurry + 25) available *= (remaining - hurry) / 25;
     return std::min({MaxThink, available, remaining * 0.10});
 }
 
@@ -114,20 +115,20 @@ struct Deadline {
         due = (pace == Pace::Natural ? turn : ready) + std::clamp(desired, 0.0, MaxThink);
         limited = false;
     }
-    void constrain(double turn, double now, double remaining, const Decision& d, Difficulty level) {
+    void constrain(double turn, double now, double remaining, const Decision& d, Difficulty level, int hurry = 5) {
         if (remaining < 0 || !std::isfinite(remaining)) return;
         const double accounted = remaining + std::max(0.0, now - turn);
-        const double cap = remaining <= 5.0 ? now :
-            std::min(turn + clockBudget(accounted, d, level), now + std::max(0.0, remaining - 1.0));
+        const double cap = remaining <= hurry ? now :
+            std::min(turn + clockBudget(accounted, d, level, hurry), now + remaining - hurry);
         if (cap < due) { due = cap; limited = true; }
     }
     double wait(double now) const { return std::max(0.0, due - now); }
 };
 
-inline int searchLimitMs(double remaining, const Decision& d) {
+inline int searchLimitMs(double remaining, const Decision& d, int hurry = 5) {
     if (remaining < 0 || !std::isfinite(remaining)) return 0; // use the configured depth
     if (remaining <= 5) return 80;
-    const double budget = clockBudget(remaining, d, Difficulty::Normal);
+    const double budget = clockBudget(remaining, d, Difficulty::Normal, hurry);
     return int(std::clamp(650.0 * budget, 100.0, 8000.0));
 }
 
@@ -144,6 +145,18 @@ inline double sliderFromSeconds(double seconds) {
     if (seconds <= 5) return seconds / 12.5;
     if (seconds <= 20) return 0.4 + (seconds - 5) / 50;
     return 0.7 + (seconds - 20) * 0.003;
+}
+
+// Use an indexed stepper alongside the slider so a long delay can still be
+// set exactly with one hand, including on a narrow phone.
+constexpr int MaxStep = 180;
+inline int stepFromSeconds(double seconds) {
+    seconds = std::clamp(seconds, 0.0, MaxThink);
+    return int(std::round(seconds <= 5 ? seconds * 10 : seconds <= 20 ? 40 + seconds * 2 : 60 + seconds));
+}
+inline double secondsFromStep(int step) {
+    step = std::clamp(step, 0, MaxStep);
+    return step <= 50 ? step / 10.0 : step <= 80 ? (step - 40) / 2.0 : step - 60;
 }
 
 } // namespace autoplay

@@ -93,11 +93,12 @@ NSString *displayClock(double value) {
     Decision d;
     d.moveNumber = _game.completed + 1;
     d.pieces = _game.board.pieces;
-    return autoplay::searchLimitMs([self remaining], d);
+    return autoplay::searchLimitMs([self remaining], d, int(_options.hurrySeconds));
 }
 
 - (BOOL)canPlayOnce { return _primary.length && !_input && [self eligible]; }
 - (BOOL)canSkip { return _options.enabled && !_input && !self.inOpening && [self eligible]; }
+- (BOOL)canTakeOver { return _options.enabled && self.inOpening && _board.window && _game.player >= 0; }
 - (BOOL)skipped { return _game.skipped; }
 - (BOOL)inOpening { return !_early && _game.manualOpening(int(_options.openingMoves)); }
 - (NSInteger)completed { return _game.completed; }
@@ -227,6 +228,7 @@ NSString *displayClock(double value) {
 }
 
 - (void)takeOver {
+    if (!self.canTakeOver) return;
     _early = YES;
     _game.skipped = false;
     _stopReason = nil;
@@ -285,7 +287,7 @@ NSString *displayClock(double value) {
     double remaining = [self remaining];
     double time = now();
     if (remaining == 0) { [self hold:@"Clock expired"]; return; }
-    _deadline.constrain(_turnStart, time, remaining, _decision, _level);
+    _deadline.constrain(_turnStart, time, remaining, _decision, _level, int(_options.hurrySeconds));
     const double wait = _deadline.wait(time);
     if (wait <= 0.005) { [self beginInput]; return; }
     if (_countdown && _options.showCountdown && _deadline.due - _countdownStart >= 0.5)

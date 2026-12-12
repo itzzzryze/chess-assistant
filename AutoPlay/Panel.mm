@@ -52,8 +52,10 @@ NSString *secondsText(double seconds) {
     void (^_dismiss)(void);
     NSTimer *_timer;
     BOOL _advanced;
-    NSInteger _openingCount;
     UIButton *_once, *_turn;
+    UIStackView *_actions;
+    UISlider *_delaySlider;
+    UIStepper *_delayStep;
     UILabel *_state, *_clock, *_last, *_delayValue, *_opening, *_jitterValue, *_percent;
 }
 
@@ -65,7 +67,6 @@ NSString *secondsText(double seconds) {
         _player = player;
         _dismiss = [dismiss copy];
         _o = player.options;
-        _openingCount = _o.openingMoves ?: 5;
         [self buildControls];
     }
     return self;
@@ -140,6 +141,7 @@ NSString *secondsText(double seconds) {
 - (void)buildControls {
     for (UIView *v in self.arrangedSubviews.copy) [v removeFromSuperview];
     _turn = nil;
+    _actions = nil;
     _clock = nil;
     _opening = nil;
     _state = label(@"", YES);
@@ -154,11 +156,11 @@ NSString *secondsText(double seconds) {
         [self refresh];
         return;
     }
-    _turn = [self button:@"Skip this turn" action:@selector(turnAction)];
-    auto actions = [[UIStackView alloc] initWithArrangedSubviews:@[_once, _turn]];
-    actions.spacing = 8;
-    actions.distribution = UIStackViewDistributionFillEqually;
-    [self addArrangedSubview:actions];
+    _turn = [self button:[self turnTitle] action:@selector(turnAction)];
+    _actions = [[UIStackView alloc] initWithArrangedSubviews:@[_once, _turn]];
+    _actions.spacing = 8;
+    _actions.distribution = UIStackViewDistributionFillEqually;
+    [self addArrangedSubview:_actions];
     [self addArrangedSubview:divider()];
 
     [self segments:@[@"Natural", @"Fixed"] selected:_o.pace == Pace::Natural ? 0 : 1
@@ -169,9 +171,14 @@ NSString *secondsText(double seconds) {
     _delayValue = valueLabel();
     _delayValue.text = secondsText(seconds);
     [self addArrangedSubview:row(label(title), _delayValue)];
-    UISlider *delay = [self slider:title value:sliderFromSeconds(seconds) max:1 action:@selector(delay:)];
-    delay.accessibilityValue = _delayValue.text;
-    [self addArrangedSubview:delay];
+    _delaySlider = [self slider:title value:sliderFromSeconds(seconds) max:1 action:@selector(delay:)];
+    _delayStep = [UIStepper new];
+    _delayStep.maximumValue = MaxStep;
+    _delayStep.value = stepFromSeconds(seconds);
+    _delayStep.accessibilityLabel = @"Adjust seconds";
+    _delayStep.accessibilityValue = _delaySlider.accessibilityValue = _delayValue.text;
+    [_delayStep addTarget:self action:@selector(stepDelay:) forControlEvents:UIControlEventValueChanged];
+    [self addArrangedSubview:row(_delaySlider, _delayStep)];
     [self addArrangedSubview:label(natural ? @"Quick on forced replies, longer on close calls. Includes engine time."
                                          : @"Wait this long after the engine is ready.", YES)];
     [self addArrangedSubview:divider()];
@@ -198,6 +205,16 @@ NSString *secondsText(double seconds) {
     more.backgroundColor = [UIColor colorWithWhite:1 alpha:0.055];
     [self addArrangedSubview:more];
     if (_advanced) {
+        if (_o.clockSide != ClockSide::Off) {
+            [self addArrangedSubview:label(@"Skip delays at or below")];
+            NSMutableArray *names = [NSMutableArray array];
+            int current = 0;
+            for (int seconds : HurrySeconds) {
+                if (seconds == _o.hurrySeconds) current = int(names.count);
+                [names addObject:[NSString stringWithFormat:@"%d s", seconds]];
+            }
+            [self segments:names selected:current label:@"Skip delays at or below" action:@selector(hurry:)];
+        }
         [self addArrangedSubview:label(@"Move gesture")];
         [self segments:@[@"Auto", @"Tap", @"Drag"] selected:int(_o.input)
                   label:@"Move gesture" action:@selector(gesture:)];
@@ -225,6 +242,10 @@ NSString *secondsText(double seconds) {
     [self refresh];
 }
 
+- (NSString *)turnTitle {
+    return _player.inOpening ? @"Take over now" : _player.skipped ? @"Resume turn" : @"Skip this turn";
+}
+
 - (void)refresh {
     _state.text = _player.status;
     _last.text = _player.lastMove;
@@ -233,10 +254,12 @@ NSString *secondsText(double seconds) {
     _once.hidden = !_o.enabled && !_once.enabled;
     if (!_o.enabled) return;
     _clock.text = _player.clockText;
-    _opening.text = [NSString stringWithFormat:@"I play the first %ld %@", (long)_o.openingMoves, _o.openingMoves == 1 ? @"move" : @"moves"];
-    NSString *action = _player.inOpening ? @"Take over now" : _player.skipped ? @"Resume turn" : @"Skip this turn";
-    [_turn setTitle:action forState:UIControlStateNormal];
-    _turn.enabled = _player.inOpening ? _player.canPlayOnce : _player.canSkip;
+    _opening.text = [NSString stringWithFormat:@"First %ld %@", (long)_o.openingMoves, _o.openingMoves == 1 ? @"move" : @"moves"];
+    NSString *action = [self turnTitle];
+    if (![_turn.currentTitle isEqualToString:action])
+        [UIView performWithoutAnimation:^{ [_turn setTitle:action forState:UIControlStateNormal]; [_turn layoutIfNeeded]; }];
+    _turn.enabled = _player.inOpening ? _player.canTakeOver : _player.canSkip;
+    _actions.hidden = !_once.enabled && !_turn.enabled;
 }
 
 - (void)save { [_o save:NSUserDefaults.standardUserDefaults]; [self refresh]; }
@@ -265,18 +288,32 @@ NSString *secondsText(double seconds) {
 }
 - (void)clockSource:(UISegmentedControl *)s {
     _o.clockSide = ClockSide(s.selectedSegmentIndex);
+    if (_advanced) [self rebuild];
+    else [self save];
+}
+- (void)hurry:(UISegmentedControl *)s {
+    _o.hurrySeconds = HurrySeconds[s.selectedSegmentIndex];
     [self save];
 }
 - (void)gesture:(UISegmentedControl *)s { _o.input = Input(s.selectedSegmentIndex); [self rebuild]; }
 - (void)delay:(UISlider *)s {
     double seconds = secondsFromSlider(s.value);
+    _delayStep.value = stepFromSeconds(seconds);
+    [self setSeconds:seconds];
+}
+- (void)stepDelay:(UIStepper *)step {
+    double seconds = secondsFromStep(int(step.value));
+    _delaySlider.value = sliderFromSeconds(seconds);
+    [self setSeconds:seconds];
+}
+- (void)setSeconds:(double)seconds {
     if (_o.pace == Pace::Natural) _o.typicalTime = seconds;
     else _o.fixedDelay = seconds;
-    s.accessibilityValue = _delayValue.text = secondsText(seconds);
+    _delayStep.accessibilityValue = _delaySlider.accessibilityValue = _delayValue.text = secondsText(seconds);
     [_o save:NSUserDefaults.standardUserDefaults];
 }
-- (void)openingOn:(UISwitch *)s { _o.openingMoves = s.on ? _openingCount : 0; [self rebuild]; }
-- (void)openingCount:(UIStepper *)step { _o.openingMoves = _openingCount = NSInteger(step.value); [self save]; }
+- (void)openingOn:(UISwitch *)s { _o.openingMoves = s.on ? _o.preferredOpening : 0; [self rebuild]; }
+- (void)openingCount:(UIStepper *)step { _o.openingMoves = _o.preferredOpening = NSInteger(step.value); [self save]; }
 - (void)forced:(UISwitch *)s { _o.forcedOnly = s.on; [self save]; }
 - (void)countdown:(UISwitch *)s { _o.showCountdown = s.on; [self save]; }
 - (void)jitterOn:(UISwitch *)s { _o.jitterEnabled = s.on; [self rebuild]; }
