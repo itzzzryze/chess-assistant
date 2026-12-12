@@ -16,6 +16,7 @@ using namespace autoplay;
     _pace = number(@"ChessAssist_APNatural", legacy ? 0 : 1, 1) ? Pace::Natural : Pace::Fixed;
     _input = Input(int(number(@"ChessAssist_APInput", 0, 2)));
     _clockSide = ClockSide(int(number(@"ChessAssist_APClock", 0, 3)));
+    _requireClock = [d boolForKey:@"ChessAssist_APRequireClock"];
     _hurrySeconds = 5;
     for (int seconds : HurrySeconds)
         if (seconds == [d integerForKey:@"ChessAssist_APHurry"]) _hurrySeconds = seconds;
@@ -37,6 +38,7 @@ using namespace autoplay;
     [d setBool:_pace == Pace::Natural forKey:@"ChessAssist_APNatural"];
     [d setInteger:NSInteger(_input) forKey:@"ChessAssist_APInput"];
     [d setInteger:NSInteger(_clockSide) forKey:@"ChessAssist_APClock"];
+    [d setBool:_requireClock forKey:@"ChessAssist_APRequireClock"];
     [d setInteger:_hurrySeconds forKey:@"ChessAssist_APHurry"];
     [d setDouble:_fixedDelay forKey:@"ChessAssist_AutoPlayDelay"];
     [d setDouble:_typicalTime forKey:@"ChessAssist_APTypical"];

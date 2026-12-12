@@ -8,6 +8,7 @@
 @property(nonatomic) autoplay::Input input;
 @property(nonatomic) autoplay::ClockSide clockSide;
 @property(nonatomic) NSInteger hurrySeconds;
+@property(nonatomic) BOOL requireClock;
 @property(nonatomic) double fixedDelay;
 @property(nonatomic) double typicalTime;
 @property(nonatomic) NSInteger openingMoves;

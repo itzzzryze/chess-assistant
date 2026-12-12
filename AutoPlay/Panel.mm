@@ -216,6 +216,9 @@ NSString *secondsText(double seconds) {
                 [names addObject:[NSString stringWithFormat:@"%d s", seconds]];
             }
             [self segments:names selected:current label:@"Skip delays at or below" action:@selector(hurry:)];
+            [self addToggle:@"Require a clock" on:_o.requireClock action:@selector(requireClock:)];
+            if (_o.requireClock)
+                [self addArrangedSubview:label(@"Wait for a clock reading each turn. Play once still works without one.", YES)];
         }
         [self addArrangedSubview:label(@"Move gesture")];
         [self segments:@[@"Auto", @"Tap", @"Drag"] selected:int(_o.input)
@@ -302,6 +305,7 @@ NSString *secondsText(double seconds) {
     _o.hurrySeconds = HurrySeconds[s.selectedSegmentIndex];
     [self save];
 }
+- (void)requireClock:(UISwitch *)s { _o.requireClock = s.on; [self rebuild]; }
 - (void)gesture:(UISegmentedControl *)s { _o.input = Input(s.selectedSegmentIndex); [self rebuild]; }
 - (void)delay:(UISlider *)s {
     double seconds = secondsFromSlider(s.value);

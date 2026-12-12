@@ -93,7 +93,7 @@ int main(int argc, char **argv) {
                     ++s.handoffs;
                 }
                 auto begin = std::chrono::steady_clock::now();
-                int limit = searchLimitMs(clock, d, hurry);
+                int limit = playerSearchMs(clock, d, hurry, timing.pace, timing.seconds);
                 auto result = chess::search(chess::currentTicket(), fen, depth, 3500, 3, limit);
                 double latency = std::chrono::duration<double>(std::chrono::steady_clock::now()-begin).count();
                 CHECK(result.count >= 1 && result.count <= std::min(n, 3));

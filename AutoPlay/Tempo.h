@@ -164,6 +164,16 @@ inline int searchLimitMs(double remaining, const Decision& d, int hurry = 5) {
     return int(std::clamp(650.0 * budget, 100.0, 8000.0));
 }
 
+// Natural time includes the search itself. A fast pace should not wait for
+// an unrestricted deep search, even on an untimed practice board. Zero delay
+// still means to play as soon as the chosen engine is ready.
+inline int playerSearchMs(double remaining, const Decision& d, int hurry, Pace pace, double typical) {
+    int fromClock = searchLimitMs(remaining, d, hurry);
+    if (pace != Pace::Natural || !std::isfinite(typical) || typical <= 0) return fromClock;
+    int fromPace = int(std::clamp(typical * 1000, 250.0, MaxThink * 1000));
+    return fromClock ? std::min(fromPace, fromClock) : fromPace;
+}
+
 // Give short delays fine control while still allowing full two-minute thinks.
 inline double secondsFromSlider(double x) {
     x = std::clamp(x, 0.0, 1.0);

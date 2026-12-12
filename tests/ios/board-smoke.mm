@@ -67,7 +67,8 @@ enum Scenario {
     Illegal, CoveredAfterSelection, ClockDuringTouch, Preflight, CorrectedFEN, CorrectedDuringTouch,
     ConfirmBeforeRetry, FastReply, Resume, EarlyHandoff, Hurry, ClockOff, WrongClockZero,
     OnlyOneInOpening, MissedTurn, ManualBeforeOffer, Transient, Unsettled, BusyRetry,
-    Takeback, Syncing, Total
+    Takeback, Syncing, LateClock, MissingClock, BypassMissingClock, OffWithoutClock,
+    EstimatedClock, ManualDuringClockWait, Total
 };
 
 @interface TestBoard : UIView
@@ -316,8 +317,12 @@ static void checkLabels(UIView *v, CGFloat width) {
     CHECK(hurry && hurry.numberOfSegments == 4);
     hurry.selectedSegmentIndex = 3;
     [hurry sendActionsForControlEvents:UIControlEventValueChanged];
+    UISwitch *required = (UISwitch *)control(panel, @"Require a clock");
+    CHECK(required && !required.on);
+    required.on = YES;
+    [required sendActionsForControlEvents:UIControlEventValueChanged];
     [restored load:NSUserDefaults.standardUserDefaults];
-    CHECK(restored.hurrySeconds == 30 && restored.hideOpeningHints);
+    CHECK(restored.hurrySeconds == 30 && restored.hideOpeningHints && restored.requireClock);
     render(390, @"advanced-");
     UIStepper *count = (UIStepper *)control(panel, @"Opening moves to play yourself");
     CHECK(count && count.maximumValue == 40);
@@ -343,6 +348,7 @@ static void checkLabels(UIView *v, CGFloat width) {
     render(320, @"fixed-");
     player.options.alternateEnabled = player.options.jitterEnabled = NO;
     player.options.hurrySeconds = 5;
+    player.options.requireClock = NO;
     player.options.hideOpeningHints = NO;
     player.options.pace = Pace::Fixed;
     player.options.openingMoves = 0;
@@ -373,11 +379,13 @@ static void checkLabels(UIView *v, CGFloat width) {
     CHAutoPlayer *player = [CHAutoPlayer new];
     CHAutoOptions *o = player.options;
     o.enabled = test != PlayOnce;
-    o.clockSide = test == ClockOff ? ClockSide::Off : ClockSide::Auto;
+    o.clockSide = test == ClockOff || test == OffWithoutClock ? ClockSide::Off : ClockSide::Auto;
+    o.requireClock = test == LateClock || test == MissingClock || test == BypassMissingClock ||
+        test == OffWithoutClock || test == EstimatedClock || test == ManualDuringClockWait;
     o.hurrySeconds = test == Hurry ? 30 : 5;
     o.pace = Pace::Fixed;
     o.fixedDelay = (test == ClockDrop || test == ClockZero || test == Hurry) ? 120 :
-        (test == Hold || test == Replaced || test == CorrectedFEN) ? .35 : 0;
+        (test == Hold || test == Replaced || test == CorrectedFEN || test == EstimatedClock) ? .35 : 0;
     o.forcedOnly = test == Forced || test == NotForced;
     o.openingMoves = test == WhiteOpening || test == BlackOpening || test == EarlyHandoff ||
         test == OnlyOneInOpening ? 5 : 0;
@@ -386,6 +394,7 @@ static void checkLabels(UIView *v, CGFloat width) {
     o.input = test == DirectDrag ? Input::Drag : test == TapOnly ? Input::Tap : Input::Automatic;
     self.top.text = test == WrongClockZero ? @"0:00" : @"15:30";
     self.bottom.text = test == ClockZero || test == ClockOff ? @"0:00" : test == Hurry ? @"0:20" : @"10:00";
+    self.bottom.hidden = o.requireClock && test != EstimatedClock;
     auto board = [[TestBoard alloc] initWithFrame:CGRectMake(12, 110, 320, 320)];
     board.contacts = [NSMutableArray array];
     board.test = test;
@@ -417,7 +426,7 @@ static void checkLabels(UIView *v, CGFloat width) {
     if (test == Syncing) [player waitForBoardSync:board];
     if (test == Normal) [self controls:board];
     if (test == Menu || test == Skip || test == PlayOnce || test == Resume ||
-        test == OnlyOneInOpening || test == MissedTurn) [player menuOpened];
+        test == OnlyOneInOpening || test == MissedTurn || test == BypassMissingClock) [player menuOpened];
     if (test == ManualBeforeOffer) [player manualTouch:board];
 
     NSString *candidate = board.playerColor ? @"e7e5" : @"e2e4";
@@ -429,6 +438,18 @@ static void checkLabels(UIView *v, CGFloat width) {
     if (test == Covered) [self.window.rootViewController.view addSubview:cover];
     [player offer:candidate alternative:nil fen:position board:board ambiguity:.5 changes:0];
     if (test == Transient) CHECK(!board.contacts.count && polls == 1);
+    if (test == LateClock || test == MissingClock || test == ManualDuringClockWait)
+        CHECK(!board.contacts.count && [player.status isEqual:@"Waiting for your clock"]);
+    if (test == BypassMissingClock) { [player requestOnce]; [player menuClosed]; }
+    if (test == ManualDuringClockWait) [player manualTouch:board];
+    if (test == LateClock || test == ManualDuringClockWait) later(120, ^{
+        CHECK(!board.contacts.count);
+        self.bottom.hidden = NO;
+    });
+    if (test == EstimatedClock) {
+        self.bottom.hidden = YES;
+        CHECK([player.clockText containsString:@"last reading"]);
+    }
 
     if (test == Hold) [player manualTouch:board];
     if (test == Skip) { [player toggleSkip]; [player menuClosed]; }
@@ -480,7 +501,7 @@ static void checkLabels(UIView *v, CGFloat width) {
     int delay = 800;
     if (test == Delayed || test == ConfirmBeforeRetry || test == TapOnly || test == NoEvidence || test == BusyRetry) delay = 2200;
     if (test == Unsettled) delay = 1600;
-    if (test == ClockDrop) delay = 1400;
+    if (test == ClockDrop || test == LateClock || test == EstimatedClock) delay = 1400;
     if (test == Stuck) {
         delay = 3200;
         later(2300, ^{
@@ -519,9 +540,11 @@ static void checkLabels(UIView *v, CGFloat width) {
                 CHECK(!board.contacts.count && player.skipped && [player.status containsString:@"Takeback"]);
                 break;
             case Skip: case Hold: case ClockZero: case Illegal: case Covered: case ManualBeforeOffer: case Unsettled:
+            case ManualDuringClockWait:
                 CHECK(!board.contacts.count && player.skipped);
                 break;
             case Menu: case NotForced: case Replaced: case WrongTurn: case Preflight: case CorrectedFEN: case MissedTurn:
+            case MissingClock:
                 CHECK(!board.contacts.count);
                 break;
             default:
@@ -536,6 +559,7 @@ static void checkLabels(UIView *v, CGFloat width) {
         }
         if (previousFailures == failures.count) NSLog(@"Scenario %d PASS", test);
         [player reset];
+        self.bottom.hidden = NO;
         [board removeFromSuperview];
         [cover removeFromSuperview];
         [self run:Scenario(int(test)+1)];

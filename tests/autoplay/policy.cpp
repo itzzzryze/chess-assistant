@@ -127,6 +127,11 @@ static void testPacing() {
     }
     assert(searchLimitMs(NoClock, basic) == 0);
     assert(searchLimitMs(120, basic) < searchLimitMs(900, basic));
+    assert(playerSearchMs(NoClock, basic, 5, Pace::Natural, 2.5) == 2500);
+    assert(playerSearchMs(NoClock, basic, 5, Pace::Natural, 0) == 0);
+    assert(playerSearchMs(NoClock, basic, 5, Pace::Fixed, 2.5) == 0);
+    assert(playerSearchMs(3600, basic, 5, Pace::Natural, .2) == 250);
+    assert(playerSearchMs(3, basic, 5, Pace::Natural, 120) == searchLimitMs(3, basic));
 
     Deadline d;
     d.start(0, 2, Pace::Natural, 5);

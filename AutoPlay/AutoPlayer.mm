@@ -76,8 +76,10 @@ NSString *displayClock(double value) {
     if (_options.clockSide == ClockSide::Off) return @"Clock adjustment off";
     if (!_board.window) return @"No board in view";
     double value = [self clockValue];
-    if (value < 0) return _lastSource == _options.clockSide && _clock.sample >= 0
-        ? @"Clock hidden · using the last reading" : @"Clock unavailable · using your pace";
+    if (value < 0) {
+        if (_lastSource == _options.clockSide && _clock.sample >= 0) return @"Clock hidden · using the last reading";
+        return _options.requireClock ? @"No reading · check the clock location" : @"Clock unavailable · using your pace";
+    }
     NSString *limit = value == 0 ? @"  ·  Expired" : value <= _options.hurrySeconds ? @"  ·  No delay" : @"";
     return [NSString stringWithFormat:@"Your clock  %@  ·  %@%@", displayClock(value), _reader.below ? @"Below" : @"Above", limit];
 }
@@ -96,7 +98,7 @@ NSString *displayClock(double value) {
     Decision d;
     d.moveNumber = _game.completed + 1;
     d.pieces = _game.board.pieces;
-    return autoplay::searchLimitMs([self remaining], d, int(_options.hurrySeconds));
+    return playerSearchMs([self remaining], d, int(_options.hurrySeconds), _options.pace, _options.typicalTime);
 }
 
 - (BOOL)canPlayOnce { return _primary.length && !_input && [self eligible]; }
@@ -125,6 +127,8 @@ NSString *displayClock(double value) {
         }
         if (_decision.legal > 1) return @"Several legal moves · your choice";
     }
+    if (_options.requireClock && _options.clockSide != ClockSide::Off && [self remaining] < 0)
+        return @"Waiting for your clock";
     return _menu ? @"Ready when you close settings" : @"Your turn";
 }
 
@@ -334,22 +338,29 @@ NSString *displayClock(double value) {
     [self tick];
 }
 
+- (void)tickAfter:(double)interval {
+    NSUInteger generation = _generation;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, int64_t(interval * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (generation == _generation) [self tick];
+    });
+}
+
 - (void)tick {
     if (!_waiting) return;
     if (_menu || !(_options.enabled || _once) || ![self eligible]) { [self stopInput]; return; }
     double remaining = [self remaining];
     double time = now();
     if (remaining == 0) { [self hold:@"Clock expired"]; return; }
+    if (remaining < 0 && !_once && _options.requireClock && _options.clockSide != ClockSide::Off) {
+        [self tickAfter:time - _countdownStart < 3 ? 0.4 : 1.0];
+        return;
+    }
     _deadline.constrain(_turnStart, time, remaining, _decision, _level, int(_options.hurrySeconds));
     const double wait = _deadline.wait(time);
     if (wait <= 0.005) { [self beginInput]; return; }
     if (_countdown && _options.showCountdown && _deadline.due - _countdownStart >= 0.5)
         _countdown(wait / (_deadline.due - _countdownStart), NSInteger(ceil(wait)));
-    NSUInteger generation = _generation;
-    double interval = std::min(wait, wait > 20 ? 0.5 : wait > 5 ? 0.25 : 0.1);
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, int64_t(interval * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (generation == _generation) [self tick];
-    });
+    [self tickAfter:std::min(wait, wait > 20 ? 0.5 : wait > 5 ? 0.25 : 0.1)];
 }
 
 - (void)beginInput {
@@ -364,9 +375,7 @@ NSString *displayClock(double value) {
         // not lose the move, but a prolonged mismatch belongs to the player.
         if (!_waitForStableBoard) _waitForStableBoard = now() + 1.0;
         if (now() >= _waitForStableBoard) { [self hold:@"Board unsettled · your turn"]; return; }
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 80 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-            if (generation == _generation) [self tick];
-        });
+        [self tickAfter:0.08];
         return;
     }
     _waiting = NO;

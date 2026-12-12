@@ -94,6 +94,7 @@ bool validPolicy(NSString *fen, const MaiaResult& result) {
     o.hideOpeningHints = YES;
     o.forcedOnly = o.alternateEnabled = NO;
     o.hurrySeconds = 5;
+    o.requireClock = YES;
     o.clockSide = autoplay::ClockSide::Auto;
     o.input = black ? autoplay::Input::Drag : autoplay::Input::Automatic;
     __weak EngineBoard *weakSelf = self;
