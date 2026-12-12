@@ -1,5 +1,5 @@
 #import "AutoPlayer.h"
-#import "OpeningPicker.h"
+#import "OpeningChoices.h"
 
 using namespace autoplay;
 

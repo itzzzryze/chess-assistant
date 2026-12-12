@@ -40,13 +40,13 @@ done
 otool -arch arm64 -L host | awk '$1 == "@rpath/Chess.dylib" { n++ } END { exit n != 1 }'
 otool -arch arm64 -l "$path" > commands
 strings "$path" > labels
-for section in __maia_mfst __maia_model __maia_wghts __review_pgn __review_chess; do
+for section in __maia_mfst __maia_model __maia_wghts __review_pgn __review_chess __ch_regular __ch_bold; do
     grep -F "sectname $section" commands
 done
 grep -F 'cmd LC_CODE_SIGNATURE' commands
-for label in 'Game review' 'Pick opening' CHOpeningPicker 'Opponent predictions' 'Play my opening' 'Hide opening hints' \
+for label in 'Game review' 'Pick opening' CHMotionMenu 'Opponent predictions' 'Play my opening' 'Hide opening hints' \
     'My clock' 'Require a clock' 'Natural' 'Play once' 'Skip this turn' \
-    'Auto new game' CHNewGameQueue CHScoreStrip CHAutoPlayer CHPlayerClock CHAutoPlayPanel CHBoardInput CHPromotionPicker; do
+    'Auto new game' CHNewGameQueue CHScoreStrip CHAutoPlayer CHPlayerClock CHMenuElement CHBoardInput CHPromotionPicker; do
     grep -Fx "$label" labels
 done
 mv build.ipa "$out"

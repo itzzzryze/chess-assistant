@@ -1,0 +1,3 @@
+Wine Tahoma regular and bold are unmodified from [Wine fonts](https://github.com/wine-mirror/wine/tree/a2dbe4e6354dfa797077a08d9674ddd274530a98/fonts). Sources are [tahoma.sfd](https://github.com/wine-mirror/wine/blob/a2dbe4e6354dfa797077a08d9674ddd274530a98/fonts/tahoma.sfd) and [tahomabd.sfd](https://github.com/wine-mirror/wine/blob/a2dbe4e6354dfa797077a08d9674ddd274530a98/fonts/tahomabd.sfd).
+
+Copyright © 2004 Larry Snyder. Based on Bitstream Vera Sans, copyright © 2003 Bitstream, Inc. Distributed under the [GNU Lesser General Public License](COPYING.LIB). Full notices are also in the font files. Replace the files and rebuild to change either font.

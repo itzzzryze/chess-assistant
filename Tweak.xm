@@ -6,7 +6,7 @@
 #import <dlfcn.h>
 #import <malloc/malloc.h>
 #import "engine.h"
-#import "AutoPlay/Panel.h"
+#import "Menu/Motion.h"
 #import "AutoPlay/NewGameQueue.h"
 #import "AutoPlay/ResultReader.h"
 #import "AutoPlay/BoardHUD.h"
@@ -36,7 +36,6 @@
 #define DEFAULT_ELO  800
 
 static NSInteger gElo     = DEFAULT_ELO;
-static NSString *const CHMoveGraded = @"CHMoveGraded";
 static void toggleAssistant(void);
 static void refreshAutoPlay(void);
 static void enginePollTick(void);
@@ -148,10 +147,6 @@ static NSInteger thicknessIndex(void) {
     if (gArrowThick < 0.85) return 1;
     if (gArrowThick > 1.2) return 3;
     return 2;
-}
-
-static NSArray<NSString *> *thicknessNames(void) {
-    return @[@"Super Thin", @"Thin", @"Med", @"Thick"];
 }
 
 static BOOL gOpponentEnabled, gOpponentMaia;
@@ -269,7 +264,6 @@ static void presentGrade(const grading::Move& move, grading::Grade grade, UIView
         gAccSum += acc;
         ++gAccCount;
         gLastMoveQuality = [NSString stringWithFormat:@"%@  ·  %.1f%% accuracy", qName(grade.category), acc];
-        [[NSNotificationCenter defaultCenter] postNotificationName:CHMoveGraded object:nil];
     }
     if (gAutoPlayer.hidingHints) return;
     clearGrade();
@@ -850,51 +844,7 @@ static void hideMenu(void) {
     [gAutoPlayer menuClosed];
 }
 
-static void showAC(UIAlertController *ac) {
-    UIWindow *w = presentMenuWindow();
-    UIViewController *r = w.rootViewController;
-    if (r.presentedViewController)
-        [r dismissViewControllerAnimated:NO completion:^{ [r presentViewController:ac animated:YES completion:nil]; }];
-    else [r presentViewController:ac animated:YES completion:nil];
-}
-
 static UIView *findBoardArea(UIView *view, int depth);
-
-static void showDebugLog(void) {
-    NSString *logStr = gLog.count ? [gLog componentsJoinedByString:@"\n"] : @"No entries.";
-    UIAlertController *ac = [UIAlertController
-        alertControllerWithTitle:@"Debug Log"
-        message:logStr
-        preferredStyle:UIAlertControllerStyleAlert];
-    [ac addAction:[UIAlertAction actionWithTitle:@"📋 Copy Logs" style:UIAlertActionStyleDefault
-        handler:^(UIAlertAction *_) {
-            [UIPasteboard generalPasteboard].string = logStr;
-            hideMenu();
-        }]];
-    [ac addAction:[UIAlertAction actionWithTitle:@"Clear" style:UIAlertActionStyleDestructive
-        handler:^(UIAlertAction *_) { [gLog removeAllObjects]; hideMenu(); }]];
-    [ac addAction:[UIAlertAction actionWithTitle:@"Close" style:UIAlertActionStyleCancel
-        handler:^(UIAlertAction *_) { hideMenu(); }]];
-    showAC(ac);
-}
-
-static void showCredits(void) {
-    UIAlertController *ac = [UIAlertController
-        alertControllerWithTitle:@"Chess Assistant"
-        message:@"Made by @epicccccc\n\nYouTube: @epicccccc\nDiscord: itzzace.\n\nSF18 + Auto Play by Yousseif\nGitHub: usif-x\n\niOS fork maintainer and tester: @itzzzryze"
-        preferredStyle:UIAlertControllerStyleAlert];
-    [ac addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault
-        handler:^(UIAlertAction *_) { hideMenu(); }]];
-    showAC(ac);
-}
-
-#if 0
-static void reopenSettings(void) {
-    hideMenu();
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{ showSettingsMenu(); });
-}
-#endif
 
 static void redrawArrows(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -903,214 +853,6 @@ static void redrawArrows(void) {
     });
 }
 
-#if 0
-static void showEloMenu(void) {
-    UIAlertController *ac = [UIAlertController
-        alertControllerWithTitle:@"Set ELO"
-        message:@"Higher = stronger but riskier. ⚠️ = above ~1500 (ban risk)."
-        preferredStyle:UIAlertControllerStyleActionSheet];
-
-    NSArray *levels = @[@400, @600, @800, @1000, @1200, @1400, @1600, @1800,
-                        @2000, @2200, @2400, @2800, @3200, @3500];
-    NSArray *names  = @[@"400 Novice", @"600 Beginner", @"800 Casual", @"1000 Improving",
-                        @"1200 Intermediate", @"1400 Club", @"1600 Strong Club", @"1800 Expert",
-                        @"2000 Candidate Master", @"2200 Master", @"2400 IM/GM",
-                        @"2800 Super-GM", @"3200 Engine", @"3500 Max"];
-    for (NSUInteger i = 0; i < levels.count; i++) {
-        NSInteger lvl = [levels[i] integerValue];
-        [ac addAction:[UIAlertAction
-            actionWithTitle:[NSString stringWithFormat:@"%@%@%@", names[i],
-                             lvl > 1500 ? @" ⚠️" : @"", lvl == gElo ? @" ✓" : @""]
-            style:UIAlertActionStyleDefault
-            handler:^(UIAlertAction *_) {
-                gElo = lvl;
-                savePrefs();
-                dbg([NSString stringWithFormat:@"ELO set to %ld", (long)lvl]);
-                if (lvl > 1500) {
-                    UIAlertController *w = [UIAlertController
-                        alertControllerWithTitle:@"⚠️ Ban Risk"
-                        message:@"Playing above ~1500 strength is much easier for Chess.com's "
-                                 "fair-play system to detect and greatly increases your risk of "
-                                 "an account ban. Lower ELO is safer."
-                        preferredStyle:UIAlertControllerStyleAlert];
-                    [w addAction:[UIAlertAction actionWithTitle:@"I understand"
-                        style:UIAlertActionStyleDestructive
-                        handler:^(UIAlertAction *_2) { hideMenu(); }]];
-                    showAC(w);
-                } else {
-                    hideMenu();
-                }
-            }]];
-    }
-    [ac addAction:[UIAlertAction actionWithTitle:@"Close" style:UIAlertActionStyleCancel
-        handler:^(UIAlertAction *_) { hideMenu(); }]];
-
-    UIPopoverPresentationController *pop = ac.popoverPresentationController;
-    if (pop) {
-        UIView *v = menuWin().rootViewController.view;
-        pop.sourceView = v;
-        pop.sourceRect = CGRectMake(CGRectGetMidX(v.bounds), CGRectGetMidY(v.bounds), 0, 0);
-        pop.permittedArrowDirections = 0;
-    }
-    dispatch_async(dispatch_get_main_queue(), ^{ showAC(ac); });
-}
-
-static void showArrowStyleMenu(void) {
-    NSString *opacityTxt = [NSString stringWithFormat:@"Opacity: %.0f%%", gArrowAlpha * 100];
-    NSString *thickTxt = [NSString stringWithFormat:@"Thickness: %@", thicknessNames()[thicknessIndex()]];
-    UIAlertController *ac = [UIAlertController
-        alertControllerWithTitle:@"Arrow Style" message:nil
-        preferredStyle:UIAlertControllerStyleActionSheet];
-
-    [ac addAction:[UIAlertAction
-        actionWithTitle:[NSString stringWithFormat:@"Color: %@", gArrowEvalColor ? @"By Eval" : @"Green"]
-        style:UIAlertActionStyleDefault handler:^(UIAlertAction *_) {
-            gArrowEvalColor = !gArrowEvalColor; savePrefs(); redrawArrows();
-            hideMenu(); dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3*NSEC_PER_SEC)),
-                dispatch_get_main_queue(), ^{ showArrowStyleMenu(); });
-        }]];
-    [ac addAction:[UIAlertAction actionWithTitle:opacityTxt
-        style:UIAlertActionStyleDefault handler:^(UIAlertAction *_) {
-            CGFloat steps[] = {0.01, 0.1, 0.2, 0.3, 0.4, 0.55, 0.7, 0.85, 1.0};
-            int idx = 0; for (int i = 0; i < 9; i++) if (gArrowAlpha >= steps[i] - 0.01) idx = i;
-            gArrowAlpha = steps[(idx + 1) % 9]; savePrefs(); redrawArrows();
-            hideMenu(); dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3*NSEC_PER_SEC)),
-                dispatch_get_main_queue(), ^{ showArrowStyleMenu(); });
-        }]];
-    [ac addAction:[UIAlertAction actionWithTitle:thickTxt
-        style:UIAlertActionStyleDefault handler:^(UIAlertAction *_) {
-            gArrowThick = arrowThickness[(thicknessIndex() + 1) % 4];
-            savePrefs(); redrawArrows();
-            hideMenu(); dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3*NSEC_PER_SEC)),
-                dispatch_get_main_queue(), ^{ showArrowStyleMenu(); });
-        }]];
-    [ac addAction:[UIAlertAction
-        actionWithTitle:[NSString stringWithFormat:@"Eval Labels: %@", gShowEvalLabels ? @"On" : @"Off"]
-        style:UIAlertActionStyleDefault handler:^(UIAlertAction *_) {
-            gShowEvalLabels = !gShowEvalLabels; savePrefs(); redrawArrows();
-            hideMenu(); dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3*NSEC_PER_SEC)),
-                dispatch_get_main_queue(), ^{ showArrowStyleMenu(); });
-        }]];
-    [ac addAction:[UIAlertAction actionWithTitle:@"‹ Back" style:UIAlertActionStyleCancel
-        handler:^(UIAlertAction *_) { reopenSettings(); }]];
-
-    UIPopoverPresentationController *pop = ac.popoverPresentationController;
-    if (pop) {
-        UIView *v = menuWin().rootViewController.view;
-        pop.sourceView = v;
-        pop.sourceRect = CGRectMake(CGRectGetMidX(v.bounds), CGRectGetMidY(v.bounds), 0, 0);
-        pop.permittedArrowDirections = 0;
-    }
-    dispatch_async(dispatch_get_main_queue(), ^{ showAC(ac); });
-}
-
-static void showSettingsMenu(void) {
-    NSString *accLine = @"";
-    if (gTrackQuality && gAccCount > 0) {
-        accLine = [NSString stringWithFormat:@"\nAccuracy: %.0f%% (%d moves)\n✓%d  ?!%d  ?%d  ??%d%@",
-                   gAccSum / gAccCount, gAccCount, gQGood, gQInacc, gQMist, gQBlund,
-                   gLastMoveQuality.length ? [@"\nLast: " stringByAppendingString:gLastMoveQuality] : @""];
-    }
-    UIAlertController *ac = [UIAlertController
-        alertControllerWithTitle:@"Chess Assistant"
-        message:[NSString stringWithFormat:@"ELO: %ld | %@ | Depth: %ld\nPlaying: %@%@\n\nby @epicccccc",
-                 (long)gElo, gEnabled ? @"ON" : @"OFF", (long)eloToDepth(gElo),
-                 gMyColor == 0 ? @"White" : (gMyColor == 1 ? @"Black" : @"Unknown"), accLine]
-        preferredStyle:UIAlertControllerStyleActionSheet];
-
-    [ac addAction:[UIAlertAction
-        actionWithTitle:[NSString stringWithFormat:@"🎚 Set ELO (%ld)%@", (long)gElo,
-                         gElo > 1500 ? @" ⚠️" : @""]
-        style:UIAlertActionStyleDefault
-        handler:^(UIAlertAction *_) {
-            hideMenu();
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)),
-                           dispatch_get_main_queue(), ^{ showEloMenu(); });
-        }]];
-
-    [ac addAction:[UIAlertAction
-        actionWithTitle:[NSString stringWithFormat:@"📊 Eval: %@", gShowWinPct ? @"Win %" : @"Centipawn"]
-        style:UIAlertActionStyleDefault
-        handler:^(UIAlertAction *_) {
-            gShowWinPct = !gShowWinPct; savePrefs();
-            updateEvalBar();
-            updateFloatBtn();
-            dbg([NSString stringWithFormat:@"Eval display: %@", gShowWinPct ? @"win%" : @"cp"]);
-            reopenSettings();
-        }]];
-
-    [ac addAction:[UIAlertAction
-        actionWithTitle:[NSString stringWithFormat:@"➹ Arrows: %ld", (long)gArrowCount]
-        style:UIAlertActionStyleDefault
-        handler:^(UIAlertAction *_) {
-            gArrowCount = (gArrowCount % 3) + 1;
-            savePrefs();
-            gLastFen = nil;
-            dbg([NSString stringWithFormat:@"Arrows: %ld", (long)gArrowCount]);
-            reopenSettings();
-        }]];
-
-    [ac addAction:[UIAlertAction actionWithTitle:@"🎨 Arrow Style"
-        style:UIAlertActionStyleDefault
-        handler:^(UIAlertAction *_) {
-            hideMenu();
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)),
-                           dispatch_get_main_queue(), ^{ showArrowStyleMenu(); });
-        }]];
-
-    [ac addAction:[UIAlertAction
-        actionWithTitle:[NSString stringWithFormat:@"🎯 Move Analysis: %@", gTrackQuality ? @"On" : @"Off"]
-        style:UIAlertActionStyleDefault
-        handler:^(UIAlertAction *_) {
-            gTrackQuality = !gTrackQuality; savePrefs();
-            if (!gTrackQuality) resetAccuracy();
-            dbg([NSString stringWithFormat:@"Move analysis: %@", gTrackQuality ? @"on" : @"off"]);
-            reopenSettings();
-        }]];
-
-    [ac addAction:[UIAlertAction
-        actionWithTitle:gEnabled ? @"⏸ Disable" : @"▶ Enable"
-        style:UIAlertActionStyleDestructive
-        handler:^(UIAlertAction *_) {
-            toggleAssistant();
-            dbg([NSString stringWithFormat:@"Toggled: %@", gEnabled ? @"ON" : @"OFF"]);
-            hideMenu();
-        }]];
-
-    [ac addAction:[UIAlertAction actionWithTitle:@"📋 Debug Log"
-        style:UIAlertActionStyleDefault
-        handler:^(UIAlertAction *_) {
-            hideMenu();
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)),
-                           dispatch_get_main_queue(), ^{ showDebugLog(); });
-        }]];
-
-    [ac addAction:[UIAlertAction actionWithTitle:@"Credits"
-        style:UIAlertActionStyleDefault
-        handler:^(UIAlertAction *_) {
-            hideMenu();
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)),
-                           dispatch_get_main_queue(), ^{ showCredits(); });
-        }]];
-
-    [ac addAction:[UIAlertAction actionWithTitle:@"Close"
-        style:UIAlertActionStyleCancel
-        handler:^(UIAlertAction *_) { hideMenu(); }]];
-
-    UIPopoverPresentationController *pop = ac.popoverPresentationController;
-    if (pop) {
-        UIView *v = menuWin().rootViewController.view;
-        pop.sourceView = v;
-        pop.sourceRect = CGRectMake(CGRectGetMidX(v.bounds), CGRectGetMidY(v.bounds), 0, 0);
-        pop.permittedArrowDirections = 0;
-    }
-    dispatch_async(dispatch_get_main_queue(), ^{ showAC(ac); });
-}
-#endif
-
-
-static const NSInteger kEloLevels[] = {400,600,800,1000,1200,1400,1600,1800,2000,2200,2400,2800,3200,3500};
-static const int kEloCount = 14;
 static NSString *ecoName(void) {
     if (!gUciSeq || !gUciSeq.length) return nil;
     static NSDictionary<NSString *, NSString *> *sTable = nil;
@@ -1166,654 +908,138 @@ static NSString *ecoName(void) {
     return best;
 }
 
-static NSString *eloTierName(NSInteger e) {    if (e < 600)  return @"Novice";        if (e < 800)  return @"Beginner";
-    if (e < 1000) return @"Casual";        if (e < 1200) return @"Improving";
-    if (e < 1400) return @"Intermediate";  if (e < 1600) return @"Club";
-    if (e < 1800) return @"Strong Club";   if (e < 2000) return @"Expert";
-    if (e < 2200) return @"Cand. Master";  if (e < 2400) return @"Master";
-    if (e < 2800) return @"IM / GM";       if (e < 3200) return @"Super-GM";
-    if (e < 3500) return @"Engine";        return @"Maximum";
-}
-static const NSInteger kMaiaLevels[] = {600,700,800,900,1000,1100,1200,1300,1400,1500,1600,1700,
-                                        1800,1900,2000,2100,2200,2300,2400,2500,2600,2700,2800,2900};
-static const int kMaiaLevelCount = 24;
-
-static const NSInteger *activeEloLevels(int *outCount) {
-    if (gUseMaia) { *outCount = kMaiaLevelCount; return kMaiaLevels; }
-    *outCount = kEloCount; return kEloLevels;
-}
-static int activeEloNearestIndex(NSInteger e) {
-    int c = 0; const NSInteger *l = activeEloLevels(&c);
-    int best = 0; long bd = LONG_MAX;
-    for (int i = 0; i < c; i++) { long d = labs((long)(l[i] - e)); if (d < bd) { bd = d; best = i; } }
-    return best;
-}
-static NSInteger activeEloForIndex(int i) {
-    int c = 0; const NSInteger *l = activeEloLevels(&c);
-    if (i < 0) i = 0; if (i >= c) i = c - 1;
-    return l[i];
-}
-static void clampGeloToActiveRange(void) {
-    int c = 0; const NSInteger *l = activeEloLevels(&c);
-    if (gElo < l[0]) gElo = l[0];
-    if (gElo > l[c-1]) gElo = l[c-1];
-}
-
-@interface CHSettingsPanel : UIView {
-    UIView      *_card;
-    UIStackView *_stack;
-    UIScrollView *_scroll;
-    UILabel     *_eloValue;
-    UILabel     *_eloTier;
-    BOOL _presentingAlert;
-    CHAutoPlayPanel *_autoPlayPanel;
-    UILabel     *_opValue;
-    UILabel     *_labelOpValue;
-    UILabel     *_buttonOpValue;
-}
-@end
-
-@implementation CHSettingsPanel
-
-+ (void)show {
-    UIWindow *w = presentMenuWindow();
-    UIView *root = w.rootViewController.view;
-    for (UIView *v in [root.subviews copy])
-        if ([v isKindOfClass:[CHSettingsPanel class]]) [v removeFromSuperview];
-    CHSettingsPanel *p = [[CHSettingsPanel alloc] initWithFrame:root.bounds];
-    p.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    [root addSubview:p];
-    [p build];
-    [[NSNotificationCenter defaultCenter] addObserver:p selector:@selector(moveGraded:) name:CHMoveGraded object:nil];
-    [p animateIn];
-}
-
-- (instancetype)initWithFrame:(CGRect)f {
-    if ((self = [super initWithFrame:f])) {
-        self.backgroundColor = [UIColor clearColor];
-        UITapGestureRecognizer *t = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(bgTap:)];
-        t.cancelsTouchesInView = NO;
-        [self addGestureRecognizer:t];
-    }
-    return self;
-}
-
-- (void)bgTap:(UITapGestureRecognizer *)g {
-    CGPoint p = [g locationInView:self];
-    if (_card && CGRectContainsPoint(_card.frame, p)) return;
-    [self animateOut];
-}
-
-- (UILabel *)lbl:(NSString *)t size:(CGFloat)s weight:(UIFontWeight)w color:(UIColor *)c {
-    UILabel *l = [[UILabel alloc] init];
-    l.text = t; l.textColor = c; l.font = [UIFont systemFontOfSize:s weight:w];
-    l.numberOfLines = 0;
-    NSLayoutConstraint *h = [l.heightAnchor constraintGreaterThanOrEqualToConstant:ceil(s * 1.35)];
-    h.priority = 999; h.active = YES;
-    return l;
-}
-
-- (UIView *)sep {
-    UIView *s = [[UIView alloc] init];
-    s.backgroundColor = [UIColor colorWithWhite:1 alpha:0.08];
-    [s.heightAnchor constraintEqualToConstant:1].active = YES;
+static motion::Settings readSettings() {
+    motion::Settings s;
+    s.enabled=gEnabled;
+    s.maia=gUseMaia;
+    s.elo=int(gElo);
+    s.opponent=gOpponentEnabled;
+    s.opponentMaia=gOpponentMaia;
+    s.predictions=int(gOpponentCount);
+    s.arrows=int(gArrowCount);
+    s.percent=gShowWinPct;
+    s.thickness=int(thicknessIndex());
+    s.bar=gShowEvalBar;
+    s.labels=gShowEvalLabels;
+    s.outline=gArrowOutline;
+    s.colors=gArrowEvalColor;
+    s.grades=gTrackQuality;
+    s.labelAlpha=gEvalLabelAlpha;
+    s.buttonAlpha=gButtonAlpha;
+    s.arrowAlpha=gArrowAlpha;
     return s;
 }
 
-- (UIView *)sliderRow:(UISlider *)s {
-    s.translatesAutoresizingMaskIntoConstraints = NO;
-    NSLayoutConstraint *h = [s.heightAnchor constraintEqualToConstant:32];
-    h.priority = 999; h.active = YES;
-    UIView *box = [[UIView alloc] init];
-    [box addSubview:s];
-    [NSLayoutConstraint activateConstraints:@[
-        [s.topAnchor constraintEqualToAnchor:box.topAnchor constant:2],
-        [s.bottomAnchor constraintEqualToAnchor:box.bottomAnchor constant:-2],
-        [s.leadingAnchor constraintEqualToAnchor:box.leadingAnchor],
-        [s.trailingAnchor constraintEqualToAnchor:box.trailingAnchor]]];
-    return box;
-}
-
-- (UILabel *)sectionLabel:(NSString *)t {
-    UILabel *l = [[UILabel alloc] init];
-    l.text = t.uppercaseString;
-    l.font = [UIFont systemFontOfSize:11 weight:UIFontWeightSemibold];
-    l.textColor = [UIColor colorWithWhite:1 alpha:0.45];
-    NSMutableAttributedString *attr = [[NSMutableAttributedString alloc] initWithString:l.text attributes:@{
-        NSFontAttributeName: l.font,
-        NSForegroundColorAttributeName: l.textColor,
-        NSKernAttributeName: @1.2
-    }];
-    l.attributedText = attr;
-    NSLayoutConstraint *h = [l.heightAnchor constraintGreaterThanOrEqualToConstant:16];
-    h.priority = 999; h.active = YES;
-    return l;
-}
-
-- (UIView *)group:(UIView *)inner {
-    UIView *box = [[UIView alloc] init];
-    box.backgroundColor = [UIColor colorWithWhite:1 alpha:0.06];
-    box.layer.cornerRadius = 14;
-    inner.translatesAutoresizingMaskIntoConstraints = NO;
-    [box addSubview:inner];
-    [NSLayoutConstraint activateConstraints:@[
-        [inner.topAnchor constraintEqualToAnchor:box.topAnchor constant:12],
-        [inner.bottomAnchor constraintEqualToAnchor:box.bottomAnchor constant:-12],
-        [inner.leadingAnchor constraintEqualToAnchor:box.leadingAnchor constant:14],
-        [inner.trailingAnchor constraintEqualToAnchor:box.trailingAnchor constant:-14]]];
-    return box;
-}
-
-- (UIView *)rowTitle:(NSString *)t control:(UIView *)ctrl {
-    UILabel *l = [self lbl:t size:15 weight:UIFontWeightMedium color:UIColor.whiteColor];
-    NSMutableArray *arr = [NSMutableArray array];
-    if (ctrl) {
-        ctrl.translatesAutoresizingMaskIntoConstraints = NO;
-        [arr addObject:l];
-        [arr addObject:ctrl];
-    } else {
-        [arr addObject:l];
-    }
-    UIStackView *h = [[UIStackView alloc] initWithArrangedSubviews:arr];
-    h.axis = UILayoutConstraintAxisHorizontal; h.alignment = UIStackViewAlignmentCenter;
-    h.distribution = UIStackViewDistributionFill;
-    [l setContentHuggingPriority:250 forAxis:UILayoutConstraintAxisHorizontal];
-    if (ctrl) {
-        [ctrl setContentHuggingPriority:1000 forAxis:UILayoutConstraintAxisHorizontal];
-        [ctrl setContentCompressionResistancePriority:1000 forAxis:UILayoutConstraintAxisHorizontal];
-        if ([ctrl isKindOfClass:[UISlider class]]) [ctrl.widthAnchor constraintEqualToConstant:150].active = YES;
-    }
-    return h;
-}
-
-- (void)styleSeg:(UISegmentedControl *)s {
-    if (@available(iOS 13, *)) {
-        s.selectedSegmentTintColor = CH_ACCENT;
-        s.backgroundColor = [UIColor colorWithWhite:1 alpha:0.1];
-        [s setTitleTextAttributes:@{NSForegroundColorAttributeName:UIColor.whiteColor} forState:UIControlStateNormal];
-        [s setTitleTextAttributes:@{NSForegroundColorAttributeName:UIColor.whiteColor} forState:UIControlStateSelected];
-    }
-    [s setContentHuggingPriority:1000 forAxis:UILayoutConstraintAxisHorizontal];
-}
-
-- (UISwitch *)switchOn:(BOOL)on sel:(SEL)sel {
-    UISwitch *sw = [[UISwitch alloc] init];
-    sw.on = on; sw.onTintColor = CH_ACCENT;
-    [sw addTarget:self action:sel forControlEvents:UIControlEventValueChanged];
-    return sw;
-}
-
-- (UIButton *)bigBtn:(NSString *)t color:(UIColor *)col sel:(SEL)sel {
-    UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
-    [b setTitle:t forState:UIControlStateNormal];
-    [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-    b.titleLabel.font = [UIFont boldSystemFontOfSize:16];
-    b.backgroundColor = col; b.layer.cornerRadius = 12;
-    [b.heightAnchor constraintEqualToConstant:48].active = YES;
-    [b addTarget:self action:sel forControlEvents:UIControlEventTouchUpInside];
-    return b;
-}
-
-- (UIButton *)smallBtn:(NSString *)t sel:(SEL)sel {
-    UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
-    [b setTitle:t forState:UIControlStateNormal];
-    [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-    b.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
-    b.backgroundColor = [UIColor colorWithWhite:1 alpha:0.1]; b.layer.cornerRadius = 12;
-    [b.heightAnchor constraintEqualToConstant:44].active = YES;
-    [b addTarget:self action:sel forControlEvents:UIControlEventTouchUpInside];
-    return b;
-}
-
-- (UIView *)statsCard {
-    UIView *c = [[UIView alloc] init];
-    c.backgroundColor = [UIColor colorWithWhite:1 alpha:0.06];
-    c.layer.cornerRadius = 14;
-    UIView *content;
-    if (!(gTrackQuality && gAccCount > 0)) {
-        content = [self lbl:(gTrackQuality ? @"Play a move and your accuracy + move grades appear here."
-                                           : @"Move Analysis is off — turn it on below to grade your moves.")
-                       size:13 weight:UIFontWeightRegular color:[UIColor colorWithWhite:0.6 alpha:1]];
-    } else {
-        double acc = gAccSum / gAccCount;
-        UIColor *accCol = acc >= 90 ? CH_ACCENT : (acc >= 75 ? [UIColor systemYellowColor] : [UIColor systemOrangeColor]);
-        UILabel *big = [self lbl:[NSString stringWithFormat:@"%.0f%%", acc] size:40 weight:UIFontWeightHeavy color:accCol];
-        UILabel *cap = [self lbl:[NSString stringWithFormat:@"Accuracy · %d moves", gAccCount] size:12 weight:UIFontWeightRegular color:[UIColor colorWithWhite:0.6 alpha:1]];
-        UIStackView *top = [[UIStackView alloc] initWithArrangedSubviews:@[big, cap]];
-        top.axis = UILayoutConstraintAxisVertical; top.alignment = UIStackViewAlignmentLeading;
-
-        UIStackView *breakdown = [[UIStackView alloc] init];
-        breakdown.axis = UILayoutConstraintAxisVertical; breakdown.spacing = 8;
-        for (int i = 0; i < Q_COUNT; i++) {
-            UIView *sym = CHGradeBadge(i, 22);
-            [sym.widthAnchor constraintEqualToConstant:22].active = YES;
-            [sym.heightAnchor constraintEqualToConstant:22].active = YES;
-            [sym setContentHuggingPriority:1000 forAxis:UILayoutConstraintAxisHorizontal];
-            UILabel *name = [self lbl:qName(i) size:13 weight:UIFontWeightMedium color:UIColor.whiteColor];
-            UIStackView *left = [[UIStackView alloc] initWithArrangedSubviews:@[sym, name]];
-            left.axis = UILayoutConstraintAxisHorizontal; left.spacing = 8; left.alignment = UIStackViewAlignmentCenter;
-            [left setContentHuggingPriority:250 forAxis:UILayoutConstraintAxisHorizontal];
-            UILabel *cnt = [self lbl:[NSString stringWithFormat:@"%d  (%.0f%%)", gQ[i],
-                                      gAccCount ? gQ[i] * 100.0 / gAccCount : 0]
-                                 size:13 weight:UIFontWeightSemibold color:qColor(i)];
-            cnt.textAlignment = NSTextAlignmentRight;
-            [cnt setContentHuggingPriority:1000 forAxis:UILayoutConstraintAxisHorizontal];
-            UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[left, cnt]];
-            row.axis = UILayoutConstraintAxisHorizontal; row.distribution = UIStackViewDistributionFill;
-            [breakdown addArrangedSubview:row];
+static NSString *menuAction(motion::Action action, motion::Settings& s) {
+    using motion::Action;
+    switch (action) {
+        case Action::Review:
+            PresentGameReview(gMenuWin.rootViewController);
+            return nil;
+        case Action::CopyFEN: {
+            NSString *fen=gOpponentFen ?: gLastFen;
+            if (!fen.length) return @"No position yet";
+            UIPasteboard.generalPasteboard.string=fen;
+            return @"FEN copied";
         }
-
-        NSMutableArray *parts = [@[top, breakdown] mutableCopy];
-        if (gLastMoveQuality.length)
-            [parts addObject:[self lbl:[@"Last move: " stringByAppendingString:gLastMoveQuality]
-                                   size:12 weight:UIFontWeightMedium color:[UIColor colorWithWhite:0.75 alpha:1]]];
-        UIStackView *col = [[UIStackView alloc] initWithArrangedSubviews:parts];
-        col.axis = UILayoutConstraintAxisVertical; col.spacing = 12;
-        content = col;
-    }
-    content.translatesAutoresizingMaskIntoConstraints = NO;
-    [c addSubview:content];
-    [NSLayoutConstraint activateConstraints:@[
-        [content.topAnchor constraintEqualToAnchor:c.topAnchor constant:14],
-        [content.bottomAnchor constraintEqualToAnchor:c.bottomAnchor constant:-14],
-        [content.leadingAnchor constraintEqualToAnchor:c.leadingAnchor constant:14],
-        [content.trailingAnchor constraintEqualToAnchor:c.trailingAnchor constant:-14]]];
-    return c;
-}
-
-- (void)build {
-    UIBlurEffect *blur = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterialDark];
-    UIVisualEffectView *card = [[UIVisualEffectView alloc] initWithEffect:blur];
-    card.translatesAutoresizingMaskIntoConstraints = NO;
-    card.layer.cornerRadius = 24; card.layer.masksToBounds = YES;
-    if (@available(iOS 11, *)) card.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
-    [self addSubview:card];
-    _card = card;
-
-    UIView *grab = [[UIView alloc] init];
-    grab.translatesAutoresizingMaskIntoConstraints = NO;
-    grab.backgroundColor = [UIColor colorWithWhite:1 alpha:0.25];
-    grab.layer.cornerRadius = 2.5;
-    [card.contentView addSubview:grab];
-
-    UIScrollView *scroll = [[UIScrollView alloc] init];
-    scroll.translatesAutoresizingMaskIntoConstraints = NO;
-    [card.contentView addSubview:scroll];
-
-    UIStackView *stack = [[UIStackView alloc] init];
-    stack.axis = UILayoutConstraintAxisVertical; stack.spacing = 14;
-    stack.translatesAutoresizingMaskIntoConstraints = NO;
-    [scroll addSubview:stack];
-    _stack = stack;
-    _scroll = scroll;
-
-    CGFloat bottomPad = 16;
-    if (@available(iOS 11, *)) bottomPad += self.safeAreaInsets.bottom;
-    CGFloat maxScroll = self.bounds.size.height * 0.85 - 22;
-
-    [NSLayoutConstraint activateConstraints:@[
-        [card.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
-        [card.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
-        [card.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
-
-        [grab.topAnchor constraintEqualToAnchor:card.contentView.topAnchor constant:8],
-        [grab.centerXAnchor constraintEqualToAnchor:card.contentView.centerXAnchor],
-        [grab.widthAnchor constraintEqualToConstant:40],
-        [grab.heightAnchor constraintEqualToConstant:5],
-
-        [scroll.topAnchor constraintEqualToAnchor:card.contentView.topAnchor constant:22],
-        [scroll.leadingAnchor constraintEqualToAnchor:card.contentView.leadingAnchor],
-        [scroll.trailingAnchor constraintEqualToAnchor:card.contentView.trailingAnchor],
-        [scroll.bottomAnchor constraintEqualToAnchor:card.contentView.bottomAnchor],
-
-        [stack.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor],
-        [stack.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor constant:-bottomPad],
-        [stack.leadingAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.leadingAnchor constant:20],
-        [stack.trailingAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.trailingAnchor constant:-20]]];
-
-    NSLayoutConstraint *fit = [scroll.heightAnchor constraintEqualToAnchor:stack.heightAnchor constant:bottomPad];
-    fit.priority = UILayoutPriorityDefaultLow - 1; fit.active = YES;
-    NSLayoutConstraint *cap = [scroll.heightAnchor constraintLessThanOrEqualToConstant:maxScroll];
-    cap.priority = 1000; cap.active = YES;
-
-    [self populate];
-}
-
-- (void)moveGraded:(NSNotification *)notification { [self populate]; }
-
-- (void)populate {
-    @try {
-        for (UIView *v in [_stack.arrangedSubviews copy]) { [_stack removeArrangedSubview:v]; [v removeFromSuperview]; }
-
-        UIButton *x = [UIButton buttonWithType:UIButtonTypeSystem];
-        [x setTitle:@"✕" forState:UIControlStateNormal];
-        x.titleLabel.font = [UIFont systemFontOfSize:20];
-        [x setTitleColor:[UIColor colorWithWhite:0.7 alpha:1] forState:UIControlStateNormal];
-        [x addTarget:self action:@selector(closeTap) forControlEvents:UIControlEventTouchUpInside];
-        [x setContentHuggingPriority:1000 forAxis:UILayoutConstraintAxisHorizontal];
-        UIStackView *hdr = [[UIStackView alloc] initWithArrangedSubviews:@[
-            [self lbl:@"Chess Assistant" size:22 weight:UIFontWeightBold color:UIColor.whiteColor], x]];
-        hdr.axis = UILayoutConstraintAxisHorizontal; hdr.alignment = UIStackViewAlignmentCenter;
-        [_stack addArrangedSubview:hdr];
-
-        NSString *sub = [NSString stringWithFormat:@"%@ · Depth %ld · %@ · Playing %@",
-            gEnabled ? @"Active" : @"Paused",
-            (long)eloToDepth(gElo),
-            gUseMaia ? @"Maia" : @"Stockfish",
-            gMyColor == 0 ? @"White" : (gMyColor == 1 ? @"Black" : @"—")];
-        UILabel *subLbl = [self lbl:sub size:13 weight:UIFontWeightSemibold color:[UIColor colorWithWhite:0.75 alpha:1]];
-        [_stack addArrangedSubview:subLbl];
-        [_stack setCustomSpacing:12 afterView:hdr];
-
-        NSString *eco = ecoName();
-        if (eco.length) {
-            UILabel *ecoLbl = [self lbl:[NSString stringWithFormat:@"📖 %@", eco]
-                                   size:12 weight:UIFontWeightSemibold
-                                  color:[UIColor colorWithRed:0.55 green:0.75 blue:0.95 alpha:1]];
-            [_stack addArrangedSubview:ecoLbl];
-            [_stack setCustomSpacing:10 afterView:subLbl];
+        case Action::CopyPGN: {
+            NSString *pgn=buildPGN();
+            if (!pgn.length) return @"No game moves yet";
+            UIPasteboard.generalPasteboard.string=pgn;
+            return @"PGN copied";
         }
-
-        UIView *stats = [self statsCard];
-        [_stack addArrangedSubview:stats];
-
-        [_stack addArrangedSubview:[self smallBtn:@"Game review" sel:@selector(reviewTap)]];
-
-        if (!_autoPlayPanel) {
-            __weak CHSettingsPanel *panel = self;
-            _autoPlayPanel = [[CHAutoPlayPanel alloc] initWithPlayer:gAutoPlayer dismiss:^{ [panel animateOut]; }];
-            _autoPlayPanel.analysisChanged = ^{ refreshAutoPlay(); };
-        }
-        [_stack addArrangedSubview:[self group:_autoPlayPanel]];
-
-        // ---- ENGINE ----
-        [_stack addArrangedSubview:[self sectionLabel:@"Engine"]];
-        int eloCnt = 0; const NSInteger *eloLvls = activeEloLevels(&eloCnt);
-
-        UISegmentedControl *engSeg = [[UISegmentedControl alloc] initWithItems:@[@"SF18", @"MAIA"]];
-        engSeg.selectedSegmentIndex = gUseMaia ? 1 : 0;
-        [self styleSeg:engSeg];
-        [engSeg addTarget:self action:@selector(engSeg:) forControlEvents:UIControlEventValueChanged];
-
-        _eloValue = [self lbl:[NSString stringWithFormat:@"%ld", (long)gElo] size:16 weight:UIFontWeightSemibold color:CH_ACCENT];
-        NSString *tierText = gUseMaia
-            ? [NSString stringWithFormat:@"%@ · tuned for Maia (%ld–%ld)", eloTierName(gElo), (long)eloLvls[0], (long)eloLvls[eloCnt-1]]
-            : eloTierName(gElo);
-        _eloTier  = [self lbl:tierText size:12 weight:UIFontWeightRegular color:[UIColor colorWithWhite:0.6 alpha:1]];
-        [_eloValue setContentHuggingPriority:1000 forAxis:UILayoutConstraintAxisHorizontal];
-        UISlider *elo = [[UISlider alloc] init];
-        elo.minimumValue = 0; elo.maximumValue = eloCnt - 1; elo.value = activeEloNearestIndex(gElo);
-        elo.minimumTrackTintColor = CH_ACCENT;
-        [elo addTarget:self action:@selector(eloSlide:) forControlEvents:UIControlEventValueChanged];
-        [elo addTarget:self action:@selector(eloDone:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside];
-        NSString *strengthTitle = gUseMaia ? @"Strength (Human-like)" : @"Strength (ELO)";
-        UIStackView *eloHdr = [[UIStackView alloc] initWithArrangedSubviews:@[
-            [self lbl:strengthTitle size:15 weight:UIFontWeightMedium color:UIColor.whiteColor], _eloValue]];
-        eloHdr.axis = UILayoutConstraintAxisHorizontal; eloHdr.distribution = UIStackViewDistributionFill;
-        UIStackView *eloCol = [[UIStackView alloc] initWithArrangedSubviews:@[
-            [self rowTitle:@"Engine" control:engSeg], [self sep],
-            eloHdr, [self sliderRow:elo], _eloTier]];
-        eloCol.axis = UILayoutConstraintAxisVertical; eloCol.spacing = 8;
-        [_stack addArrangedSubview:[self group:eloCol]];
-
-        [_stack addArrangedSubview:[self sectionLabel:@"Opponent predictions"]];
-        UIStackView *opponent = [[UIStackView alloc] initWithArrangedSubviews:@[
-            [self rowTitle:@"Show on opponent’s turn" control:[self switchOn:gOpponentEnabled sel:@selector(opponentSwitch:)]]]];
-        opponent.axis = UILayoutConstraintAxisVertical;
-        opponent.spacing = 10;
-        if (gOpponentEnabled) {
-            UISegmentedControl *engine = [[UISegmentedControl alloc] initWithItems:@[@"Stockfish 18", @"Maia"]];
-            UISegmentedControl *count = [[UISegmentedControl alloc] initWithItems:@[@"1", @"2", @"3"]];
-            engine.selectedSegmentIndex = gOpponentMaia ? 1 : 0;
-            count.selectedSegmentIndex = gOpponentCount - 1;
-            [self styleSeg:engine]; [self styleSeg:count];
-            [engine addTarget:self action:@selector(opponentEngine:) forControlEvents:UIControlEventValueChanged];
-            [count addTarget:self action:@selector(opponentCount:) forControlEvents:UIControlEventValueChanged];
-            [opponent addArrangedSubview:[self rowTitle:@"Engine" control:engine]];
-            [opponent addArrangedSubview:[self rowTitle:@"Candidate moves" control:count]];
-        }
-        [_stack addArrangedSubview:[self group:opponent]];
-
-        // ---- DISPLAY ----
-        [_stack addArrangedSubview:[self sectionLabel:@"Display"]];
-
-        UISegmentedControl *evalSeg = [[UISegmentedControl alloc] initWithItems:@[@"Centipawn", @"Win %"]];
-        evalSeg.selectedSegmentIndex = gShowWinPct ? 1 : 0; [self styleSeg:evalSeg];
-        [evalSeg addTarget:self action:@selector(evalSeg:) forControlEvents:UIControlEventValueChanged];
-        UISegmentedControl *arrSeg = [[UISegmentedControl alloc] initWithItems:@[@"1", @"2", @"3"]];
-        arrSeg.selectedSegmentIndex = MIN(2, MAX(0, (int)gArrowCount - 1)); [self styleSeg:arrSeg];
-        [arrSeg addTarget:self action:@selector(arrSeg:) forControlEvents:UIControlEventValueChanged];
-        UISegmentedControl *thickSeg = [[UISegmentedControl alloc] initWithItems:thicknessNames()];
-        [thickSeg.heightAnchor constraintGreaterThanOrEqualToConstant:36].active = YES;
-        thickSeg.selectedSegmentIndex = thicknessIndex(); [self styleSeg:thickSeg];
-        [thickSeg addTarget:self action:@selector(thickSeg:) forControlEvents:UIControlEventValueChanged];
-
-        _opValue = [self lbl:[NSString stringWithFormat:@"%d%%", (int)round(gArrowAlpha * 100)]
-                         size:15 weight:UIFontWeightSemibold color:CH_ACCENT];
-        [_opValue setContentHuggingPriority:1000 forAxis:UILayoutConstraintAxisHorizontal];
-        UISlider *op = [[UISlider alloc] init];
-        op.minimumValue = 0.01; op.maximumValue = 1.0; op.value = gArrowAlpha; op.minimumTrackTintColor = CH_ACCENT;
-        [op addTarget:self action:@selector(opSlide:) forControlEvents:UIControlEventValueChanged];
-
-        _labelOpValue = [self lbl:[NSString stringWithFormat:@"%.0f%%", gEvalLabelAlpha * 100]
-                            size:15 weight:UIFontWeightSemibold color:CH_ACCENT];
-        UISlider *labelOp = [[UISlider alloc] init];
-        labelOp.value = gEvalLabelAlpha;
-        labelOp.minimumTrackTintColor = CH_ACCENT;
-        labelOp.accessibilityLabel = @"Eval Label Opacity";
-        [labelOp addTarget:self action:@selector(labelOpSlide:) forControlEvents:UIControlEventValueChanged];
-
-        _buttonOpValue = [self lbl:[NSString stringWithFormat:@"%.0f%%", gButtonAlpha * 100]
-                              size:15 weight:UIFontWeightSemibold color:CH_ACCENT];
-        UISlider *buttonOp = [[UISlider alloc] init];
-        buttonOp.value = gButtonAlpha;
-        buttonOp.minimumTrackTintColor = CH_ACCENT;
-        buttonOp.accessibilityLabel = @"Button Opacity";
-        [buttonOp addTarget:self action:@selector(buttonOpSlide:) forControlEvents:UIControlEventValueChanged];
-
-        UIStackView *grp = [[UIStackView alloc] initWithArrangedSubviews:@[
-            [self rowTitle:@"Evaluation" control:evalSeg], [self sep],
-            [self rowTitle:@"Arrows" control:arrSeg], [self sep],
-            [self rowTitle:@"Thickness" control:nil], thickSeg, [self sep],
-            [self rowTitle:@"Eval Bar" control:[self switchOn:gShowEvalBar sel:@selector(swEvalBar:)]], [self sep],
-            [self rowTitle:@"Opacity" control:_opValue],
-            [self sliderRow:op], [self sep],
-            [self rowTitle:@"Arrow Outline" control:[self switchOn:gArrowOutline sel:@selector(swOutline:)]], [self sep],
-            [self rowTitle:@"Eval Labels" control:[self switchOn:gShowEvalLabels sel:@selector(swLabels:)]], [self sep],
-            [self rowTitle:@"Eval Label Opacity" control:_labelOpValue], [self sliderRow:labelOp], [self sep],
-            [self rowTitle:@"Button Opacity" control:_buttonOpValue], [self sliderRow:buttonOp]]];
-        grp.axis = UILayoutConstraintAxisVertical; grp.spacing = 12;
-        [_stack addArrangedSubview:[self group:grp]];
-
-        // ---- FEATURES ----
-        [_stack addArrangedSubview:[self sectionLabel:@"Features"]];
-
-        NSMutableArray *swRows = [NSMutableArray array];
-        [swRows addObject:[self rowTitle:@"Move Analysis" control:[self switchOn:gTrackQuality sel:@selector(swAnalysis:)]]];
-        [swRows addObject:[self sep]];
-        [swRows addObject:[self rowTitle:@"Color by Eval" control:[self switchOn:gArrowEvalColor sel:@selector(swColor:)]]];
-        UIStackView *sw = [[UIStackView alloc] initWithArrangedSubviews:swRows];
-        sw.axis = UILayoutConstraintAxisVertical; sw.spacing = 14;
-        [_stack addArrangedSubview:[self group:sw]];
-
-        // ---- CONTROLS ----
-        [_stack addArrangedSubview:[self sectionLabel:@"Controls"]];
-
-        [_stack addArrangedSubview:[self bigBtn:(gEnabled ? @"Pause Assistant" : @"Enable Assistant")
-                                          color:(gEnabled ? [UIColor systemRedColor] : CH_ACCENT)
-                                            sel:@selector(enableTap)]];
-        UIButton *prefBtn = [self smallBtn:@"Preferred settings" sel:@selector(preferredTap)];
-        prefBtn.backgroundColor = [CH_ACCENT colorWithAlphaComponent:0.25];
-        [_stack addArrangedSubview:prefBtn];
-        UIStackView *copyRow = [[UIStackView alloc] initWithArrangedSubviews:@[
-            [self smallBtn:@"📋 Copy FEN" sel:@selector(copyFenTap)],
-            [self smallBtn:@"📜 Copy PGN" sel:@selector(pgnTap)]]];
-        copyRow.axis = UILayoutConstraintAxisHorizontal; copyRow.distribution = UIStackViewDistributionFillEqually; copyRow.spacing = 10;
-        [_stack addArrangedSubview:copyRow];
-        UIStackView *foot = [[UIStackView alloc] initWithArrangedSubviews:@[
-            [self smallBtn:@"Debug Log" sel:@selector(debugTap)],
-            [self smallBtn:@"Credits" sel:@selector(creditsTap)]]];
-        foot.axis = UILayoutConstraintAxisHorizontal; foot.distribution = UIStackViewDistributionFillEqually; foot.spacing = 10;
-        [_stack addArrangedSubview:foot];
-
-        // Keep the user's place when a move grade or engine setting changes.
-        [_stack setNeedsLayout];
-    } @catch (NSException *e) {
-        dbg([NSString stringWithFormat:@"PANEL ERR: %@ — %@", e.name, e.reason]);
+        case Action::Power:
+            toggleAssistant();
+            s.enabled=gEnabled;
+            return gEnabled ? @"Assistant enabled" : @"Assistant paused";
+        case Action::Opponent:
+            gOpponentEnabled=s.opponent;
+            gOpponentMaia=s.opponentMaia;
+            gOpponentCount=s.predictions;
+            refreshOpponentSettings();
+            return nil;
+        case Action::Quality:
+            gTrackQuality=s.grades;
+            if (!s.grades) resetAccuracy();
+            break;
+        case Action::Preset:
+            s.arrows=3;
+            s.arrowAlpha=.3f;
+            s.percent=true;
+            s.thickness=1;
+            s.maia=true;
+            s.elo=std::clamp(s.elo,600,2900);
+            gAutoPlayer.options.enabled=NO;
+            gAutoPlayer.options.jitterEnabled=NO;
+            gAutoPlayer.options.jitter=1;
+            gAutoPlayer.options.alternateEnabled=NO;
+            gAutoPlayer.options.alternatePercent=10;
+            resetAccuracy();
+            break;
+        case Action::Save:
+        case Action::Analysis:
+        case Action::Display:
+            break;
     }
-}
-
-- (void)eloSlide:(UISlider *)s {
-    int i = (int)roundf(s.value); s.value = i;
-    NSInteger e = activeEloForIndex(i);
-    _eloValue.text = [NSString stringWithFormat:@"%ld%@", (long)e, (!gUseMaia && e > 1500) ? @" ⚠️" : @""];
-    _eloTier.text = eloTierName(e);
-}
-- (void)eloDone:(UISlider *)s {
-    gElo = activeEloForIndex((int)roundf(s.value));
-    savePrefs(); refreshAutoPlay();
-    dbg([NSString stringWithFormat:@"ELO set to %ld (%@)", (long)gElo, gUseMaia ? @"maia" : @"stockfish"]);
-    if (!gUseMaia && gElo > 1500) {
-        UIAlertController *w = [UIAlertController alertControllerWithTitle:@"⚠️ Ban Risk"
-            message:@"Playing above ~1500 strength is much easier for Chess.com's fair-play system to detect and greatly increases your ban risk. Lower ELO is safer."
-            preferredStyle:UIAlertControllerStyleAlert];
-        [w addAction:[UIAlertAction actionWithTitle:@"I understand" style:UIAlertActionStyleDestructive handler:nil]];
-        [self.window.rootViewController presentViewController:w animated:YES completion:nil];
+    if (action==Action::Display || action==Action::Preset) {
+        gShowWinPct=s.percent;
+        gShowEvalBar=s.bar;
+        gShowEvalLabels=s.labels;
+        gArrowThick=arrowThickness[s.thickness];
+        gArrowOutline=s.outline;
+        gArrowEvalColor=s.colors;
+        gArrowAlpha=s.arrowAlpha;
+        gEvalLabelAlpha=s.labelAlpha;
+        gButtonAlpha=s.buttonAlpha;
+        redrawArrows();
+        updateEvalBar();
+        updateFloatBtn();
     }
-}
-- (void)opponentSwitch:(UISwitch *)control {
-    gOpponentEnabled = control.on;
-    refreshOpponentSettings();
-    [self populate];
-}
-- (void)opponentEngine:(UISegmentedControl *)control {
-    gOpponentMaia = control.selectedSegmentIndex == 1;
-    refreshOpponentSettings();
-}
-- (void)opponentCount:(UISegmentedControl *)control {
-    gOpponentCount = control.selectedSegmentIndex + 1;
-    refreshOpponentSettings();
-}
-- (void)evalSeg:(UISegmentedControl *)s { gShowWinPct = (s.selectedSegmentIndex == 1); savePrefs(); redrawArrows(); updateEvalBar(); updateFloatBtn(); }
-- (void)arrSeg:(UISegmentedControl *)s { gArrowCount = s.selectedSegmentIndex + 1; savePrefs(); refreshAutoPlay(); }
-- (void)thickSeg:(UISegmentedControl *)s {
-    gArrowThick = arrowThickness[s.selectedSegmentIndex];
-    savePrefs(); redrawArrows();
-}
-- (void)swEvalBar:(UISwitch *)s {
-    gShowEvalBar = s.on; savePrefs();
-    updateEvalBar();
-    updateFloatBtn();
-    dbg([NSString stringWithFormat:@"eval bar: %@", gShowEvalBar ? @"ON" : @"OFF"]);
-}
-- (void)swOutline:(UISwitch *)s {
-    gArrowOutline = s.on;
+    if (action==Action::Analysis || action==Action::Preset) {
+        gArrowCount=s.arrows;
+        gUseMaia=s.maia;
+        gElo=s.elo;
+        if (gUseMaia) ensureMaiaLoaded();
+        refreshAutoPlay();
+    }
     savePrefs();
-    redrawArrows();
+    return action==Action::Preset ? @"Preferred settings applied" : nil;
 }
-- (void)labelOpSlide:(UISlider *)s {
-    gEvalLabelAlpha = round(s.value * 100) / 100;
-    _labelOpValue.text = [NSString stringWithFormat:@"%.0f%%", gEvalLabelAlpha * 100];
-    savePrefs();
-    redrawArrows();
-}
-- (void)buttonOpSlide:(UISlider *)s {
-    gButtonAlpha = round(s.value * 100) / 100;
-    gFloatFace.alpha = gButtonAlpha;
-    _buttonOpValue.text = [NSString stringWithFormat:@"%.0f%%", gButtonAlpha * 100];
-    savePrefs();
-}
-- (void)opSlide:(UISlider *)s {
-    gArrowAlpha = s.value; savePrefs(); redrawArrows();
-    _opValue.text = [NSString stringWithFormat:@"%d%%", (int)round(s.value * 100)];
-}
-- (void)swAnalysis:(UISwitch *)s { gTrackQuality = s.on; savePrefs(); if (!s.on) resetAccuracy(); [self populate]; }
-- (void)swLabels:(UISwitch *)s { gShowEvalLabels = s.on; savePrefs(); redrawArrows(); }
-- (void)swColor:(UISwitch *)s { gArrowEvalColor = s.on; savePrefs(); redrawArrows(); }
-- (void)engSeg:(UISegmentedControl *)s {
-    gUseMaia = (s.selectedSegmentIndex == 1);
-    clampGeloToActiveRange();
-    savePrefs(); refreshAutoPlay();
-    if (gUseMaia) ensureMaiaLoaded();
-    dbg([NSString stringWithFormat:@"engine: %@ — strength range %@", gUseMaia ? @"MAIA" : @"SF18",
-         gUseMaia ? @"900–2000 (human-like)" : @"400–3500"]);
-    [self populate];
-}
-- (void)pgnTap {
-    NSString *pgn = buildPGN();
-    if (!pgn.length) {
-        showQualityToast(@"No game moves yet", [UIColor systemOrangeColor]);
+
+static void showMotion(motion::Tab tab) {
+    if (gMenuWin && !gMenuWin.hidden) return;
+    UIWindow *window=presentMenuWindow();
+    UIView *root=window.rootViewController.view;
+    root.backgroundColor=UIColor.clearColor;
+    motion::Model model;
+    model.player=gAutoPlayer;
+    model.settings=readSettings();
+    if (!gLog) gLog=[NSMutableArray array];
+    model.log=gLog;
+    model.readGame=^(motion::Game& game) {
+        game.side=int(gMyColor);
+        game.depth=int(eloToDepth(gElo));
+        game.count=gAccCount;
+        game.accuracy=gAccCount ? gAccSum/gAccCount : 0;
+        game.lastGrade=gLastMoveQuality;
+        game.opening=ecoName();
+        std::copy_n(gQ,Q_COUNT,game.totals);
+    };
+    model.perform=^NSString *(motion::Action action,motion::Settings& settings) {
+        return menuAction(action,settings);
+    };
+    model.dismiss=^{ hideMenu(); };
+    CHMotionMenu *menu=[[CHMotionMenu alloc] initWithFrame:root.bounds model:model tab:tab];
+    if (!menu) {
+        hideMenu();
+        showQualityToast(@"Menu could not start",UIColor.systemOrangeColor);
         return;
     }
-    [UIPasteboard generalPasteboard].string = pgn;
-    showQualityToast(@"📜 PGN copied", CH_ACCENT);
+    [root addSubview:menu];
 }
-- (void)copyFenTap {
-    NSString *fen = gOpponentFen ?: gLastFen;
-    if (!fen.length) {
-        showQualityToast(@"No position yet", [UIColor systemOrangeColor]);
-        return;
-    }
-    [UIPasteboard generalPasteboard].string = fen;
-    showQualityToast(@"FEN copied", CH_ACCENT);
-    dbg([NSString stringWithFormat:@"copied FEN: %@", fen]);
-}
-- (void)preferredTap {
-    gArrowCount   = 3;
-    gArrowAlpha   = 0.3;
-    gShowWinPct   = YES;
-    gArrowThick   = 0.7;
-    gUseMaia      = YES;
-    gAutoPlayer.options.enabled = NO;
-    gAutoPlayer.options.jitterEnabled = NO;
-    gAutoPlayer.options.jitter = 1.0;
-    gAutoPlayer.options.alternateEnabled = NO;
-    gAutoPlayer.options.alternatePercent = 10;
-    _autoPlayPanel = nil;
-    refreshAutoPlay();
-    savePrefs();
-    resetAccuracy();
-    dbg(@"preferred settings applied");
-    showQualityToast(@"Preferred settings", CH_ACCENT);
-    [self populate];
-}
-- (void)reviewTap { PresentGameReview(self.window.rootViewController); }
-- (void)enableTap { toggleAssistant(); [self populate]; }
-- (void)debugTap {
-    _presentingAlert = YES;
-    [self animateOut];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.32 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ showDebugLog(); });
-}
-- (void)creditsTap {
-    _presentingAlert = YES;
-    [self animateOut];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.32 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ showCredits(); });
-}
-- (void)closeTap { [self animateOut]; }
-
-- (void)animateIn {
-    [self layoutIfNeeded];
-    CGFloat h = _card.frame.size.height > 0 ? _card.frame.size.height : 420;
-    _card.transform = CGAffineTransformMakeTranslation(0, h);
-    [UIView animateWithDuration:0.34 delay:0 usingSpringWithDamping:0.9 initialSpringVelocity:0 options:0 animations:^{
-        _card.transform = CGAffineTransformIdentity;
-        self.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.45];
-    } completion:nil];
-}
-- (void)animateOut {
-    CGFloat h = _card.frame.size.height > 0 ? _card.frame.size.height : 420;
-    [UIView animateWithDuration:0.26 animations:^{
-        _card.transform = CGAffineTransformMakeTranslation(0, h);
-        self.backgroundColor = [UIColor clearColor];
-    } completion:^(BOOL f) {
-        [self removeFromSuperview];
-        if (!_presentingAlert) hideMenu();
-    }];
-}
-@end
 
 static void showSettingsMenu(void) {
-    dispatch_async(dispatch_get_main_queue(), ^{ [CHSettingsPanel show]; });
+    dispatch_async(dispatch_get_main_queue(), ^{ showMotion(motion::Tab::Play); });
 }
 
 static NSString *currentEvalText(void) {
@@ -3748,7 +2974,7 @@ static void refreshResultDialog(void) {
             [d synchronize];
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{
-                showCredits();
+                showMotion(motion::Tab::Credits);
             });
         }
     });

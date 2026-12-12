@@ -9,6 +9,7 @@ on:
       - '*.h'
       - 'Makefile'
       - 'AutoPlay/**'
+      - 'Menu/**'
       - 'tests/autoplay/**'
       - 'tests/autoplay-sequence.cpp'
       - 'scripts/*-ios.sh'

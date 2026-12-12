@@ -2,7 +2,7 @@ name: Auto Play simulator checks
 on:
   push:
     branches: [feature/autoplay-controls]
-    paths: ['AutoPlay/**', 'AutoPlaySequence.h', 'StockfishBridge.*', 'engine.*', 'maia.*', 'tests/ios/**', '.github/workflows/autoplay-simulator.yml']
+    paths: ['Menu/**', 'AutoPlay/**', 'AutoPlaySequence.h', 'StockfishBridge.*', 'engine.*', 'maia.*', 'tests/ios/**', '.github/workflows/autoplay-simulator.yml']
   workflow_dispatch:
 
 permissions:

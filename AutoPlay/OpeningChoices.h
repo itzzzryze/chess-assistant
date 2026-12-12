@@ -12,10 +12,3 @@ inline const autoplay::book::Opening *CHOpening(CHOpeningChoices choices, autopl
     NSString *value = choices[CHOpeningKey(slot)];
     return [value isKindOfClass:NSString.class] ? autoplay::book::find(slot, value.UTF8String) : nullptr;
 }
-
-@interface CHOpeningPicker : UIViewController
-- (instancetype)initWithChoices:(CHOpeningChoices)choices
-                          black:(BOOL)black
-                         manual:(BOOL)manual
-                          apply:(void (^)(CHOpeningChoices))apply;
-@end

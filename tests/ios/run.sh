@@ -51,6 +51,8 @@ c288c895ea924429ea9092e3f36b2b3c1f00f2a3a4c759ff7e57e79e3b43e4a7  nn-c288c895ea9
 fi
 xcrun --sdk iphonesimulator clang++ -isysroot "$sdk" -target "$target" -fobjc-arc -std=c++17 -I. \
   -framework Foundation -framework Vision -framework UIKit -framework CoreGraphics -framework QuartzCore \
+  -IMenu/imgui -framework Metal -framework MetalKit Menu/*.mm Menu/imgui/*.cpp Menu/imgui/imgui_impl_metal.mm \
+  -Wl,-sectcreate,__TEXT,__ch_regular,Menu/fonts/tahoma.ttf -Wl,-sectcreate,__TEXT,__ch_bold,Menu/fonts/tahomabd.ttf \
   AutoPlay/*.mm tests/ios/board-smoke.mm "${extra[@]}" -o "$app/BoardSmoke"
 codesign --force --sign - "$app"
 

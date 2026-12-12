@@ -1,5 +1,5 @@
 #import "AutoPlayer.h"
-#import "OpeningPicker.h"
+#import "OpeningChoices.h"
 #import "BoardInput.h"
 #import "PlayerClock.h"
 #include "Position.h"
