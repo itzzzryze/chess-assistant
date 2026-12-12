@@ -1,0 +1,67 @@
+name: Attach verified v2.9.0 assets
+on:
+  push:
+    branches: [release/autoplay-da28709]
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  package:
+    if: github.repository == 'itzzzryze/chess-assistant'
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REV: da28709e9c7a5ce3bbe7a59e3f5f5d6031a6d758
+      IPA: ChessAssistant_v2.9.0_Chess4.10.22_arm64.ipa
+      DEB: com.chess.assistant_2.9.0_iphoneos-arm64.deb
+      SOURCE_DATE_EPOCH: '1797073947'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: da28709e9c7a5ce3bbe7a59e3f5f5d6031a6d758
+          persist-credentials: false
+      - name: Verify the tested IPA
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$REV"
+          gh run download 48967314145 --name ChessAssistant-AutoPlay-da28709
+          mv ChessAssistant-AutoPlay-da28709.ipa "$IPA"
+          echo "88b89097defb354bc4c2547a28a8b9776a0a7bf38634ebc43e068b73a89d4880  $IPA" | sha256sum -c
+          unzip -tq "$IPA"
+      - name: Package the same library for rootless installations
+        run: |
+          set -euo pipefail
+          lib=var/jb/Library/MobileSubstrate/DynamicLibraries
+          model="var/jb/Library/Application Support/Chess"
+          mkdir -p root/DEBIAN "root/$lib" "root/$model"
+          sed 's/^Version: .*/Version: 2.9.0/' control > root/DEBIAN/control
+          cp Chess.plist "root/$lib/"
+          unzip -p "$IPA" Payload/Chess.app/Frameworks/Chess.dylib > "root/$lib/Chess.dylib"
+          gh release download maia-model -R epic0001/chess-assistant -p maia3_5m.mlpackage.zip -O model.zip
+          echo '2bcb6da75fad98af225bdb178c8aebe40da592394f52b48f2be63b03273a8053  model.zip' | sha256sum -c
+          unzip -q model.zip 'maia3_5m.mlpackage/*' -d "root/$model"
+          find root -type d -exec chmod 755 {} +
+          find root -type f -exec chmod 644 {} +
+          chmod 755 "root/$lib/Chess.dylib"
+          test "$(find root -type f | wc -l)" = 6
+          (cd root && sha256sum -c - <<'SUMS'
+          68394eb180013063701ab29dc9143623fd6076bde7896b1ce013e50af8dd10b5  ./DEBIAN/control
+          766b9eafe8ec1c20f9cb74c83386b60214548463fdd13ad83015ad9a21203077  ./var/jb/Library/Application Support/Chess/maia3_5m.mlpackage/Data/com.apple.CoreML/model.mlmodel
+          8a2d135259453160cda8409c0b943aea44d0b6d71019da1843d8bfabeb46a317  ./var/jb/Library/Application Support/Chess/maia3_5m.mlpackage/Data/com.apple.CoreML/weights/weight.bin
+          a48223bbfc15ebc01c5172d3b72a06e63c533b8b7eb40db9f4cac81d19f10862  ./var/jb/Library/Application Support/Chess/maia3_5m.mlpackage/Manifest.json
+          50406f96a02887218a5a6c46480cd4018193c46da554c0679ee842ac4420011c  ./var/jb/Library/MobileSubstrate/DynamicLibraries/Chess.dylib
+          f13e792ddb37dc3ac260e954cf456986d9c8711dc69d8ac5d13593b7ad3ada0f  ./var/jb/Library/MobileSubstrate/DynamicLibraries/Chess.plist
+          SUMS
+          )
+          dpkg-deb --root-owner-group -Zxz -z4 --build root "$DEB"
+          dpkg-deb -x "$DEB" check
+          diff -r root/var check/var
+          test "$(dpkg-deb -f "$DEB" Version)" = 2.9.0
+          sha256sum "$IPA" "$DEB" | tee SHA256SUMS.txt
+          sha256sum SHA256SUMS.txt
+      - name: Attach files to the approved release draft
+        run: |
+          set -euo pipefail
+          gh api repos/$GITHUB_REPOSITORY/releases/479420731 | jq -e --arg rev "$REV" '.draft and .tag_name == "v2.9.0" and .target_commitish == $rev and (.assets | length == 0)'
+          gh release upload v2.9.0 "$IPA" "$DEB" SHA256SUMS.txt
