@@ -23,6 +23,8 @@ To choose the opening yourself, open **♟ → Auto Play**, turn it on, choose *
 
 Both modes shorten waits as time runs down. Stockfish can finish a search early when the clock drops. **More options → Skip delays at or below** lets you choose 5, 10, 15 or 30 seconds. A zero reading stops the move. If the timer disappears, the last reading counts down for that turn only. Without a reading, Auto Play uses the chosen pace. Enable **Require a clock** to wait for a reading each turn instead.
 
+On increment clocks, **Natural** can use a portion of the time gained after each move. Look for **Increment** beside the clock after three consistent gains on confirmed moves. If the gains stop, Auto Play goes back to budgeting from the remaining time alone. A clock correction can shorten a pending wait but never extend it.
+
 ### Staying in control
 
 - Touch the board or tap **Skip this turn** to play the current move yourself. **Resume turn** re-enables it. **Play once** uses the current suggestion without changing your opening or enabling continuous play.

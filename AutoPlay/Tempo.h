@@ -47,6 +47,7 @@ struct Decision {
     int moveNumber = 1;
     int pieces = 32;
     Choices choices;
+    double observedGain = 0;
     bool inCheck = false;
     bool givesCheck = false;
     bool capture = false;
@@ -134,6 +135,10 @@ inline double clockBudget(double remaining, const Decision& d, Difficulty level,
     // Budget them before deciding how much of a short clock is free to spend.
     const double reserve = std::min(12.0, 1.0 + 0.045 * remaining) + moves * 0.24;
     double available = std::max(0.0, remaining - reserve) * weight / moves;
+    // Spend only part of a recurring gain. Leave the low-clock reserve,
+    // hurry threshold, desired delay and 10% ceiling in force.
+    if (level != Difficulty::Forced && remaining > reserve)
+        available += 0.70 * std::clamp(d.observedGain, 0.0, 10.0) * std::min(1.0, weight);
     if (remaining < hurry + 25) available *= (remaining - hurry) / 25;
     return std::min({MaxThink, available, remaining * 0.10});
 }

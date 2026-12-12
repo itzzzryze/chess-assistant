@@ -35,6 +35,8 @@ NSString *displayClock(double value) {
     Game _game;
     CHPlayerClock *_reader;
     TurnClock _clock;
+    ClockGains _gains;
+    double _beforeGesture;
     ClockSide _lastSource;
     NSString *_primary, *_alternative;
     Choices _choices;
@@ -79,7 +81,9 @@ NSString *displayClock(double value) {
         if (_lastSource == _options.clockSide && _clock.sample >= 0) return @"Clock hidden · using the last reading";
         return _options.requireClock ? @"No reading · check the clock location" : @"Clock unavailable · using your pace";
     }
-    NSString *limit = value == 0 ? @"  ·  Expired" : value <= _options.hurrySeconds ? @"  ·  No delay" : @"";
+    NSString *limit = value == 0 ? @"  ·  Expired" : value <= _options.hurrySeconds ? @"  ·  No delay" :
+        _options.pace == Pace::Natural && _lastSource == _options.clockSide && _gains.amount() > 0
+        ? @"  ·  Increment" : @"";
     return [NSString stringWithFormat:@"Your clock  %@  ·  %@%@", displayClock(value), _reader.below ? @"Below" : @"Above", limit];
 }
 
@@ -87,6 +91,7 @@ NSString *displayClock(double value) {
     if (_lastSource != _options.clockSide) {
         _lastSource = _options.clockSide;
         _clock = {};
+        _gains = {};
     }
     if (_options.clockSide == ClockSide::Off) return NoClock;
     return _clock.update(now(), [self clockValue]);
@@ -97,7 +102,9 @@ NSString *displayClock(double value) {
     Decision d;
     d.moveNumber = _game.completed + 1;
     d.pieces = _game.board.pieces;
-    return playerSearchMs([self remaining], d, int(_options.hurrySeconds), _options.pace, _options.typicalTime);
+    const double remaining = [self remaining];
+    if (_options.pace == Pace::Natural) d.observedGain = _gains.amount();
+    return playerSearchMs(remaining, d, int(_options.hurrySeconds), _options.pace, _options.typicalTime);
 }
 
 - (BOOL)canPlayOnce { return _primary.length && !_input && [self eligible]; }
@@ -157,6 +164,8 @@ NSString *displayClock(double value) {
     _board = nil;
     _game = {};
     _clock = {};
+    _gains = {};
+    _beforeGesture = NoClock;
     _early = NO;
     _prefersDrag = NO;
     _fen = _stopReason = _lastMove = nil;
@@ -190,12 +199,16 @@ NSString *displayClock(double value) {
     const BOOL takeback = _game.board.hasCounters && b.hasCounters && b.ply() < _game.board.ply() && !b.initial();
     _board = board;
     _flipped = flipped;
+    const BOOL wasOurTurn = _game.ourTurn();
+    if (orientationChanged || takeback || b.initial()) _gains = {};
     if (_game.observe(b, int(player))) {
         if (b.initial()) {
             _early = NO;
             _prefersDrag = NO;
             _lastMove = nil;
         } else if ([self confirmsMove:b fen:fen]) {
+            if (!orientationChanged && !takeback)
+                _gains.confirmed(_game.completed, _beforeGesture);
             if (_input.retried) _prefersDrag = YES;
             NSString *reason = levelName(_level);
             if (_level >= Difficulty::Complex) {
@@ -206,11 +219,17 @@ NSString *displayClock(double value) {
                          reason, _deadline.limited ? @" · Clock limited" : @"",
                          _input.retried ? @" · Drag retry" : @""];
             if (_trace) _trace([@"confirmed " stringByAppendingString:_lastMove]);
-        }
+        } else if (wasOurTurn) _gains = {}; // Manual move or unconfirmed transition.
         [self invalidateSuggestion];
         _clock = {};
         _stopReason = nil;
         _turnStart = now();
+        if (_options.enabled && _game.ourTurn() && !self.inOpening && !takeback) {
+            // Sample before either engine starts. Maia can be loading just
+            // as a timer disappears or switches to a new view.
+            [self remaining];
+            _gains.nextTurn(_game.completed, _clock.visible ? _clock.sample : NoClock);
+        }
         if (takeback) {
             _lastMove = nil;
             if (_options.enabled && _game.ourTurn() && !self.inOpening)
@@ -321,6 +340,8 @@ NSString *displayClock(double value) {
     }
     d.moveNumber = _game.completed + 1;
     d.choices = _choices;
+    if (_options.pace == Pace::Natural && _lastSource == _options.clockSide)
+        d.observedGain = _gains.amount();
     d.recapture = d.capture && _game.lastCapture == square([chosen characterAtIndex:2], [chosen characterAtIndex:3]);
     _decision = d;
     if (!_once && _options.forcedOnly && d.legal != 1) return;
@@ -386,6 +407,7 @@ NSString *displayClock(double value) {
     if (mode == Input::Automatic && _prefersDrag) mode = Input::Drag;
     CHBoardInput *input = [[CHBoardInput alloc] initWithBoard:_board move:_planned flipped:_flipped input:mode];
     if (!input) { [self hold:@"Board unavailable"]; return; }
+    _beforeGesture = _clock.visible && now() - _clock.sampledAt < 1.5 ? _clock.sample : NoClock;
     input.timing = gestureTiming(remaining);
     __weak CHAutoPlayer *weakSelf = self;
     input.canContinue = ^BOOL{

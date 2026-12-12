@@ -149,14 +149,56 @@ inline int selectClock(const std::vector<ClockCandidate>& labels, ClockSide side
 struct TurnClock {
     double sample = NoClock;
     double sampledAt = 0;
+    bool visible = false;
 
     double update(double now, double value) {
-        if (value >= 0 && std::isfinite(value) && value != sample) {
+        visible = value >= 0 && std::isfinite(value);
+        if (visible && value != sample) {
             sample = value;
             sampledAt = now;
         }
         if (sample < 0) return NoClock;
         return std::max(0.0, sample - std::max(0.0, now - sampledAt));
+    }
+};
+
+// Estimate the time actually gained between a confirmed gesture and the next
+// turn. The gesture and any delay before the next reading reduce this estimate.
+// Ignore one-off corrections and never use a countdown estimate as evidence.
+class ClockGains {
+    double before = NoClock;
+    int completed = -1;
+    double gains[3]{};
+    int count = 0;
+
+public:
+    void confirmed(int moves, double readingBeforeGesture) {
+        if (!(readingBeforeGesture > 0) || !std::isfinite(readingBeforeGesture)) {
+            *this = {};
+            return;
+        }
+        before = readingBeforeGesture;
+        completed = moves;
+    }
+
+    void nextTurn(int moves, double observed) {
+        const double gain = observed - before;
+        if (moves != completed || before < 0 || !std::isfinite(gain) || gain < .5 || gain > 31) {
+            *this = {};
+            return;
+        }
+        before = NoClock;
+        gains[0] = gains[1];
+        gains[1] = gains[2];
+        gains[2] = gain;
+        count = std::min(count + 1, 3);
+    }
+
+    double amount() const {
+        if (count < 3 || before >= 0) return 0;
+        const auto range = std::minmax_element(gains, gains + 3);
+        if (*range.second - *range.first > 1.25) return 0;
+        return std::min(10.0, *range.first);
     }
 };
 

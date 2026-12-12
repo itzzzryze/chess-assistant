@@ -20,7 +20,7 @@ struct Stats {
     int moves = 0, forced = 0, pressure = 0, flags = 0, manual = 0, lateSearch = 0;
     int byKind[5]{};
     int flaggedAfterWait = 0, handoffs = 0, pressureSaves = 0;
-    int histories = 0, twoPlies = 0, promotions = 0;
+    int histories = 0, twoPlies = 0, promotions = 0, withGain = 0;
     double seconds[5]{};
 };
 
@@ -67,6 +67,8 @@ int main(int argc, char **argv) {
         Game game;
         std::map<std::string,int> repeats;
         double clock = initial;
+        ClockGains credit;
+        const auto displayed = [](double value) { return value < 10 ? std::floor(value * 10) / 10 : std::floor(value); };
         bool handedOver = false;
         for (int ply = 0; ply < 160; ++ply) {
             Board b;
@@ -86,6 +88,12 @@ int main(int argc, char **argv) {
             d.moveNumber = b.moveNumber;
             std::string choice, after;
             if (game.ourTurn() && !game.manualOpening(opening)) {
+                credit.nextTurn(game.completed, displayed(clock));
+                d.observedGain = credit.amount();
+                if (d.observedGain > 0) {
+                    CHECK(increment > 0 && d.observedGain <= increment + .1);
+                    ++s.withGain;
+                }
                 CHECK(ply / 2 >= opening);
                 if (!handedOver) {
                     CHECK(ply / 2 == opening);
@@ -94,10 +102,16 @@ int main(int argc, char **argv) {
                 }
                 auto begin = std::chrono::steady_clock::now();
                 int limit = playerSearchMs(clock, d, hurry, timing.pace, timing.seconds);
-                auto result = chess::search(chess::currentTicket(), fen, depth, 3500, 3, limit);
+                chess::Lines result;
+                if (n == 1) {
+                    // Natural mode can offer the only legal reply immediately.
+                    choice = moves;
+                } else {
+                    result = chess::search(chess::currentTicket(), fen, depth, 3500, 3, limit);
+                    CHECK(result.count >= 1 && result.count <= std::min(n, 3));
+                    choice = result.lines[0].move;
+                }
                 double latency = std::chrono::duration<double>(std::chrono::steady_clock::now()-begin).count();
-                CHECK(result.count >= 1 && result.count <= std::min(n, 3));
-                choice = result.lines[0].move;
                 CHECK(chess::inspectMove(fen.c_str(), choice.c_str(), d, after));
                 CHECK(d.legal == n && d.pieces == b.pieces);
                 d.choices = chess::compareLines(result.lines.data(), result.count);
@@ -113,6 +127,7 @@ int main(int argc, char **argv) {
                 CHECK(wait >= 0 && wait <= raw && wait <= MaxThink);
                 if (clock - latency <= hurry) { CHECK(wait == 0); ++s.pressure; }
                 double delivery = gestureTiming(std::max(0., clock - latency - wait)).delivery(Input::Automatic);
+                credit.confirmed(game.completed + 1, displayed(clock - latency - wait));
                 clock -= wait + latency + delivery;
                 ++s.moves;
                 if (level == Difficulty::Forced) ++s.forced;
@@ -174,8 +189,8 @@ int main(int argc, char **argv) {
             starts[i], s.moves, s.manual, s.forced, s.pressure, s.flags, s.lateSearch);
         for (int k = 0; k < 5; ++k)
             std::printf(" %.2f(%d)", s.seconds[k]/std::max(1,s.byKind[k]), s.byKind[k]);
-        std::printf(" handoffs=%d pressure_saves=%d flagged_with_wait=%d decoded=%d two_plies=%d promotions=%d\n",
-                    s.handoffs, s.pressureSaves, s.flaggedAfterWait, s.histories, s.twoPlies, s.promotions);
+        std::printf(" handoffs=%d pressure_saves=%d flagged_with_wait=%d decoded=%d two_plies=%d promotions=%d increment_moves=%d\n",
+                    s.handoffs, s.pressureSaves, s.flaggedAfterWait, s.histories, s.twoPlies, s.promotions, s.withGain);
         CHECK(!s.flaggedAfterWait);
     }
 }

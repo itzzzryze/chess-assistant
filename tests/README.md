@@ -35,7 +35,7 @@ For a longer local run, use `tests/autoplay/run.sh --engine 144 10 7811 match`. 
 
 With Xcode and an installed iOS simulator runtime, run `tests/ios/run.sh` for the UIKit fixture. It creates a temporary iPhone simulator, renders settings at three widths and checks real UIKit touch delivery on a test board. The fast mode supplies deterministic suggestions and move validation.
 
-For the full check, use the same Stockfish checkout as above, set `MAIA_PACKAGE` to an absolute path to the unpacked `maia3_5m.mlpackage`, then run `tests/ios/run.sh --engines`. This builds the production Stockfish bridge for the simulator and embeds the Core ML model. It exercises both colors, live clock changes during a search, a five-move opening with castling, the sixth move via taps and drag, and independent opponent predictions. See the [simulator workflow](../.github/workflows/autoplay-simulator.yml) for pinned inputs and the screenshots artifact.
+For the full check, use the same Stockfish checkout as above, set `MAIA_PACKAGE` to an absolute path to the unpacked `maia3_5m.mlpackage`, then run `tests/ios/run.sh --engines`. This builds the production Stockfish bridge for the simulator and embeds the Core ML model. It exercises both colors, live clock changes during a search, a five-move opening with castling, the sixth move via taps and drag, and independent opponent predictions. Maia then plays through Black’s tenth move against Stockfish. The timer gains three seconds for three turns and then drops to check that increment detection switches off. See the [simulator workflow](../.github/workflows/autoplay-simulator.yml) for pinned inputs and the screenshots artifact.
 
 ## Device checks
 

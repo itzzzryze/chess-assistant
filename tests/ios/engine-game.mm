@@ -17,6 +17,7 @@
 @property(nonatomic) int selected;
 @property(nonatomic) int releases;
 @property(nonatomic) int moved;
+@property(nonatomic) int moveNumber;
 - (void)start;
 @end
 
@@ -82,6 +83,7 @@ bool validPolicy(NSString *fen, const MaiaResult& result) {
 - (void)beginSide:(BOOL)black {
     [_player reset];
     _black = black;
+    _moveNumber = 6;
     _selected = -1;
     _releases = _moved = 0;
     _clockLabel.text = @"10:00";
@@ -89,7 +91,7 @@ bool validPolicy(NSString *fen, const MaiaResult& result) {
     CHAutoOptions *o = _player.options;
     o.enabled = YES;
     o.pace = autoplay::Pace::Natural;
-    o.typicalTime = black ? .3 : 120;
+    o.typicalTime = black ? .2 : 120;
     o.openingMoves = 5;
     o.hideOpeningHints = YES;
     o.forcedOnly = o.alternateEnabled = NO;
@@ -156,9 +158,26 @@ bool validPolicy(NSString *fen, const MaiaResult& result) {
             bool ok = count == 3;
             for (int i = 0; i < count; ++i)
                 if (!apply(fen, @(lines[i].move))) ok = false;
+            NSString *reply = ok ? apply(fen, @(lines[0].move)) : nil;
             dispatch_async(dispatch_get_main_queue(), ^{
-                [self finish:(ok && !self.player.canPlayOnce && self.releases == 1) ?
-                    nil : @"Stockfish opponent prediction affected input"];
+                if (!reply || self.player.canPlayOnce || self.releases != 1) {
+                    [self finish:@"Stockfish opponent prediction affected input"];
+                    return;
+                }
+                if (self.moveNumber == 10) { [self finish:nil]; return; }
+                // Play the opponent's reply on the fixture. The first three
+                // confirmed moves gain three seconds, then the timer drops.
+                self.clockLabel.text = @[@"10:03", @"10:06", @"10:09", @"9:54"][self.moveNumber - 6];
+                self.selected = -1;
+                self.moved = self.releases = 0;
+                [self observe:reply];
+                if (self.player.completed != self.moveNumber ||
+                    [self.player.clockText containsString:@"Increment"] != (self.moveNumber == 8)) {
+                    [self finish:@"Clock gain detection did not match the confirmed moves"];
+                    return;
+                }
+                ++self.moveNumber;
+                [self maia:YES];
             });
         });
         return;
@@ -213,7 +232,7 @@ bool validPolicy(NSString *fen, const MaiaResult& result) {
         return;
     }
     [self observe:after];
-    if (_player.completed != 6 || ![_player.lastMove hasPrefix:played]) {
+    if (_player.completed != _moveNumber || ![_player.lastMove hasPrefix:played]) {
         [self finish:@"The delivered move was not confirmed"];
         return;
     }

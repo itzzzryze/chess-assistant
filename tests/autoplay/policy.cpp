@@ -57,11 +57,52 @@ static void testClocks() {
     TurnClock c;
     assert(c.update(0, NoClock) == NoClock);
     assert(c.update(1, 21) == 21);
+    assert(c.visible);
     assert(c.update(2, 21) == 20);
     assert(c.update(4, NoClock) == 18);
+    assert(!c.visible);
     assert(c.update(10, 7) == 7);
     assert(c.update(30, NoClock) == 0);
     assert(c.update(31, 35) == 35);
+}
+
+static void testIncrements() {
+    ClockGains credit;
+    for (int move = 1; move <= 3; ++move) {
+        credit.confirmed(move, 88);
+        assert(credit.amount() == 0);
+        credit.nextTurn(move, 92 + (move % 2));
+        if (move < 3) assert(credit.amount() == 0);
+    }
+    assert(credit.amount() == 4);
+    Decision plain, withGain;
+    withGain.observedGain = credit.amount();
+    assert(clockBudget(80, withGain, Difficulty::Normal) > clockBudget(80, plain, Difficulty::Normal) + 2);
+    for (int hurry : HurrySeconds) {
+        for (auto level : {Difficulty::Forced, Difficulty::Routine, Difficulty::Normal,
+                           Difficulty::Complex, Difficulty::Critical}) {
+            double previous = 0;
+            for (double clock = 0; clock < 200; clock += .25) {
+                double cap = clockBudget(clock, withGain, level, hurry);
+                assert(cap >= previous && cap <= clock * .10 && cap <= MaxThink);
+                if (clock <= hurry) assert(cap == 0);
+                if (level == Difficulty::Forced) assert(cap == clockBudget(clock, plain, level, hurry));
+                previous = cap;
+            }
+        }
+    }
+    for (double correction : {NoClock, 0., 46., 88., 88.25, 100., 500., std::nan("")}) {
+        auto copy = credit;
+        copy.confirmed(4, 88);
+        copy.nextTurn(4, correction);
+        assert(copy.amount() == 0);
+    }
+    credit.confirmed(4, 88);
+    credit.nextTurn(5, 92); // missed a turn
+    assert(credit.amount() == 0);
+    credit.confirmed(6, NoClock);
+    credit.nextTurn(6, 8);
+    assert(credit.amount() == 0);
 }
 
 static void testPacing() {
@@ -263,6 +304,7 @@ static void testOpening() {
 
 int main() {
     testClocks();
+    testIncrements();
     testPacing();
     testOpening();
     std::puts("Auto Play clock, pacing, delay, validation and opening tests passed");
