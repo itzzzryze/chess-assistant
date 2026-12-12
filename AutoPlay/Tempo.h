@@ -1,0 +1,147 @@
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+
+namespace autoplay {
+
+// All intervals are seconds on a monotonic clock. A negative clock sample means
+// unavailable. Zero is a real reading and must never be treated as "untimed".
+constexpr double NoClock = -1;
+constexpr double MaxThink = 120;
+
+enum class Pace { Fixed, Natural };
+enum class Input { Automatic, Tap, Drag };
+enum class ClockSide { Auto, Below, Above, Off };
+enum class Difficulty { Forced, Routine, Normal, Complex, Critical };
+
+struct Decision {
+    int legal = 0;
+    int moveNumber = 1;
+    int pieces = 32;
+    bool inCheck = false;
+    bool givesCheck = false;
+    bool capture = false;
+    bool recapture = false;
+    bool castle = false;
+    bool promotion = false;
+    bool mateInOne = false;
+    // 0 is a clear favourite, 1 means the top two options are equally plausible.
+    double ambiguity = 0.5;
+};
+
+inline double stockfishAmbiguity(int firstCP, int secondCP) {
+    return std::exp(-std::abs(double(firstCP) - secondCP) / 85.0);
+}
+
+inline double maiaAmbiguity(double first, double second) {
+    if (!std::isfinite(first) || first <= 0 || !std::isfinite(second)) return 0.5;
+    return std::clamp(second / first, 0.0, 1.0);
+}
+
+inline Difficulty difficulty(const Decision& d) {
+    if (d.legal == 1) return Difficulty::Forced;
+    if (d.mateInOne || d.recapture || (d.castle && !d.inCheck)) return Difficulty::Routine;
+    double score = 0.46 * std::clamp(d.ambiguity, 0.0, 1.0);
+    score += 0.20 * std::clamp((d.legal - 5) / 30.0, 0.0, 1.0);
+    if (d.inCheck) score += 0.24;
+    if (d.capture) score += 0.10;
+    if (d.givesCheck) score += 0.08;
+    if (d.promotion) score += 0.15;
+    if (d.moveNumber <= 6 && !d.inCheck && !d.promotion) score -= 0.24;
+    if (score < 0.19) return Difficulty::Routine;
+    if (score < 0.49) return Difficulty::Normal;
+    if (score < 0.71) return Difficulty::Complex;
+    return Difficulty::Critical;
+}
+
+struct Timing {
+    Pace pace = Pace::Natural;
+    double seconds = 5.0;
+    double jitter = 0;
+};
+
+// Draw once per decision. Resampling on every clock tick would keep moving the
+// goalposts. The two quantiles give mostly ordinary pauses and occasional long
+// thinks, with less spread for forced replies.
+inline double thinkTime(const Timing& t, Difficulty level, double u, double v) {
+    const double seconds = std::clamp(t.seconds, 0.0, MaxThink);
+    u = std::clamp(u, 0.0, 1.0);
+    v = std::clamp(v, 0.0, 1.0);
+    if (t.pace == Pace::Fixed)
+        return std::clamp(seconds + (2 * u - 1) * std::clamp(t.jitter, 0.0, 2.0), 0.0, MaxThink);
+    if (level == Difficulty::Forced)
+        return std::min(seconds * 0.18, 0.45) * (0.65 + 0.7 * u);
+    double factor = 1.0;
+    switch (level) {
+        case Difficulty::Routine: factor = 0.39; break;
+        case Difficulty::Complex: factor = 1.55; break;
+        case Difficulty::Critical: factor = 2.15; break;
+        default: break;
+    }
+    const double spread = std::exp(0.82 * (u + v - 1.0));
+    return std::min(MaxThink, seconds * factor * spread);
+}
+
+// Allocate more of the remaining clock to a difficult endgame decision than
+// to an ordinary opening move. Leave time to deliver the gesture and to reply
+// again, even if the user's chosen delay is longer than the entire clock.
+inline double clockBudget(double remaining, const Decision& d, Difficulty level) {
+    if (remaining < 0) return MaxThink;
+    if (remaining <= 5.0) return 0;
+    const double moves = d.pieces <= 8 ? 15.0 : (d.moveNumber <= 10 ? 36.0 : 25.0);
+    double weight = 1.0;
+    if (level == Difficulty::Critical) weight = 1.85;
+    else if (level == Difficulty::Complex) weight = 1.40;
+    else if (level == Difficulty::Routine) weight = 0.61;
+    else if (level == Difficulty::Forced) weight = 0.22;
+    const double reserve = std::min(12.0, 1.0 + 0.045 * remaining);
+    double available = (remaining - reserve) * weight / moves;
+    if (remaining < 30) available *= (remaining - 5) / 25;
+    return std::min({MaxThink, available, remaining * 0.10});
+}
+
+// In Natural mode a turn begins when the position arrives. Searching is part
+// of that time. Fixed mode preserves the old delay *after* analysis, subject to
+// the same clock limit. A clock correction can shorten but never extend a turn.
+struct Deadline {
+    double due = 0;
+    bool limited = false;
+
+    void start(double turn, double ready, Pace pace, double desired) {
+        due = (pace == Pace::Natural ? turn : ready) + std::clamp(desired, 0.0, MaxThink);
+        limited = false;
+    }
+    void constrain(double turn, double now, double remaining, const Decision& d, Difficulty level) {
+        if (remaining < 0 || !std::isfinite(remaining)) return;
+        const double accounted = remaining + std::max(0.0, now - turn);
+        const double cap = remaining <= 5.0 ? now :
+            std::min(turn + clockBudget(accounted, d, level), now + std::max(0.0, remaining - 1.0));
+        if (cap < due) { due = cap; limited = true; }
+    }
+    double wait(double now) const { return std::max(0.0, due - now); }
+};
+
+inline int searchLimitMs(double remaining, const Decision& d) {
+    if (remaining < 0 || !std::isfinite(remaining)) return 0; // use the configured depth
+    if (remaining <= 5) return 80;
+    const double budget = clockBudget(remaining, d, Difficulty::Normal);
+    return int(std::clamp(650.0 * budget, 100.0, 8000.0));
+}
+
+// Give short delays fine control while still allowing full two-minute thinks.
+inline double secondsFromSlider(double x) {
+    x = std::clamp(x, 0.0, 1.0);
+    if (x <= 0.4) return std::round(x * 125) / 10;
+    if (x <= 0.7) return 5 + std::round((x - 0.4) * 100) / 2;
+    return 20 + std::round((x - 0.7) * (100 / 0.3));
+}
+
+inline double sliderFromSeconds(double seconds) {
+    seconds = std::clamp(seconds, 0.0, MaxThink);
+    if (seconds <= 5) return seconds / 12.5;
+    if (seconds <= 20) return 0.4 + (seconds - 5) / 50;
+    return 0.7 + (seconds - 20) * 0.003;
+}
+
+} // namespace autoplay

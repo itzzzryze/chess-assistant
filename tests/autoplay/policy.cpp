@@ -1,0 +1,182 @@
+#include "../../AutoPlay/Clock.h"
+#include "../../AutoPlay/Position.h"
+#include <cassert>
+#include <cstdio>
+#include <random>
+#include <string>
+
+using namespace autoplay;
+
+static Board board(std::string_view fen) {
+    Board b;
+    assert(readBoard(fen, b));
+    return b;
+}
+
+static void testClocks() {
+    assert(parseClock("10:00") == 600);
+    assert(parseClock("180:04") == 10804);
+    assert(parseClock("1:00:03.4") == 3603.4);
+    assert(parseClock("0:00,01") == 0.01);
+    assert(parseClock("0:00") == 0);
+    assert(parseClock("0.3", true) == 0.3);
+    assert(parseClock("7s", true) == 7);
+    for (auto s : {"", "5", "10+5", "7.4", "1:60", "4:4", ":15", "01:1:19", "0:00.",
+                   "2:4.5", "1:3:3", "24:00:00", "1:02.3214", "21:67:04", "-1:22", "a:15",
+                   "1200", "11:24 PM", "0:00:00:00", "10:00 ", "1:00\n", "0..1"})
+        assert(parseClock(s) == NoClock);
+
+    std::vector<ClockCandidate> pair{{20, false, false, 0.55, .91}, {40, true, false, 0.65, .9}};
+    assert(selectClock(pair, ClockSide::Auto, 0, false) == 1);
+    assert(selectClock(pair, ClockSide::Auto, 1, true) == 1);
+    assert(selectClock(pair, ClockSide::Auto, 1, false) == 0);
+    assert(selectClock(pair, ClockSide::Auto, 0, true) == 0);
+    assert(selectClock(pair, ClockSide::Below, 0, true) == 1);
+    assert(selectClock(pair, ClockSide::Above, 1, true) == 0);
+    assert(selectClock(pair, ClockSide::Off, 0, false) == -1);
+    assert(selectClock(pair, ClockSide::Auto, -1, false) == -1);
+    pair.push_back({12, true, false, 0.53, .9});
+    assert(selectClock(pair, ClockSide::Auto, 0, false) == -1);
+    pair[1].timerRole = true;
+    assert(selectClock(pair, ClockSide::Auto, 0, false) == 1);
+    pair.resize(1);
+    assert(selectClock(pair, ClockSide::Auto, 0, false) == -1);
+    assert(selectClock(pair, ClockSide::Auto, 0, true) == -1);
+    pair[0].timerRole = true;
+    assert(selectClock(pair, ClockSide::Auto, 0, true) == 0);
+
+    TurnClock c;
+    assert(c.update(0, NoClock) == NoClock);
+    assert(c.update(1, 21) == 21);
+    assert(c.update(2, 21) == 20);
+    assert(c.update(4, NoClock) == 18);
+    assert(c.update(10, 7) == 7);
+    assert(c.update(30, NoClock) == 0);
+    assert(c.update(31, 35) == 35);
+}
+
+static void testPacing() {
+    Decision basic;
+    basic.moveNumber = 20;
+    basic.legal = 32;
+    basic.ambiguity = stockfishAmbiguity(200, 0);
+    assert(difficulty(basic) == Difficulty::Normal);
+    basic.ambiguity = stockfishAmbiguity(47, 45);
+    assert(difficulty(basic) == Difficulty::Complex);
+    basic.inCheck = true;
+    assert(difficulty(basic) == Difficulty::Critical);
+    basic.recapture = true;
+    assert(difficulty(basic) == Difficulty::Routine);
+    basic.legal = 1;
+    assert(difficulty(basic) == Difficulty::Forced);
+    assert(maiaAmbiguity(.9, .02) < maiaAmbiguity(.46, .45));
+    assert(maiaAmbiguity(0, 0) == 0.5);
+
+    Timing t;
+    t.seconds = 8;
+    for (double x : {0.0, 0.25, 0.5, 0.8, 1.0}) {
+        double previous = 0;
+        for (auto difficulty : {Difficulty::Forced, Difficulty::Routine, Difficulty::Normal,
+                                Difficulty::Complex, Difficulty::Critical}) {
+            double next = thinkTime(t, difficulty, x, x);
+            assert(previous < next);
+            previous = next;
+            double prevBudget = 0;
+            for (double clock = 0; clock <= 3600; clock += 0.125) {
+                double cap = clockBudget(clock, basic, difficulty);
+                assert(cap >= prevBudget && cap <= clock * .10 && cap <= MaxThink);
+                prevBudget = cap;
+            }
+        }
+    }
+    assert(thinkTime(t, Difficulty::Critical, .99, .98) > 30);
+    assert(thinkTime(t, Difficulty::Routine, .01, .02) < 2);
+    t.pace = Pace::Fixed;
+    assert(thinkTime(t, Difficulty::Critical, .99, .99) == 8);
+    t.jitter = 2;
+    assert(thinkTime(t, Difficulty::Normal, .25, 0) == 7);
+    for (int i = 0; i <= 1000; ++i) {
+        double seconds = secondsFromSlider(i / 1000.);
+        assert(std::abs(secondsFromSlider(sliderFromSeconds(seconds)) - seconds) < 1e-8);
+    }
+    assert(secondsFromSlider(1) == 120);
+    assert(searchLimitMs(5, basic) == 80);
+    assert(searchLimitMs(NoClock, basic) == 0);
+    assert(searchLimitMs(120, basic) < searchLimitMs(900, basic));
+
+    Deadline d;
+    d.start(0, 2, Pace::Natural, 5);
+    assert(d.wait(2) == 3);
+    d.constrain(0, 2, NoClock, basic, Difficulty::Normal);
+    assert(d.wait(2) == 3);
+    d.constrain(0, 2.5, 5, basic, Difficulty::Normal);
+    assert(d.wait(2.5) == 0 && d.limited);
+    d.start(0, 2, Pace::Fixed, 5);
+    assert(d.wait(2) == 5 && !d.limited);
+    d.constrain(0, 2, 100, basic, Difficulty::Normal);
+    assert(d.wait(2) < 2 && d.limited);
+    double until = d.due;
+    d.constrain(0, 2.5, 600, basic, Difficulty::Normal);
+    assert(d.due == until);
+    d.start(0, 60, Pace::Natural, 12);
+    assert(d.wait(60) == 0);
+}
+
+static void testOpening() {
+    Board start = board(Initial);
+    assert(start.initial());
+    Board e4 = board("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1");
+    assert(!e4.initial());
+    Board e5 = board("rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq e6 0 2");
+    Board test{};
+    for (auto s : {"", "8/8/8/8/8/8/8/8 w - -", "9/8/8/8/8/8/8/k6K w - -",
+                   "8/8/8/8/8/8/8/k6K w K -", "8/8/8/8/8/8/8/k6K w - z3",
+                   "8/8/8/8/8/8/8/k6K b - e6 0 2", "8/8/8/8/8/8/8/k6K b - - 0 -3",
+                   "P7/8/8/8/8/8/8/k6K b - - 0 1", "8/8/8/8/8/8/8/k6K b - - 0 2 extra"})
+        assert(!readBoard(s, test));
+    for (auto m : {"e2e4", "e1g1", "b7b8q", "f2g1n"}) assert(validMove(m));
+    for (auto m : {"", "a", "a1a1", "e2e4q", "a1b9", "e2e1X", "b3f2xyz", "(none)"}) assert(!validMove(m));
+    Game white, black;
+    white.observe(start, 0);
+    black.observe(start, 1);
+    assert(white.ourTurn() && !black.ourTurn());
+    white.skipped = true;
+    assert(!white.observe(start, 0) && white.skipped);
+    assert(white.observe(e4, 0) && !white.skipped && white.completed == 1);
+    assert(black.observe(e4, 1) && black.completed == 0);
+    assert(white.observe(e5, 0) && white.completed == 1);
+    assert(black.observe(e5, 1) && black.completed == 1);
+    for (int player : {0, 1}) {
+        Game g;
+        Board turn = e5;
+        turn.turn = player;
+        for (int n = 1; n <= 8; ++n) {
+            turn.moveNumber = n;
+            g.observe(turn, player);
+            assert(g.manualOpening(5) == (n <= 5));
+        }
+        g.observe(start, player);
+        assert(g.completed == 0);
+        turn.moveNumber = 12;
+        g.observe(turn, player);
+        assert(g.completed == 11);
+        turn.moveNumber = 3;
+        g.observe(turn, player);
+        assert(g.completed == 2);
+    }
+    // Boards that only report piece placement and side, without move numbers.
+    Game snapshots;
+    snapshots.observe(start, 0);
+    snapshots.observe(e4, 0);
+    e5.moveNumber = 1;
+    snapshots.observe(e5, 0);
+    snapshots.observe(e5, 0);
+    assert(snapshots.completed == 1);
+}
+
+int main() {
+    testClocks();
+    testPacing();
+    testOpening();
+    std::puts("Auto Play clock, pacing, delay, validation and opening tests passed");
+}
