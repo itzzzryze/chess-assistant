@@ -4,6 +4,33 @@ On-device chess move assistant for the Chess.com iOS app. It draws suggestions a
 
 Live move suggestions and game recording run on-device. Tapping **Game review** opens Lichess with the recorded moves.
 
+> [!IMPORTANT]
+> Use engine assistance for bot practice and analysis. Chess.com prohibits outside assistance in games against other people. Using it there can lead to account closure.
+
+## Auto Play for practice
+
+To choose the opening yourself, open **♟ → Auto Play**, turn it on, choose **Natural**, then enable **Play my opening**. The first setting is five moves. As White, play through White’s fifth move. Auto Play waits for Black’s reply and starts on White’s sixth move. As Black, it starts on Black’s sixth move. You can set 1–40 moves, turn on **Hide opening hints** to practice without arrows or scores, or tap **Take over now** to end the opening early for this game.
+
+### Timing
+
+- **Natural** uses **Typical think time** as a guide. Forced replies and recaptures are quick. Close choices, checks and changes in the engine’s preferred move can earn a longer think. Stockfish compares the top evaluations and Maia compares the top move probabilities. Search time counts toward the pause.
+- **Fixed** waits after the suggestion is ready. Optional jitter is under **More options**. An upgrade keeps the old fixed delay. Select Natural to try the new timing.
+- Both controls go from **0 to 120 seconds**. Use the slider for large changes and **− / +** for an exact value. Zero skips the added delay. Engine work and the gesture still take time.
+
+### Your clock
+
+**My clock → Auto** looks for a visible clock on your side of the board. The settings show the reading and which side it came from. Check it against your timer. Pick **Below** or **Above** if needed, or **Off** to ignore clocks. The app can read supported labels, text layers and accessibility values. An image-only timer may be unavailable.
+
+Both modes shorten waits as time runs down. Stockfish can finish a search early when the clock drops. **More options → Skip delays at or below** lets you choose 5, 10, 15 or 30 seconds. A zero reading stops the move. If the timer disappears, the last reading counts down for that turn only. Without a reading, Auto Play uses the chosen pace. Enable **Require a clock** to wait for a reading each turn instead.
+
+### Staying in control
+
+- Touch the board or tap **Skip this turn** to play the current move yourself. **Resume turn** re-enables it. **Play once** uses the current suggestion without changing your opening or enabling continuous play.
+- Opening settings pauses pending input. Long-press **♟** to pause the entire assistant. An interruption, a takeback to your turn or a move the app cannot confirm can leave the turn with you.
+- **More options** includes a countdown ring, **Forced moves only** and **Second choice**. The last confirmed move shows its elapsed time and difficulty.
+- **Move gesture → Auto** tries two taps. If the same position is observed again after delivery, it can retry once with a drag. A confirmed retry makes drag the preference for that game. Choose **Drag** directly if your board only selects the piece. **Tap** disables retries.
+- If the board opens midgame without move history, the assistant may need one legal move to confirm the turn. For promotion, pick the requested piece yourself if the app cannot identify a unique control.
+
 ## Opponent predictions
 
 In the ♟ menu, turn on **Opponent predictions → Show on opponent’s turn**. Choose Stockfish 18 for its strongest candidates or Maia for likely human replies, then select one, two, or three moves. Orange arrows appear on the opponent’s turn. Stockfish labels show rank and Maia labels show move probability. Stockfish searches at full strength to depth 12. Maia uses the current rating within its supported range. Your own engine and arrow count are selected separately.
@@ -32,27 +59,29 @@ The fork maintainer tested these fixes on iOS 27.2.1 with Chess.com 4.10.22.
 
 ## Features
 
-Two engines to pick from. Stockfish 18 is statically linked with its NNUE nets embedded, and always goes for the strongest move. Maia 3 runs as a CoreML model and instead plays what a human around 1300 to 1900 ELO would play.
+Stockfish 18 uses embedded NNUE networks and a configurable strength. Maia 3 runs on Core ML and ranks moves by their likelihood at the selected rating.
 
 - ELO slider from 400 to 3500, mapped to search depth plus skill level and UCI_LimitStrength
 - Up to 3 candidate arrows, each labeled with its own eval
 - Centipawn or win percentage on the floating button
 - Move Analysis grades every move you play from Brilliant to Blunder, tracks accuracy, and shows the full breakdown in the settings panel
-- Auto Play answers for you once your opponent moves. The delay is adjustable from 0 to 5 seconds with about a second of random jitter, and roughly 10% of the time it plays the second-best move so the choices look less mechanical. In puzzles it always plays the correct solution.
+- Auto Play with clock-aware timing, optional manual openings and per-turn overrides
 - Long-press the floating ♟ button to pause or resume the assistant right away
 - Live detection of about 40 openings, including the Ruy Lopez, Najdorf, Caro-Kann and Queen's Gambit, shown in the panel
 - One tap copies the current FEN to your clipboard
 - Accuracy stats, move grades and opening tracking reset when a game ends, detected on-device from checkmate or stalemate
 - Arrow styling: color by eval or solid green, thin to thick shafts, adjustable opacity
-- A ⚡ button that applies safer settings in one tap (ELO 1000, Maia on, Auto Play off)
+- A ⚡ preset for Elo 1000 with Maia on and Auto Play off
 
-Works in online games, bot games and puzzles.
+Puzzles support analysis. Auto Play stays off in puzzles.
 
 ## Install
 
 ### iPhone IPA
 
-Download the `.ipa` asset from this fork’s release. Sign it with your developer certificate and install it using your usual sideloading tool. The IPA includes Chess.com 4.10.22 and the assistant. [Download v2.5.5](https://github.com/itzzzryze/chess-assistant/releases/tag/v2.5.5)
+The Auto Play changes on this branch are available as test builds. Sign in to GitHub, choose a successful [Auto Play iPhone test build](https://github.com/itzzzryze/chess-assistant/actions/workflows/autoplay-test-build.yml), and download and unzip the `ChessAssistant-AutoPlay` artifact. Earlier releases such as v2.5.5 predate these controls.
+
+For a published version, download the `.ipa` asset from this fork’s release. Sign it with your developer certificate and install it using your usual sideloading tool. The IPA includes Chess.com 4.10.22 and the assistant. [Download v2.5.5](https://github.com/itzzzryze/chess-assistant/releases/tag/v2.5.5)
 
 ### Jailbroken (rootless)
 
@@ -60,18 +89,20 @@ Install the arm64 `.deb` from the same release with Sileo or Zebra, then resprin
 
 ## Usage
 
-1. Open Chess.com and start any game.
+1. Open Chess.com and start a bot game.
 2. Tap the floating ♟ button to open the settings panel. Long-press it to pause or resume instantly.
-3. Set your ELO and turn on Maia, Auto Play or Move Analysis as you like. The ⚡ button applies safer settings for you.
-4. Arrows appear on the board when it's your turn. With Auto Play on, the move gets played for you.
+3. Choose your rating, engine and practice settings.
+4. When it is your turn, follow the arrows or let Auto Play make the move.
 
 Debug Log in the panel shows recent events such as FEN detection, engine responses and which hooks installed. FEN copies the current position.
 
-> Warning: using an assistant breaks Chess.com's fair-play policy and can get your account banned. Anything above roughly 1500 ELO is much easier to detect.
+## Testing
+
+[Run the local checks](tests/README.md) for timing, clock selection, board gestures, engine results, opening handoff and Lichess review. The simulator tests use a practice board in a standalone app.
 
 ## Building
 
-Requires [Theos](https://theos.dev) with the iOS SDK:
+The native build requires [Theos](https://theos.dev) with the iOS SDK.
 
 ```bash
 # clone Stockfish and fetch its NNUE nets
@@ -82,7 +113,7 @@ cd sf/src && make net && cd ../..
 cd sf/src
 SDK=$(xcrun -sdk iphoneos --show-sdk-path)
 CXX=$(xcrun -sdk iphoneos -f clang++)
-for f in $(find . -name '*.cpp'); do
+for f in $(find . -name '*.cpp' ! -path './universal/*' ! -name main.cpp); do
   $CXX -arch arm64 -isysroot "$SDK" -miphoneos-version-min=15.0 \
        -std=c++17 -O3 -DNDEBUG -fno-exceptions \
        -DUSE_PTHREADS -DIS_64BIT -DUSE_POPCNT -DUSE_NEON=8 -I. -w \
@@ -102,7 +133,9 @@ CI does all of this automatically. See [.github/workflows/build.yml](.github/wor
 | File | Purpose |
 |------|---------|
 | `Tweak.xm` | Main tweak: board/FEN detection, arrow rendering, settings UI, auto play |
-| `engine.mm` | Stockfish embedded via UCI stream redirection (`EngineGo`, FEN legality, legal-move enumeration) |
+| `AutoPlay/` | Player clock, opening state, pacing, controls and touch delivery |
+| `engine.mm` | Serial search queue and live time limits |
+| `StockfishBridge.cpp` | Stockfish 18 integration, legal moves and validated position history |
 | `maia.mm` | Maia 3 CoreML inference wrapper |
 | `web/` | Landing page / repo site |
 | `Makefile` | Theos tweak build (`com.chess.assistant`, rootless) |
