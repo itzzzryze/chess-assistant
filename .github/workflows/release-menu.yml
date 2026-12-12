@@ -1,0 +1,35 @@
+name: Attach verified MenuMotion IPA
+on:
+  push:
+    branches: [release/menu-3ca6528]
+    paths: ['.github/workflows/release-menu.yml']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Reassemble and verify the original-font build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ipa=ChessAssistant_v2.10.1_Chess4.10.22_arm64.ipa
+          path=Payload/Chess.app/Frameworks/Chess.dylib
+          gh release download v2.5.5 -p ChessAssistant_v2.5.5_Chess4.10.22_arm64.ipa -O "$ipa"
+          echo "3c669575914ebf833fe54298779ce82aec2ad0a80a8a17710e53cb8ad72d778a  $ipa" | sha256sum -c
+          unzip -p "$ipa" "$path" > base
+          mkdir -p "$(dirname "$path")"
+          zstd -d --long=31 --patch-from=base menu2101.zst -o "$path"
+          echo "69d2e6bf7826a62e2962e55dc326c87c7853de7e646cca2c91a8209e2b70295e  $path" | sha256sum -c
+          chmod 755 "$path"
+          zip -q "$ipa" "$path"
+          unzip -tq "$ipa"
+          unzip -p "$ipa" "$path" | cmp - "$path"
+          sha256sum "$ipa" | tee SHA256SUMS.txt
+          gh release create v2.10.1 "$ipa" SHA256SUMS.txt --latest --target 3ca6528115d09a7840d0f114d08f3cd13c111dd8 --title 'Chess Assistant v2.10.1 for iOS — Mobile scaling, global configs and queue fixes' --notes 'MenuMotion now remembers size and position for each orientation. Larger zoom levels stack controls to keep them accessible. Save and restore all applied settings under Config. Auto New Game handles more completed-game layouts and retries temporarily unavailable actions.
+
+          The arm64 IPA requires signing. All 81 simulator scenarios passed using the fallback fonts. The attached build includes original Tahoma and has not been tested on a physical iPhone. For bot practice and analysis only.'
