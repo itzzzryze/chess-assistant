@@ -4,6 +4,7 @@
 
 @interface CHAutoOptions : NSObject
 @property(nonatomic) BOOL enabled;
+@property(nonatomic) BOOL autoNewGame;
 @property(nonatomic) autoplay::Pace pace;
 @property(nonatomic) autoplay::Input input;
 @property(nonatomic) autoplay::ClockSide clockSide;

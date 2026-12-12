@@ -1,5 +1,6 @@
 #import <UIKit/UIKit.h>
 #import "AutoPlay/Panel.h"
+#import "AutoPlay/NewGameQueue.h"
 #import "AutoPlay/PlayerClock.h"
 #include "AutoPlay/Position.h"
 #include "StockfishBridge.h"
@@ -235,7 +236,108 @@ static void checkLabels(UIView *v, CGFloat width) {
     static BOOL started;
     if (started) return;
     started = YES;
+    [self checkNewGame];
     [self run:Normal];
+}
+- (void)checkNewGame {
+    UIView *dialog = [[UIView alloc] initWithFrame:CGRectMake(0, 100, 320, 340)];
+    [self.window.rootViewController.view addSubview:dialog];
+    __block int queued = 0, unexpected = 0;
+    auto action = ^UIButton *(NSString *title, CGRect rect, bool next) {
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+        b.frame = rect;
+        [b setTitle:title forState:UIControlStateNormal];
+        [b addAction:[UIAction actionWithHandler:^(UIAction *) {
+            if (next) ++queued;
+            else ++unexpected;
+        }] forControlEvents:UIControlEventTouchUpInside];
+        [dialog addSubview:b];
+        return b;
+    };
+    UILabel *result = [[UILabel alloc] initWithFrame:CGRectMake(20, 0, 280, 44)];
+    result.text = @"Weiß gewinnt";
+    [dialog addSubview:result];
+    UIButton *review = action(@"Partie-Analyse", CGRectMake(10, 70, 300, 50), false);
+    UIButton *rematch = action(@"Revanche", CGRectMake(10, 130, 145, 50), false);
+    UIButton *next = action(@"Neue 3 + 2", CGRectMake(165, 130, 145, 50), true);
+    UIButton *ad = action(@"Play Now", CGRectMake(10, 240, 300, 50), false);
+    auto cancelButton = [&]() -> UIButton * {
+        for (UIView *v in self.window.subviews)
+            if ([v.accessibilityIdentifier isEqual:@"AutoNewGameCancel"]) return (UIButton *)v;
+        return nil;
+    };
+    CHNewGameQueue *queue = [CHNewGameQueue new];
+    auto poll = [&](double t) {
+        [self.window layoutIfNeeded];
+        [queue pollAt:t enabled:YES];
+    };
+    poll(0);
+    CHECK(!cancelButton());
+    [queue observePosition:e4 inWindow:self.window];
+    [queue pollAt:1 enabled:NO];
+    CHECK(!cancelButton());
+    poll(2);
+    CHECK([cancelButton().currentTitle containsString:@"3+2"]);
+    poll(4.99);
+    CHECK(!queued);
+    poll(5);
+    poll(9);
+    CHECK(queued == 1 && !cancelButton());
+
+    auto anotherGame = [&](double t) {
+        dialog.hidden = YES;
+        [queue observePosition:start inWindow:self.window];
+        poll(t);
+        [queue observePosition:e5 inWindow:self.window];
+        dialog.hidden = NO;
+    };
+    anotherGame(10);
+    poll(11);
+    CHECK(cancelButton());
+    [cancelButton() sendActionsForControlEvents:UIControlEventTouchUpInside];
+    poll(14);
+    poll(17);
+    CHECK(queued == 1 && !cancelButton());
+
+    anotherGame(17.5);
+    result.hidden = YES;
+    [review setTitle:@"Game Review" forState:UIControlStateNormal];
+    [rematch setTitle:@"Rematch" forState:UIControlStateNormal];
+    [next setTitle:@"New 5 | 3" forState:UIControlStateNormal];
+    rematch.hidden = YES;
+    poll(18);
+    CHECK(!cancelButton());
+    rematch.hidden = NO;
+    review.hidden = YES;
+    poll(19);
+    CHECK(!cancelButton());
+    review.hidden = NO;
+    next.enabled = NO;
+    poll(20);
+    CHECK(!cancelButton());
+    next.enabled = YES;
+    [ad setTitle:@"New 1 + 0" forState:UIControlStateNormal];
+    poll(21);
+    CHECK(!cancelButton());
+    [ad setTitle:@"Play Now" forState:UIControlStateNormal];
+    poll(22);
+    CHECK([cancelButton().currentTitle containsString:@"5|3"]);
+    [next setTitle:@"New 10 min" forState:UIControlStateNormal];
+    poll(25);
+    CHECK(queued == 1 && !cancelButton());
+    anotherGame(25.5);
+    poll(26);
+    CHECK(cancelButton());
+    UIView *cover = [[UIView alloc] initWithFrame:next.frame];
+    [dialog addSubview:cover];
+    poll(29);
+    [cover removeFromSuperview];
+    CHECK(!cancelButton() && queued == 1);
+    anotherGame(29.5);
+    poll(30);
+    poll(33);
+    CHECK(queued == 2 && !unexpected && !cancelButton());
+    [dialog removeFromSuperview];
 }
 - (void)controls:(TestBoard *)board {
     CHPlayerClock *reader = [CHPlayerClock new];
@@ -401,6 +503,12 @@ static void checkLabels(UIView *v, CGFloat width) {
     hints.on = YES;
     [hints sendActionsForControlEvents:UIControlEventValueChanged];
     CHECK(player.hidingHints);
+    UISwitch *queueToggle = (UISwitch *)control(panel, @"Auto new game");
+    CHECK(queueToggle && !queueToggle.on);
+    queueToggle.on = YES;
+    [queueToggle sendActionsForControlEvents:UIControlEventValueChanged];
+    [restored load:NSUserDefaults.standardUserDefaults];
+    CHECK(restored.autoNewGame && player.options.autoNewGame);
     for (int width : {320, 390, 430}) render(width, @"");
     [control(panel, @"More options") sendActionsForControlEvents:UIControlEventTouchUpInside];
     UISegmentedControl *hurry = (UISegmentedControl *)control(panel, @"Skip delays at or below");
@@ -436,6 +544,14 @@ static void checkLabels(UIView *v, CGFloat width) {
     second.on = YES;
     [second sendActionsForControlEvents:UIControlEventValueChanged];
     render(320, @"fixed-");
+    player.options.enabled = NO;
+    auto manual = [[CHAutoPlayPanel alloc] initWithPlayer:player dismiss:^{}];
+    queueToggle = (UISwitch *)control(manual, @"Auto new game");
+    CHECK(queueToggle.on);
+    queueToggle.on = NO;
+    [queueToggle sendActionsForControlEvents:UIControlEventValueChanged];
+    CHECK(!player.options.autoNewGame && !player.options.enabled);
+    player.options.enabled = YES;
     player.options.alternateEnabled = player.options.jitterEnabled = NO;
     player.options.hurrySeconds = 5;
     player.options.requireClock = NO;

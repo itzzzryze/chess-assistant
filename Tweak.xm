@@ -7,6 +7,7 @@
 #import <malloc/malloc.h>
 #import "engine.h"
 #import "AutoPlay/Panel.h"
+#import "AutoPlay/NewGameQueue.h"
 #include "AutoPlay/BoardHistory.h"
 #include <mutex>
 #import "GameReview.h"
@@ -75,6 +76,7 @@ static CGFloat gEvalLabelAlpha = 1.0;
 static BOOL gShowEvalLabels = YES;
 static BOOL gUseMaia = NO;
 static CHAutoPlayer *gAutoPlayer;
+static CHNewGameQueue *gNewGameQueue;
 // Swift property callbacks can run off the main thread. Publish the entire
 // snapshot and its freshness together. UIKit consumes it on the main queue.
 struct BoardSnapshot {
@@ -836,7 +838,10 @@ static void setupFloatingButton(void) {
     // Real board input always takes precedence. Our gestures are sent to the
     // target view directly and never enter UIWindow's event stream.
     if (event.type == UIEventTypeTouches && gEnabled && self != gBtnWin) {
-        for (UITouch *touch in event.allTouches) [gAutoPlayer trackContact:touch];
+        for (UITouch *touch in event.allTouches) {
+            if (touch.phase == UITouchPhaseBegan) [gNewGameQueue cancel];
+            [gAutoPlayer trackContact:touch];
+        }
     }
     %orig;
 }
@@ -877,6 +882,7 @@ static UIWindow *menuWin(void) {
 }
 
 static UIWindow *presentMenuWindow(void) {
+    [gNewGameQueue cancel];
     [gAutoPlayer menuOpened];
     UIWindow *w = menuWin();
     if (w.hidden) {
@@ -2114,7 +2120,10 @@ static void observeAutoPlay(NSString *fen, BOOL fresh) {
         [gAutoPlayer reset];
         return;
     }
-    if (fresh) ++gPositionReads;
+    if (fresh) {
+        ++gPositionReads;
+        [gNewGameQueue observePosition:fen inWindow:board.window];
+    }
     BOOL hidden = gAutoPlayer.hidingHints;
     [gAutoPlayer observe:fen board:board player:gMyColor flipped:detectBoardFlipped(board) fresh:fresh];
     if (!hidden && gAutoPlayer.hidingHints) clearOpeningHints();
@@ -2122,6 +2131,7 @@ static void observeAutoPlay(NSString *fen, BOOL fresh) {
 
 static void configureAutoPlay(void) {
     gAutoPlayer = [CHAutoPlayer new];
+    gNewGameQueue = [CHNewGameQueue new];
     gAutoPlayer.validBoard = ^BOOL(UIView *board, NSInteger player, BOOL flipped, NSString *fen) {
         return gEnabled && !gPuzzleCtx && !gOpponentFen && gMyColor == player && board == activeBoard() &&
                board != gPuzzleBoard && board == gSearchBoard && [fen isEqualToString:gLastFen] &&
@@ -2140,6 +2150,7 @@ static void configureAutoPlay(void) {
     gAutoPlayer.awaitingBoard = ^{ (void)takeSnapshot(); };
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification
         object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+            [gNewGameQueue cancel];
             [gAutoPlayer resignActive];
         }];
 }
@@ -2971,6 +2982,7 @@ static void refreshOpponentSettings(void) {
 }
 
 static void toggleAssistant(void) {
+    [gNewGameQueue cancel];
     [gAutoPlayer invalidateSuggestion];
     ++gOpponentRequest;
     gOpponentFen = nil;
@@ -3930,6 +3942,9 @@ static void installBoardHooks(void) {
                    dispatch_get_main_queue(), ^{
         [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *t) {
             enginePollTick();
+            [gNewGameQueue pollAt:NSProcessInfo.processInfo.systemUptime
+                          enabled:gEnabled && gAutoPlayer.options.autoNewGame && !gPuzzleCtx &&
+                                  (!gMenuWin || gMenuWin.hidden)];
         }];
         dbg(@"engine poller started");
 

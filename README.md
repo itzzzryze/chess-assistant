@@ -26,6 +26,12 @@ Both modes shorten waits as time runs down. Stockfish can finish a search early 
 
 On increment clocks, **Natural** can use a portion of the time gained after each move. Look for **Increment** beside the clock after three consistent gains on confirmed moves. If the gains stop, Auto Play goes back to budgeting from the remaining time alone. A clock correction can shorten a pending wait but never extend it.
 
+### Auto new game
+
+Open **♟** and enable **Auto new game** to queue another game at the time control shown on the result screen. It defaults to off and works with Auto Play off. For example, **Neue 3 + 2** queues another 3+2 game. Tap **Cancel** during the three-second countdown to stay on the result screen.
+
+The assistant must be active in the foreground. It recognizes English and German result screens with a single timed **New game** button next to **Rematch**. If the button changes or disappears, the countdown stops. Each result gets at most one attempt.
+
 ### Staying in control
 
 - Touch the board or tap **Skip this turn** to play the current move yourself. If your finger is already down when your turn starts, the move stays yours. **Resume turn** re-enables it. **Play once** uses the current suggestion without changing your opening or enabling continuous play.

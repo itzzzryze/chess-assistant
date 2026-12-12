@@ -139,6 +139,13 @@ NSString *secondsText(double seconds) {
     return slider;
 }
 
+- (void)addNewGameControls {
+    [self addArrangedSubview:divider()];
+    [self addToggle:@"Auto new game" on:_o.autoNewGame action:@selector(autoNewGame:)];
+    if (_o.autoNewGame)
+        [self addArrangedSubview:label(@"Queue the same time control after a game. Tap Cancel within 3 seconds to stay.", YES)];
+}
+
 - (void)buildControls {
     for (UIView *v in self.arrangedSubviews.copy) [v removeFromSuperview];
     _turn = nil;
@@ -155,6 +162,7 @@ NSString *secondsText(double seconds) {
     _once = [self button:@"Play once" action:@selector(playOnce)];
     if (!_o.enabled) {
         [self addArrangedSubview:_once];
+        [self addNewGameControls];
         [self refresh];
         return;
     }
@@ -205,6 +213,7 @@ NSString *secondsText(double seconds) {
         [self addToggle:@"Hide opening hints" on:_o.hideOpeningHints action:@selector(hideHints:)];
     }
 
+    [self addNewGameControls];
     auto more = [self button:_advanced ? @"Fewer options" : @"More options" action:@selector(advanced)];
     more.backgroundColor = [UIColor colorWithWhite:1 alpha:0.055];
     [self addArrangedSubview:more];
@@ -294,6 +303,7 @@ NSString *secondsText(double seconds) {
     if (_dismiss) _dismiss();
 }
 - (void)advanced { _advanced = !_advanced; [self buildControls]; }
+- (void)autoNewGame:(UISwitch *)s { _o.autoNewGame = s.on; [self rebuild]; }
 - (void)pace:(UISegmentedControl *)s {
     _o.pace = s.selectedSegmentIndex == 0 ? Pace::Natural : Pace::Fixed;
     [self rebuild];
