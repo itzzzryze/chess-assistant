@@ -29,6 +29,9 @@ struct Board {
     int pieces = 0;
     int moveNumber = 1;
     int halfmoves = 0;
+    bool hasCounters = false;
+
+    int ply() const { return (moveNumber - 1) * 2 + turn; }
 
     bool sameTurn(const Board& other) const {
         return turn == other.turn && squares == other.squares;
@@ -99,6 +102,7 @@ inline bool readBoard(std::string_view fen, Board& result) {
     if (f[3] != "-" && (f[3].size() != 2 || square(f[3][0], f[3][1]) < 0 ||
                        f[3][1] != (b.turn ? '3' : '6'))) return false;
     if (count == 6) {
+        b.hasCounters = true;
         auto counter = [](std::string_view s) {
             if (s.empty() || s.size() > 6) return -1;
             int n = 0;
@@ -138,9 +142,9 @@ struct Game {
             numbered = false;
             lastCapture = -1;
         }
-        if (b.moveNumber > 1) numbered = true;
+        if (b.hasCounters && b.moveNumber > 1) numbered = true;
         int fromFen = b.moveNumber - 1 + (us == 0 && b.turn == 1);
-        if (numbered || player != us || board.turn == -1 || b.initial()) completed = fromFen;
+        if ((b.hasCounters && numbered) || player != us || board.turn == -1 || b.initial()) completed = fromFen;
         else if (changed && ourTurn() && board.squares != b.squares) ++completed;
 
         if (changed) {

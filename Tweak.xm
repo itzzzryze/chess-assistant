@@ -7,6 +7,7 @@
 #import <malloc/malloc.h>
 #import "engine.h"
 #import "AutoPlay/Panel.h"
+#include "AutoPlay/BoardHistory.h"
 #include <mutex>
 #import "GameReview.h"
 #import "maia.h"
@@ -2078,12 +2079,15 @@ static void clearOpeningHints(void) {
     updateFloatBtn(@"♟");
 }
 
+static NSUInteger gPositionReads;
+
 static void observeAutoPlay(NSString *fen, BOOL fresh) {
     UIView *board = activeBoard();
     if (!gEnabled || !board.window || gPuzzleCtx || board == gPuzzleBoard) {
         [gAutoPlayer reset];
         return;
     }
+    if (fresh) ++gPositionReads;
     BOOL hidden = gAutoPlayer.hidingHints;
     [gAutoPlayer observe:fen board:board player:gMyColor flipped:detectBoardFlipped(board) fresh:fresh];
     if (!hidden && gAutoPlayer.hidingHints) clearOpeningHints();
@@ -2099,7 +2103,13 @@ static void configureAutoPlay(void) {
     gAutoPlayer.trace = ^(NSString *text) { dbg([@"Auto Play " stringByAppendingString:text]); };
     gAutoPlayer.notice = ^(NSString *text) { showQualityToast(text, UIColor.systemOrangeColor); };
     gAutoPlayer.countdown = ^(double fraction, NSInteger seconds) { updateCountdown(fraction, seconds); };
-    gAutoPlayer.refreshPosition = ^{ enginePollTick(); };
+    gAutoPlayer.refreshPosition = ^BOOL{
+        UIView *board = activeBoard();
+        BOOL canPoll = board == gBotBoard || [gOnlineGame respondsToSelector:NSSelectorFromString(@"encodedMoves")];
+        NSUInteger reads = gPositionReads;
+        enginePollTick();
+        return board == activeBoard() && (!canPoll || reads != gPositionReads);
+    };
     gAutoPlayer.awaitingBoard = ^{ (void)takeSnapshot(); };
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification
         object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
@@ -2973,12 +2983,9 @@ static NSString *safeClassName(const void *p) {
     return NSStringFromClass(c);
 }
 
-static NSString *gLastBotPlacement = nil;
 static __weak UIView *gBotHistoryOwner;
-static NSMutableArray<NSString *> *gBotHistory;
-static int       gBotSide = 0;
-static char      gPrevBotBoard[8][8];
-static BOOL      gHavePrevBoard = NO;
+static autoplay::BoardHistory gBotHistory;
+static int gBotSide = 0;
 
 static NSString *buildBotFEN(UIView *board, int *outUserColor) {
     const uint8_t *base = (const uint8_t *)(__bridge const void *)board;
@@ -2991,6 +2998,7 @@ static NSString *buildBotFEN(UIView *board, int *outUserColor) {
 
     Ivar povIv = class_getInstanceVariable([board class], "piecesOverlayView");
     ptrdiff_t povOff = povIv ? ivar_getOffset(povIv) : 408;
+    if (povOff < 0 || size_t(povOff) + sizeof(void *) > class_getInstanceSize(board.class)) return nil;
     void *povPtr = *(void *const *)(base + povOff);
     if (!safeClassName(povPtr)) return nil;
     UIView *overlay = (__bridge UIView *)povPtr;
@@ -3007,16 +3015,17 @@ static NSString *buildBotFEN(UIView *board, int *outUserColor) {
         if (![NSStringFromClass([pv class]) containsString:@"PieceView"]) continue;
 
         const void *pvp = (__bridge const void *)pv;
-        if (malloc_size(pvp) == 0) continue;
+        if (malloc_size(pvp) == 0) return nil;
         if (pv.layer.animationKeys.count > 0) return nil;
         if (pv.hidden || pv.alpha < 0.5) return nil;
 
         const uint8_t *pb = (const uint8_t *)pvp;
         Ivar pieceIv = class_getInstanceVariable([pv class], "piece");
         ptrdiff_t pieceOff = pieceIv ? ivar_getOffset(pieceIv) : 512;
+        if (pieceOff < 0 || size_t(pieceOff) + 16 >= class_getInstanceSize(pv.class)) return nil;
         uint8_t color = *(pb + pieceOff + 0);
         uint8_t type  = *(pb + pieceOff + 16);
-        if (color < 1 || color > 2 || type < 1 || type > 6) continue;
+        if (color < 1 || color > 2 || type < 1 || type > 6) return nil;
 
         Ivar ghostIv = class_getInstanceVariable([pv class], "isGhost");
         if (ghostIv && *(pb + ivar_getOffset(ghostIv))) return nil;
@@ -3025,7 +3034,7 @@ static NSString *buildBotFEN(UIView *board, int *outUserColor) {
         CGFloat cx = CGRectGetMidX(f), cy = CGRectGetMidY(f);
         int scol = (int)(cx / sq);
         int srow = (int)(cy / sq);
-        if (scol < 0 || scol > 7 || srow < 0 || srow > 7) continue;
+        if (scol < 0 || scol > 7 || srow < 0 || srow > 7) return nil;
         if (fabs(cx - (scol * sq + sq / 2)) > sq * 0.35 ||
             fabs(cy - (srow * sq + sq / 2)) > sq * 0.35) return nil;
 
@@ -3043,7 +3052,9 @@ static NSString *buildBotFEN(UIView *board, int *outUserColor) {
     }
     double wAvg = wN ? wSum / wN : 0.0;
     double bAvg = bN ? bSum / bN : 7.0;
-    BOOL flipped = (wAvg < bAvg);
+    // Endgame pieces often cross the board. Prefer the actual orientation or
+    // the last stable orientation on this board over an average piece row.
+    BOOL flipped = gBotHistoryOwner == board && gForcedFlip >= 0 ? gForcedFlip : (wAvg < bAvg);
     Ivar flipIv = class_getInstanceVariable([board class], "isFlipped");
     if (flipIv) {
         const uint8_t *bb = (const uint8_t *)(__bridge const void *)board;
@@ -3059,6 +3070,7 @@ static NSString *buildBotFEN(UIView *board, int *outUserColor) {
         if (rankIdx < 0 || rankIdx > 7 || file < 0 || file > 7) continue;
         char ch = LETTERS[pcType[i] - 1];
         if (pcColor[i] == 2) ch = (char)(ch + 32);
+        if (bd[rankIdx][file]) return nil;
         bd[rankIdx][file] = ch;
     }
 
@@ -3103,89 +3115,29 @@ static NSString *buildBotFEN(UIView *board, int *outUserColor) {
         if (r > 0) [pl appendString:@"/"];
     }
 
-    if (outUserColor) *outUserColor = flipped ? 1 : 0;
+    if (gPuzzleCtx) {
+        if (outUserColor) *outUserColor = flipped ? 1 : 0;
+        gBotSide = flipped ? 1 : 0;
+        NSMutableString *cas = [NSMutableString string];
+        if (bd[0][4] == 'K' && bd[0][7] == 'R') [cas appendString:@"K"];
+        if (bd[0][4] == 'K' && bd[0][0] == 'R') [cas appendString:@"Q"];
+        if (bd[7][4] == 'k' && bd[7][7] == 'r') [cas appendString:@"k"];
+        if (bd[7][4] == 'k' && bd[7][0] == 'r') [cas appendString:@"q"];
+        return [NSString stringWithFormat:@"%@ %@ %@ - 0 1", pl, gBotSide ? @"b" : @"w", cas.length ? cas : @"-"];
+    }
     if (gBotHistoryOwner != board) {
         gBotHistoryOwner = board;
-        gBotHistory = [NSMutableArray array];
-        gLastBotPlacement = nil;
-        gHavePrevBoard = NO;
+        gBotHistory = {};
     }
-    NSString *startpos = @"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR";
-    NSString *previous = gBotHistory.lastObject;
-    if (!gPuzzleCtx && previous && [pl isEqualToString:gLastBotPlacement]) return previous;
-
-    NSString *fen = nil;
-    if (!gPuzzleCtx && previous) {
-        std::string next = chess::nextPosition(previous.UTF8String, pl.UTF8String, true);
-        if (!next.empty()) {
-            fen = [NSString stringWithUTF8String:next.c_str()];
-        } else if (![pl isEqualToString:startpos]) {
-            // Taking back a bot move restores the exact rights and move count.
-            NSString *prefix = [pl stringByAppendingString:@" "];
-            for (NSInteger i = gBotHistory.count - 1; i >= 0; --i) {
-                if (![gBotHistory[i] hasPrefix:prefix]) continue;
-                fen = gBotHistory[i];
-                [gBotHistory removeObjectsInRange:NSMakeRange(i, gBotHistory.count - i)];
-                break;
-            }
-        }
-    }
-    if (fen) {
-        gBotSide = [fen containsString:@" w "] ? 0 : 1;
-    } else if (gPuzzleCtx) {
-        gBotSide = flipped ? 1 : 0;
-    } else if ([pl isEqualToString:startpos]) {
-        gBotSide = 0;
-        [gBotHistory removeAllObjects];
-        if (gAccCount > 0) resetAccuracy();
+    std::string position = gBotHistory.observe(pl.UTF8String, flipped ? 1 : 0, NSProcessInfo.processInfo.systemUptime);
+    if (position.empty()) return nil;
+    if (gBotHistory.newGame) {
+        resetAccuracy();
         [gUciSeq setString:@""];
-    } else if (gHavePrevBoard) {
-        int whiteMoved = 0, blackMoved = 0;
-        for (int r = 0; r < 8; r++) {
-            for (int f = 0; f < 8; f++) {
-                char now = bd[r][f];
-                if (now && now != gPrevBotBoard[r][f]) {
-                    if (now >= 'A' && now <= 'Z') ++whiteMoved;
-                    else ++blackMoved;
-                }
-            }
-        }
-        if (!whiteMoved && !blackMoved) return nil;
-        if (whiteMoved && !blackMoved) gBotSide = 1;
-        else if (blackMoved && !whiteMoved) gBotSide = 0;
-    } else gBotSide = flipped ? 1 : 0;
-
-    NSMutableString *cas = [NSMutableString string];
-    if (bd[0][4] == 'K' && bd[0][7] == 'R') [cas appendString:@"K"];
-    if (bd[0][4] == 'K' && bd[0][0] == 'R') [cas appendString:@"Q"];
-    if (bd[7][4] == 'k' && bd[7][7] == 'r') [cas appendString:@"k"];
-    if (bd[7][4] == 'k' && bd[7][0] == 'r') [cas appendString:@"q"];
-    if (cas.length == 0) [cas setString:@"-"];
-
-    if (!fen) {
-        int number = 1;
-        if (gBotHistory.count && !gPuzzleCtx) {
-            NSArray *fields = [previous componentsSeparatedByString:@" "];
-            number = [fields.lastObject intValue];
-            if (gBotSide == 0 || [fields[1] isEqualToString:@"b"]) ++number;
-            // Do not restore castling rights on a king or rook's return home.
-            NSMutableString *retained = [NSMutableString string];
-            for (NSString *right in @[@"K", @"Q", @"k", @"q"])
-                if ([cas containsString:right] && [fields[2] containsString:right]) [retained appendString:right];
-            cas = retained;
-        }
-        fen = [NSString stringWithFormat:@"%@ %@ %@ - 0 %d", pl, gBotSide ? @"b" : @"w",
-               cas.length ? cas : @"-", number];
     }
-    if (!StockfishFenLegal(fen.UTF8String)) return nil;
-    if (!gPuzzleCtx) {
-        memcpy(gPrevBotBoard, bd, sizeof(bd));
-        gHavePrevBoard = YES;
-        gLastBotPlacement = [pl copy];
-        [gBotHistory addObject:fen];
-        if (gBotHistory.count > 256) [gBotHistory removeObjectAtIndex:0];
-    }
-    return fen;
+    if (outUserColor) *outUserColor = gBotHistory.player();
+    gBotSide = position.find(" w ") == std::string::npos;
+    return @(position.c_str());
 }
 
 static BOOL processBotBoard(UIView *board) {
@@ -3220,6 +3172,11 @@ static BOOL processBotBoard(UIView *board) {
     if (!fen) return YES;
 
     setMyColor(userColor, @"processBotBoard");
+    if (!gPuzzleCtx && !gBotHistory.ready()) {
+        discardPosition();
+        [gAutoPlayer waitForBoardSync:board];
+        return YES;
+    }
     if (!gPuzzleCtx) ReviewRecordPosition(fen, userColor, board);
     static NSString *sLastBotFen = nil;
     if (![fen isEqualToString:sLastBotFen]) {

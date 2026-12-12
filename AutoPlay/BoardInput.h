@@ -12,7 +12,7 @@ typedef NS_ENUM(NSInteger, CHGestureResult) {
 @property(nonatomic, readonly) BOOL retried;
 @property(nonatomic) autoplay::GestureTiming timing;
 @property(nonatomic, copy) BOOL (^canContinue)(void);
-@property(nonatomic, copy) void (^refreshPosition)(void);
+@property(nonatomic, copy) BOOL (^refreshPosition)(void);
 @property(nonatomic, copy) void (^awaitingBoard)(void);
 @property(nonatomic, copy) void (^finished)(CHGestureResult);
 - (instancetype)initWithBoard:(UIView *)board move:(NSString *)move

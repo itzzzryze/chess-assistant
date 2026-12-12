@@ -1,5 +1,6 @@
 #include "../../StockfishBridge.h"
 #include "../../AutoPlay/Position.h"
+#include "../../AutoPlay/BoardHistory.h"
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -12,12 +13,39 @@
 using namespace std::chrono;
 using namespace chess;
 
+static void checkSnapshots() {
+    const std::string start(autoplay::Initial);
+    auto placement = [](const std::string& fen) { return fen.substr(0, fen.find(' ')); };
+    auto e4 = decodeHistory(start.c_str(), "mC").position;
+    auto e5 = decodeHistory(start.c_str(), "mC0K").position;
+    autoplay::BoardHistory snapshots;
+    CHECK(snapshots.observe(placement(start), 0, 0) == start && snapshots.newGame);
+    CHECK(snapshots.observe(placement(e4), 0, 1) == e4 && snapshots.ready());
+    CHECK(snapshots.observe(placement(e4), 1, 2) == e4 && snapshots.player() == 0);
+    CHECK(snapshots.observe(placement(e5), 1, 3) == e5 && snapshots.player() == 0);
+    CHECK(snapshots.observe(placement(e4), 1, 4) == e4 && snapshots.ready());
+    CHECK(snapshots.observe(placement(start), 1, 5) == start && snapshots.newGame && snapshots.player() == 1);
+    CHECK(snapshots.observe(placement(e5), 1, 6) == e5 && snapshots.ready());
+    const std::string custom = "4k3/8/8/8/8/8/4P3/4K3";
+    CHECK(snapshots.observe(custom, 1, 7).empty());
+    CHECK(snapshots.observe(placement(e5), 1, 7.1) == e5 && snapshots.ready());
+    CHECK(snapshots.observe(custom, 1, 8).empty());
+    CHECK(snapshots.observe(custom, 1, 8.1).empty());
+    CHECK(!snapshots.observe(custom, 1, 8.4).empty() && !snapshots.ready());
+    CHECK(!snapshots.observe("4k3/8/8/8/4P3/8/8/4K3", 1, 9).empty() && snapshots.ready());
+    CHECK(snapshots.player() == 1);
+    autoplay::BoardHistory late;
+    CHECK(late.observe(placement(e5), 0, 0) == e5 && late.newGame && late.ready());
+    CHECK(late.observe(placement(e5), 0, 1) == e5 && !late.newGame);
+}
+
 int main() {
     const std::string start(autoplay::Initial);
     CHECK(!validPosition(nullptr));
     CHECK(!validPosition("8/8/8/8/8/8/8/k6K b q - 0 1"));
     CHECK(!validPosition("8/8/8/8/8/8/8/kK6 w - - 0 1"));
     CHECK(validPosition(start.c_str()));
+    checkSnapshots();
     CHECK(decodeHistory(start.c_str(), "").position == start);
     auto opening = decodeHistory(start.c_str(), "mC0Kgv5Q");
     CHECK(opening.moves == "e2e4 e7e5 g1f3 b8c6 ");

@@ -40,7 +40,7 @@ NSString *displayClock(double value) {
     double _ambiguity;
     int _changes;
     BOOL _menu, _once, _early, _waiting, _noMove, _sent;
-    double _turnStart, _countdownStart;
+    double _turnStart, _countdownStart, _waitForStableBoard;
     Deadline _deadline;
     Decision _decision;
     Difficulty _level;
@@ -108,7 +108,8 @@ NSString *displayClock(double value) {
 - (NSInteger)completed { return _game.completed; }
 
 - (NSString *)status {
-    if (!_board.window || _game.player < 0) return @"Waiting for a game";
+    if (!_board.window) return @"Waiting for a game";
+    if (_game.player < 0) return _stopReason ?: @"Waiting for a game";
     if (_options.enabled && self.inOpening)
         return [NSString stringWithFormat:@"Your opening · %d of %ld moves played", _game.completed, (long)_options.openingMoves];
     if (!_game.ourTurn()) return @"Opponent’s turn";
@@ -158,6 +159,13 @@ NSString *displayClock(double value) {
     _fen = _stopReason = _lastMove = nil;
 }
 
+- (void)waitForBoardSync:(UIView *)board {
+    if (_board == board && _game.player < 0 && _stopReason) return;
+    [self reset];
+    _board = board;
+    _stopReason = @"Waiting for a move to confirm the turn";
+}
+
 - (BOOL)confirmsMove:(const Board&)b fen:(NSString *)fen {
     if (!_sent || !_planned) return NO;
     if (_expected.sameTurn(b)) return YES;
@@ -176,6 +184,7 @@ NSString *displayClock(double value) {
     if (!readBoard(fen.UTF8String, b)) { [self invalidateSuggestion]; _fen = nil; return; }
     if (_board != board || player != _game.player) [self reset];
     const BOOL orientationChanged = _board && _flipped != flipped;
+    const BOOL takeback = _game.board.hasCounters && b.hasCounters && b.ply() < _game.board.ply() && !b.initial();
     _board = board;
     _flipped = flipped;
     if (_game.observe(b, int(player))) {
@@ -194,6 +203,11 @@ NSString *displayClock(double value) {
         _clock = {};
         _stopReason = nil;
         _turnStart = now();
+        if (takeback) {
+            _lastMove = nil;
+            if (_options.enabled && _game.ourTurn() && !self.inOpening)
+                [self hold:@"Takeback · your turn"];
+        }
     } else if (orientationChanged) {
         [self hold:@"Board rotated · your turn"];
     } else if (![_fen isEqualToString:fen]) {
@@ -314,6 +328,7 @@ NSString *displayClock(double value) {
     if (_once) _deadline.start(_turnStart, ready, t.pace, 0);
     else _deadline.plan(_turnStart, ready, t, _level, quantile(), quantile());
     _countdownStart = ready;
+    _waitForStableBoard = 0;
     _waiting = YES;
     ++_generation;
     [self tick];
@@ -339,11 +354,21 @@ NSString *displayClock(double value) {
 
 - (void)beginInput {
     NSUInteger generation = _generation;
-    if (_refreshPosition) _refreshPosition();
+    BOOL stable = !_refreshPosition || _refreshPosition();
     if (!_waiting || generation != _generation) return;
     if (_menu || ![self eligible]) { [self stopInput]; return; }
     double remaining = [self remaining];
     if (remaining == 0) { [self hold:@"Clock expired"]; return; }
+    if (!stable) {
+        // Never start a gesture on a moving board. A brief animation should
+        // not lose the move, but a prolonged mismatch belongs to the player.
+        if (!_waitForStableBoard) _waitForStableBoard = now() + 1.0;
+        if (now() >= _waitForStableBoard) { [self hold:@"Board unsettled · your turn"]; return; }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 80 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+            if (generation == _generation) [self tick];
+        });
+        return;
+    }
     _waiting = NO;
     if (_countdown) _countdown(-1, 0);
     Input mode = _options.input;

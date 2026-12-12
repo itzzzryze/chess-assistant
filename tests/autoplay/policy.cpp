@@ -211,6 +211,17 @@ static void testOpening() {
     snapshots.observe(e5, 0);
     snapshots.observe(e5, 0);
     assert(snapshots.completed == 1);
+
+    // A feed can switch from full FEN to snapshots after a board redraw.
+    // Dropping the move counters must not re-arm an already played opening.
+    Game partial;
+    Board numbered = board("rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 12");
+    Board unnumbered = board("rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq -");
+    partial.observe(numbered, 0);
+    assert(numbered.hasCounters && numbered.ply() == 22 && !unnumbered.hasCounters);
+    assert(!partial.observe(unnumbered, 0) && partial.completed == 11);
+    auto next = board("rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq -");
+    assert(partial.observe(next, 0) && partial.completed == 12);
 }
 
 int main() {

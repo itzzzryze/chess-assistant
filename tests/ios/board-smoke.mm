@@ -66,7 +66,8 @@ enum Scenario {
     Forced, NotForced, Covered, Replaced, Rotate, CancelTouch, Promote, UnclearPromotion,
     Illegal, CoveredAfterSelection, ClockDuringTouch, Preflight, CorrectedFEN, CorrectedDuringTouch,
     ConfirmBeforeRetry, FastReply, Resume, EarlyHandoff, Hurry, ClockOff, WrongClockZero,
-    OnlyOneInOpening, MissedTurn, ManualBeforeOffer, Total
+    OnlyOneInOpening, MissedTurn, ManualBeforeOffer, Transient, Unsettled, BusyRetry,
+    Takeback, Syncing, Total
 };
 
 @interface TestBoard : UIView
@@ -145,12 +146,15 @@ enum Scenario {
     if (_test == Promote) { [self showPromotion]; return; }
     if (_test == FastReply) { [self observe:e5]; return; }
     if (_test == Forced) { [self observe:escaped]; return; }
-    if ((_test == Stuck || _test == TapOnly || _test == Delayed || _test == ConfirmBeforeRetry) && !_moves) {
+    if ((_test == Stuck || _test == TapOnly || _test == Delayed || _test == ConfirmBeforeRetry || _test == BusyRetry) && !_moves) {
         later(220, ^{ [self observe:self.position]; });
         if (_test == Delayed) later(550, ^{ [self observe:e4]; });
         return;
     }
-    [self observe:_playerColor ? e5 : e4];
+    if (_test == WhiteOpening) [self observe:[e4 stringByReplacingOccurrencesOfString:@"0 1" withString:@"0 6"]];
+    else if (_test == BlackOpening) [self observe:[e5 stringByReplacingOccurrencesOfString:@"0 2" withString:@"0 7"]];
+    else if (_test == Stuck && _releases == 4) [self observe:[e5 stringByReplacingOccurrencesOfString:@"0 2" withString:@"0 3"]];
+    else [self observe:_playerColor ? e5 : e4];
 }
 @end
 
@@ -393,14 +397,24 @@ static void checkLabels(UIView *v, CGFloat width) {
         return candidate == weakBoard && weakBoard.flipped == flipped && color == weakBoard.playerColor && fen.length > 10;
     };
     player.trace = ^(NSString *text) { NSLog(@"%d game %@", test, text); };
-    player.refreshPosition = ^{
+    __block int polls = 0;
+    player.refreshPosition = ^BOOL{
+        ++polls;
         if (test == Preflight || (test == ConfirmBeforeRetry && weakBoard.releases == 2)) [weakBoard observe:e4];
+        if (test == Transient) return polls > 2;
+        if (test == Unsettled || (test == BusyRetry && weakBoard.releases == 2)) return NO;
+        return YES;
     };
     NSString *position = board.playerColor || test == WrongTurn ? e4 : start;
     if (test == Promote || test == UnclearPromotion) position = promotion;
     if (test == Forced) position = forced;
+    if (test == Takeback) {
+        [board observe:@"rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2"];
+        position = e5;
+    }
     board.position = position;
     [board observe:position];
+    if (test == Syncing) [player waitForBoardSync:board];
     if (test == Normal) [self controls:board];
     if (test == Menu || test == Skip || test == PlayOnce || test == Resume ||
         test == OnlyOneInOpening || test == MissedTurn) [player menuOpened];
@@ -409,10 +423,12 @@ static void checkLabels(UIView *v, CGFloat width) {
     NSString *candidate = board.playerColor ? @"e7e5" : @"e2e4";
     if (test == Promote || test == UnclearPromotion) candidate = @"g7g8n";
     if (test == Illegal) candidate = @"e2e6";
+    if (test == Takeback) candidate = @"g1f3";
     UIView *cover = (test == Covered || test == CoveredAfterSelection)
         ? [[UIView alloc] initWithFrame:board.frame] : nil;
     if (test == Covered) [self.window.rootViewController.view addSubview:cover];
     [player offer:candidate alternative:nil fen:position board:board ambiguity:.5 changes:0];
+    if (test == Transient) CHECK(!board.contacts.count && polls == 1);
 
     if (test == Hold) [player manualTouch:board];
     if (test == Skip) { [player toggleSkip]; [player menuClosed]; }
@@ -462,7 +478,8 @@ static void checkLabels(UIView *v, CGFloat width) {
         [player offer:candidate alternative:nil fen:board.position board:board ambiguity:.5 changes:0];
     }
     int delay = 800;
-    if (test == Delayed || test == ConfirmBeforeRetry || test == TapOnly || test == NoEvidence) delay = 2200;
+    if (test == Delayed || test == ConfirmBeforeRetry || test == TapOnly || test == NoEvidence || test == BusyRetry) delay = 2200;
+    if (test == Unsettled) delay = 1600;
     if (test == ClockDrop) delay = 1400;
     if (test == Stuck) {
         delay = 3200;
@@ -486,7 +503,7 @@ static void checkLabels(UIView *v, CGFloat width) {
             case DirectDrag:
                 CHECK(board.releases == 1 && board.moves == 8 && player.lastMove.length);
                 break;
-            case TapOnly: case NoEvidence: case UnclearPromotion:
+            case TapOnly: case NoEvidence: case UnclearPromotion: case BusyRetry:
                 CHECK(board.releases == 2 && !board.moves && player.skipped && !player.lastMove);
                 break;
             case Pause: case Rotate: case CoveredAfterSelection: case CorrectedDuringTouch: case ClockDuringTouch:
@@ -495,7 +512,13 @@ static void checkLabels(UIView *v, CGFloat width) {
             case CancelTouch:
                 CHECK(board.contacts.count == 1 && !board.releases && board.cancelled == 1);
                 break;
-            case Skip: case Hold: case ClockZero: case Illegal: case Covered: case ManualBeforeOffer:
+            case Syncing:
+                CHECK(!board.contacts.count && !player.canPlayOnce && [player.status containsString:@"confirm the turn"]);
+                break;
+            case Takeback:
+                CHECK(!board.contacts.count && player.skipped && [player.status containsString:@"Takeback"]);
+                break;
+            case Skip: case Hold: case ClockZero: case Illegal: case Covered: case ManualBeforeOffer: case Unsettled:
                 CHECK(!board.contacts.count && player.skipped);
                 break;
             case Menu: case NotForced: case Replaced: case WrongTurn: case Preflight: case CorrectedFEN: case MissedTurn:

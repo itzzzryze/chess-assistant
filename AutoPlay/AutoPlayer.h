@@ -32,7 +32,7 @@
 @property(nonatomic, copy) void (^trace)(NSString *);
 @property(nonatomic, copy) void (^notice)(NSString *);
 @property(nonatomic, copy) void (^countdown)(double fraction, NSInteger seconds);
-@property(nonatomic, copy) void (^refreshPosition)(void);
+@property(nonatomic, copy) BOOL (^refreshPosition)(void);
 @property(nonatomic, copy) void (^awaitingBoard)(void);
 
 @property(nonatomic, readonly) NSString *status;
@@ -55,6 +55,7 @@
 - (void)noSuggestion;
 - (void)invalidateSuggestion;
 - (void)reset;
+- (void)waitForBoardSync:(UIView *)board;
 
 - (void)menuOpened;
 - (void)menuClosed;
