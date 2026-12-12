@@ -19,6 +19,7 @@ struct Decision {
     int legal = 0;
     int moveNumber = 1;
     int pieces = 32;
+    int changes = 0;
     bool inCheck = false;
     bool givesCheck = false;
     bool capture = false;
@@ -44,6 +45,7 @@ inline Difficulty difficulty(const Decision& d) {
     if (d.mateInOne || d.recapture || (d.castle && !d.inCheck)) return Difficulty::Routine;
     double score = 0.46 * std::clamp(d.ambiguity, 0.0, 1.0);
     score += 0.20 * std::clamp((d.legal - 5) / 30.0, 0.0, 1.0);
+    score += std::min(0.20, 0.065 * d.changes);
     if (d.inCheck) score += 0.24;
     if (d.capture) score += 0.10;
     if (d.givesCheck) score += 0.08;

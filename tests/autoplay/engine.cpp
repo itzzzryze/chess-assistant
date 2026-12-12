@@ -1,0 +1,66 @@
+#include "../../StockfishBridge.h"
+#include "../../AutoPlay/Position.h"
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <future>
+#include <set>
+#include <thread>
+
+#define CHECK(condition) do { if (!(condition)) { std::fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #condition); std::abort(); } } while (0)
+
+using namespace std::chrono;
+using namespace chess;
+
+int main() {
+    const std::string start(autoplay::Initial);
+    CHECK(!validPosition(nullptr));
+    CHECK(!validPosition("8/8/8/8/8/8/8/k6K b q - 0 1"));
+    CHECK(!validPosition("8/8/8/8/8/8/8/kK6 w - - 0 1"));
+    CHECK(validPosition(start.c_str()));
+    char moves[256 * 6];
+    CHECK(legalMoves(start.c_str(), moves, 256) == 20);
+    autoplay::Decision d;
+    std::string after;
+    CHECK(!inspectMove(start.c_str(), "a2a5", d, after));
+    CHECK(inspectMove(start.c_str(), "e2e4", d, after));
+    CHECK(d.pieces == 32 && d.legal == 20 && !d.inCheck && !d.capture);
+    auto placement = after.substr(0, after.find(' '));
+    CHECK(nextPosition(start.c_str(), placement.c_str()) == after);
+    CHECK(nextPosition(start.c_str(), "8/8/8/8/8/8/8/8").empty());
+    CHECK(inspectMove("4k3/8/8/8/8/8/8/R3K2R w KQ - 0 1", "e1g1", d, after));
+    CHECK(d.castle && after.find("R4RK1 b - - 1 1") != std::string::npos);
+    CHECK(inspectMove("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 30", "e5d6", d, after));
+    CHECK(d.capture && after == "4k3/8/3P4/8/8/8/8/4K3 b - - 0 30");
+    CHECK(inspectMove("4k3/6P1/8/8/8/8/8/4K3 w - - 0 32", "g7g8n", d, after));
+    CHECK(d.promotion && after == "4k1N1/8/8/8/8/8/8/4K3 b - - 0 32");
+    CHECK(inspectMove("k7/2Q5/2K5/8/8/8/8/8 w - - 0 36","c7b7", d, after));
+    CHECK(d.givesCheck && d.mateInOne && legalMoves(after.c_str(), moves, 256) == 0);
+
+    const auto startTime = steady_clock::now();
+    for (int elo : {3500, 1000, 1750, 2600}) {
+        auto result = search(currentTicket(), start, 8, elo, 3, 0);
+        CHECK(result.count == 3);
+        std::set<std::string> unique;
+        for (int k = 0; k < result.count; ++k) {
+            CHECK(result.lines[k].hasScore);
+            CHECK(unique.insert(result.lines[k].move).second);
+            CHECK(inspectMove(start.c_str(), result.lines[k].move, d, after));
+        }
+    }
+    auto t = steady_clock::now();
+    auto fast = search(currentTicket(), start, 30, 3500, 3, 100);
+    auto ms = duration_cast<milliseconds>(steady_clock::now() - t).count();
+    CHECK(fast.count > 0 && fast.count <= 3 && ms < 1500);
+    auto old = currentTicket();
+    auto background = std::async(std::launch::async, [&]{ return search(old, start, 30, 3500, 2, 5000); });
+    CHECK(background.wait_for(milliseconds(50)) == std::future_status::timeout);
+    auto next = interrupt();
+    CHECK(background.wait_for(seconds(2)) == std::future_status::ready);
+    CHECK(background.get().count == 0);
+    CHECK(search(old, start, 8, 3500, 1, 0).count == 0);
+    CHECK(search(next, start, 8, 3500, 1, 0).count == 1);
+    auto duration = duration_cast<milliseconds>(steady_clock::now() - startTime).count();
+    std::printf("Stockfish 18 move validation, MultiPV, timed search (%lld ms) and interruption passed in %lld ms\n",
+                (long long)ms, (long long)duration);
+}

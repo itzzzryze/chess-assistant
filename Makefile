@@ -7,10 +7,11 @@ include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = Chess
 
-Chess_FILES      = Tweak.xm GameReview.mm engine.mm maia.mm
+Chess_FILES      = Tweak.xm GameReview.mm engine.mm StockfishBridge.cpp maia.mm
 Chess_FRAMEWORKS = UIKit Foundation QuartzCore CoreML JavaScriptCore SafariServices
 Chess_LIBRARIES  = substrate
 Chess_CFLAGS     = -fobjc-arc -Wno-deprecated-declarations -Isf/src -std=c++17
+StockfishBridge.cpp_CFLAGS = -DUSE_PTHREADS -DIS_64BIT -DUSE_POPCNT -DUSE_NEON=8
 Chess_LDFLAGS    = -Lsf/src -lstockfish -lc++
 
 # Include the offline PGN exporter in both rootless and IPA builds.

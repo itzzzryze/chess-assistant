@@ -1,0 +1,212 @@
+#include "StockfishBridge.h"
+#include "AutoPlay/Position.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cstring>
+#include <memory>
+#include <mutex>
+#include <sstream>
+#include "sf/src/engine.h"
+#include "sf/src/movegen.h"
+#include "sf/src/tune.h"
+#include "sf/src/uci.h"
+
+namespace chess {
+namespace {
+using namespace Stockfish;
+
+void initRules() {
+    static std::once_flag once;
+    std::call_once(once, [] {
+        Bitboards::init();
+        Position::init();
+    });
+}
+
+bool load(Position& pos, StateInfo& state, const char *fen) {
+    autoplay::Board board;
+    if (!fen || !autoplay::readBoard(fen, board)) return false;
+    initRules();
+    pos.set(fen, false, &state);
+    Color us = pos.side_to_move();
+    return !(pos.attackers_to(pos.square<KING>(~us)) & pos.pieces(us));
+}
+
+std::atomic<Ticket> generation{0};
+std::mutex activeLock;
+Engine *active = nullptr;
+
+class Searcher {
+    Engine engine;
+    Lines result;
+    std::string lastBest;
+    int lastDepth = 0;
+    int changes = 0;
+    int wanted = 1;
+
+    void option(const std::string& name, const std::string& value) {
+        std::istringstream input("name " + name + " value " + value);
+        engine.get_options().setoption(input);
+    }
+
+    void update(const Engine::InfoFull& info) {
+        if (info.multiPV < 1 || info.multiPV > size_t(wanted)) return;
+        auto move = info.pv.substr(0, info.pv.find(' '));
+        if (!autoplay::validMove(move)) return;
+        int i = int(info.multiPV - 1);
+        auto& line = result.lines[i];
+        line = {};
+        std::copy(move.begin(), move.end(), line.move);
+        if (!i && info.depth >= 4 && info.depth > lastDepth) {
+            if (!lastBest.empty() && lastBest != move) ++changes;
+            lastBest = move;
+            lastDepth = info.depth;
+        }
+        line.changes = changes;
+        line.hasScore = true;
+        if (info.score.is<Score::Mate>()) {
+            int plies = info.score.get<Score::Mate>().plies;
+            line.isMate = true;
+            line.score = (plies + (plies > 0)) / 2;
+        } else if (info.score.is<Score::Tablebase>()) {
+            auto tb = info.score.get<Score::Tablebase>();
+            line.score = (tb.win ? 20000 : -20000) - tb.plies;
+        } else {
+            line.score = info.score.get<Score::InternalUnits>().value;
+        }
+        result.count = std::max(result.count, i + 1);
+    }
+
+public:
+    Searcher() {
+        Tune::init(engine.get_options());
+        engine.set_on_iter([](const auto&) {});
+        engine.set_on_verify_networks([](auto) {});
+        engine.set_on_update_no_moves([](const auto&) {});
+        engine.set_on_update_full([this](const auto& info) { update(info); });
+        engine.set_on_bestmove([this](std::string_view best, std::string_view) {
+            if (!result.count && autoplay::validMove(best)) {
+                std::copy(best.begin(), best.end(), result.lines[0].move);
+                result.count = 1;
+            }
+        });
+    }
+
+    Lines run(Ticket ticket, const std::string& fen, int depth, int elo, int multipv, int maxMillis) {
+        if (ticket != generation.load()) return {};
+        result = {};
+        lastBest.clear();
+        lastDepth = changes = 0;
+        wanted = std::clamp(multipv, 1, int(result.lines.size()));
+        option("Skill Level", std::to_string(elo < 1320 ? std::clamp((elo - 400) * 8 / 919, 0, 8) : 20));
+        const bool limited = elo >= 1320 && elo < 3190;
+        option("UCI_LimitStrength", limited ? "true" : "false");
+        if (limited) option("UCI_Elo", std::to_string(elo));
+        option("MultiPV", std::to_string(wanted));
+        engine.set_position(fen, {});
+        Search::LimitsType limits;
+        limits.depth = std::clamp(depth, 1, 32);
+        limits.movetime = std::max(0, maxMillis);
+        limits.startTime = Stockfish::now();
+        engine.go(limits);
+        {
+            std::lock_guard<std::mutex> guard(activeLock);
+            active = &engine;
+            if (ticket != generation.load()) engine.stop();
+        }
+        engine.wait_for_search_finished();
+        {
+            std::lock_guard<std::mutex> guard(activeLock);
+            active = nullptr;
+        }
+        if (ticket != generation.load()) return {};
+        // A time limit can cut off a multi-PV update partway through. Only
+        // return distinct, populated lines in engine order.
+        Lines unique;
+        for (int i = 0; i < result.count; ++i) {
+            auto& line = result.lines[i];
+            if (!line.move[0]) continue;
+            bool duplicate = false;
+            for (int j = 0; j < unique.count; ++j)
+                duplicate |= !std::strcmp(line.move, unique.lines[j].move);
+            if (!duplicate) unique.lines[unique.count++] = line;
+        }
+        return unique;
+    }
+};
+} // namespace
+
+bool validPosition(const char *fen) {
+    Position pos;
+    StateInfo state;
+    return load(pos, state, fen);
+}
+
+int legalMoves(const char *fen, char *out, int maxMoves) {
+    Position pos;
+    StateInfo state;
+    if (!out || maxMoves <= 0 || !load(pos, state, fen)) return 0;
+    int n = 0;
+    for (auto move : MoveList<LEGAL>(pos)) {
+        if (n == maxMoves) break;
+        std::string uci = UCIEngine::move(move, false);
+        std::memcpy(out + n++ * 6, uci.c_str(), uci.size() + 1);
+    }
+    return n;
+}
+
+bool inspectMove(const char *fen, const char *uci, autoplay::Decision& d, std::string& after) {
+    Position pos;
+    StateInfo state, next;
+    if (!uci || !autoplay::validMove(uci) || !load(pos, state, fen)) return false;
+    const MoveList<LEGAL> moves(pos);
+    for (auto move : moves) {
+        if (UCIEngine::move(move, false) != uci) continue;
+        d.legal = int(moves.size());
+        d.inCheck = bool(pos.checkers());
+        d.givesCheck = pos.gives_check(move);
+        d.pieces = pos.count<ALL_PIECES>();
+        d.moveNumber = pos.game_ply() / 2 + 1;
+        d.capture = pos.capture(move);
+        d.castle = move.type_of() == CASTLING;
+        d.promotion = move.type_of() == PROMOTION;
+        pos.do_move(move, next);
+        after = pos.fen();
+        d.mateInOne = d.givesCheck && !MoveList<LEGAL>(pos).size();
+        return true;
+    }
+    return false;
+}
+
+std::string nextPosition(const char *previous, const char *placement) {
+    if (!placement) return {};
+    Position pos;
+    StateInfo state, next;
+    if (!load(pos, state, previous)) return {};
+    for (auto move : MoveList<LEGAL>(pos)) {
+        pos.do_move(move, next);
+        auto fen = pos.fen();
+        if (fen.compare(0, fen.find(' '), placement) == 0) return fen;
+        pos.undo_move(move);
+    }
+    return {};
+}
+
+Ticket currentTicket() { return generation.load(); }
+
+Ticket interrupt() {
+    std::lock_guard<std::mutex> guard(activeLock);
+    auto next = ++generation;
+    if (active) active->stop();
+    return next;
+}
+
+Lines search(Ticket ticket, const std::string& fen, int depth, int elo, int multipv, int maxMillis) {
+    if (ticket != currentTicket() || !validPosition(fen.c_str())) return {};
+    // NNUE loading only happens on the search queue. UI validation only needs
+    // the small bitboard tables, even when the primary engine is Maia.
+    static auto worker = std::make_unique<Searcher>();
+    return worker->run(ticket, fen, depth, elo, multipv, maxMillis);
+}
+} // namespace chess
