@@ -1,0 +1,28 @@
+name: Auto Play simulator checks
+on:
+  push:
+    branches: [feature/autoplay-controls]
+    paths: ['AutoPlay/**', 'AutoPlaySequence.h', 'tests/ios/**', '.github/workflows/autoplay-simulator.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  simulate:
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Run UIKit board, clock, and controls tests
+        run: tests/ios/run.sh
+      - name: Save rendered settings at three iPhone widths
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: AutoPlay-settings
+          path: ${{ runner.temp }}/autoplay-ui
+          if-no-files-found: warn
+          retention-days: 7

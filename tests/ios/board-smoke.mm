@@ -1,0 +1,353 @@
+#import <UIKit/UIKit.h>
+#import "AutoPlay/Panel.h"
+#import "AutoPlay/PlayerClock.h"
+#include "AutoPlay/Position.h"
+#include "StockfishBridge.h"
+
+using namespace autoplay;
+
+static NSString *const start = @"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+static NSString *const e4 = @"rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1";
+static NSString *const e5 = @"rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq e6 0 2";
+static NSString *const promotion = @"4k3/6P1/8/8/8/8/8/4K3 w - - 0 32";
+static NSString *const promoted = @"4k1N1/8/8/8/8/8/8/4K3 b - - 0 32";
+
+static NSString *document(NSString *file) {
+    return [[NSHomeDirectory() stringByAppendingPathComponent:@"Documents"] stringByAppendingPathComponent:file];
+}
+static void check(bool passed, const char *expression, int line) {
+    if (passed) return;
+    NSString *error = [NSString stringWithFormat:@"FAIL at %d: %s", line, expression];
+    [error writeToFile:document(@"result") atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    NSLog(@"%@",error);
+    std::abort();
+}
+#define CHECK(expr) check(bool(expr), #expr, __LINE__)
+
+static void later(int ms, dispatch_block_t block) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, ms * NSEC_PER_MSEC), dispatch_get_main_queue(), block);
+}
+
+// The production controller and touch classes are linked unchanged. The fixture
+// supplies deterministic engine output. Real Stockfish is tested by engine.cpp.
+bool chess::inspectMove(const char *fen, const char *move, Decision& d, std::string& after) {
+    Board board;
+    if (!readBoard(fen, board)) return false;
+    d.legal = board.moveNumber == 9 ? 1 : 20;
+    d.moveNumber = board.moveNumber;
+    d.pieces = board.pieces;
+    if (std::string(move) == "e2e4" && !board.turn) after = e4.UTF8String;
+    else if (std::string(move) == "e7e5" && board.turn) after = e5.UTF8String;
+    else if (std::string(move) == "g7g8n" && !board.turn) {
+        after = promoted.UTF8String;
+        d.promotion = true;
+    } else return false;
+    return true;
+}
+
+enum Scenario {
+    Normal, Stuck, DirectDrag, TapOnly, Delayed, NoEvidence, PlayOnce, Skip, Hold,
+    Pause, Menu, BlackOpening, WhiteOpening, ClockDrop, ClockZero, WrongTurn,
+    Forced, NotForced, Covered, Replaced, Rotate, CancelTouch, Promote, UnclearPromotion,
+    Illegal, Total
+};
+
+@interface TestBoard : UIView
+@property(nonatomic, strong) CHAutoPlayer *player;
+@property(nonatomic, strong) NSMutableArray<UITouch *> *contacts;
+@property(nonatomic, strong) UIView *highlight;
+@property(nonatomic, strong) NSString *position;
+@property(nonatomic) NSInteger releases;
+@property(nonatomic) NSInteger moves;
+@property(nonatomic) NSInteger cancelled;
+@property(nonatomic) NSInteger playerColor;
+@property(nonatomic) BOOL flipped;
+@property(nonatomic) Scenario test;
+@property(nonatomic) CGPoint previous;
+@end
+
+@implementation TestBoard
+- (void)observe:(NSString *)fen {
+    [_player observe:fen board:self player:_playerColor flipped:_flipped fresh:YES];
+}
+- (void)choose:(UIButton *)button {
+    CHECK([button.accessibilityLabel isEqual:@"Promote to Knight"]);
+    [self observe:promoted];
+}
+- (void)showPromotion {
+    for (int i = 0; i < 2; ++i) {
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+        b.frame = CGRectMake(235, 4 + 50 * i, 80, 40);
+        b.accessibilityLabel = i ? @"Promote to Knight" : @"Promote to Queen";
+        [b addTarget:self action:@selector(choose:) forControlEvents:UIControlEventTouchUpInside];
+        [self addSubview:b];
+    }
+}
+- (CGPoint)expected:(BOOL)destination {
+    if (_test == Promote || _test == UnclearPromotion) return CGPointMake(260, destination ? 20 : 60);
+    return CGPointMake(_flipped ? 140 : 180, destination ? 180 : 260);
+}
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    UITouch *touch = touches.anyObject;
+    CHECK(touch.phase == UITouchPhaseBegan && touch.view == self);
+    CHECK([[event touchesForWindow:self.window] containsObject:touch]);
+    CHECK([[event touchesForView:self] containsObject:touch]);
+    CHECK(![_contacts containsObject:touch]);
+    _previous = [touch locationInView:self];
+    CHECK(CGPointEqualToPoint([self expected:_contacts.count == 1], _previous));
+    [_contacts addObject:touch];
+    // Selection redraws the square before the tap ends.
+    _highlight = [[UIView alloc] initWithFrame:CGRectMake(_previous.x - 8, _previous.y - 8, 16, 16)];
+    [self addSubview:_highlight];
+    if (_test == CancelTouch) later(1, ^{ [self.player manualTouch:self]; });
+}
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    UITouch *touch = touches.anyObject;
+    CHECK(touch == _contacts.lastObject && touch.phase == UITouchPhaseMoved);
+    CHECK(CGPointEqualToPoint(_previous, [touch previousLocationInView:self]));
+    _previous = [touch locationInView:self];
+    ++_moves;
+}
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    CHECK(touches.anyObject.phase == UITouchPhaseCancelled);
+    ++_cancelled;
+}
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    UITouch *touch = touches.anyObject;
+    CHECK(touch.phase == UITouchPhaseEnded && touch == _contacts.lastObject);
+    [_highlight removeFromSuperview];
+    ++_releases;
+    if (_releases == 1 && !_moves) {
+        if (_test == Pause) [_player resignActive];
+        if (_test == Rotate) { self.flipped = !self.flipped; [self observe:self.position]; }
+        return;
+    }
+    CHECK(CGPointEqualToPoint([touch locationInView:self], [self expected:YES]));
+    if (_test == NoEvidence || _test == UnclearPromotion) return;
+    if (_test == Promote) { [self showPromotion]; return; }
+    if ((_test == Stuck || _test == TapOnly || _test == Delayed) && !_moves) {
+        later(220, ^{ [self observe:self.position]; });
+        if (_test == Delayed) later(550, ^{ [self observe:e4]; });
+        return;
+    }
+    [self observe:_playerColor ? e5 : e4];
+}
+@end
+
+static UIControl *control(UIView *root, NSString *name) {
+    if ([root isKindOfClass:UIControl.class] && [root.accessibilityLabel isEqual:name])
+        return (UIControl *)root;
+    for (UIView *child in root.subviews) {
+        UIControl *found = control(child, name);
+        if (found) return found;
+    }
+    return nil;
+}
+
+static void checkLabels(UIView *v, CGFloat width) {
+    if (v.hidden) return;
+    if ([v isKindOfClass:UILabel.class] && ![v.superview isKindOfClass:UIButton.class]) {
+        UILabel *text = (UILabel *)v;
+        CGSize required = [text sizeThatFits:CGSizeMake(v.bounds.size.width, CGFLOAT_MAX)];
+        CHECK(required.height <= v.bounds.size.height + 2);
+        CHECK(v.bounds.size.width < width + 1);
+    }
+    for (UIView *child in v.subviews) checkLabels(child, width);
+}
+
+@interface TestDelegate : UIResponder <UIApplicationDelegate>
+@property(nonatomic, strong) UIWindow *window;
+@property(nonatomic, strong) UILabel *top;
+@property(nonatomic, strong) UILabel *bottom;
+@end
+
+@implementation TestDelegate
+- (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
+    self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    self.window.rootViewController = [UIViewController new];
+    [self.window makeKeyAndVisible];
+    self.top = [[UILabel alloc] initWithFrame:CGRectMake(230, 72, 90, 28)];
+    self.bottom = [[UILabel alloc] initWithFrame:CGRectMake(230, 440, 90, 28)];
+    for (UILabel *clock in @[self.top, self.bottom]) [self.window.rootViewController.view addSubview:clock];
+    return YES;
+}
+- (void)applicationDidBecomeActive:(UIApplication *)app {
+    static BOOL started;
+    if (started) return;
+    started = YES;
+    [self run:Normal];
+}
+- (void)controls:(TestBoard *)board {
+    CHPlayerClock *reader = [CHPlayerClock new];
+    CHECK([reader readBoard:board player:0 flipped:NO side:ClockSide::Auto] == 600);
+    CHECK([reader readBoard:board player:1 flipped:NO side:ClockSide::Auto] == 930);
+    self.bottom.text = @"٠:٠٧٫٢";
+    CHECK(fabs([reader readBoard:board player:1 flipped:YES side:ClockSide::Auto] - 7.2) < 0.0001);
+    self.bottom.hidden = YES;
+    CHECK([reader readBoard:board player:1 flipped:YES side:ClockSide::Auto] == NoClock);
+    self.bottom.hidden = NO;
+    self.bottom.text = @"10:00";
+    CHECK([reader readBoard:board player:0 flipped:YES side:ClockSide::Below] == 600);
+    CHECK([reader readBoard:board player:0 flipped:NO side:ClockSide::Off] == NoClock);
+
+    CHAutoPlayer *player = board.player;
+    [player menuOpened];
+    auto panel = [[CHAutoPlayPanel alloc] initWithPlayer:player dismiss:^{}];
+    UISwitch *opening = (UISwitch *)control(panel, @"Play my opening");
+    CHECK(opening);
+    opening.on = YES;
+    [opening sendActionsForControlEvents:UIControlEventValueChanged];
+    CHECK(player.options.openingMoves == 5);
+    UISegmentedControl *mode = (UISegmentedControl *)control(panel, @"Timing");
+    CHECK(mode);
+    mode.selectedSegmentIndex = 0;
+    [mode sendActionsForControlEvents:UIControlEventValueChanged];
+    UISlider *delay = (UISlider *)control(panel, @"Typical think time");
+    CHECK(delay);
+    delay.value = 1;
+    [delay sendActionsForControlEvents:UIControlEventValueChanged];
+    CHECK(player.options.typicalTime == 120);
+    delay.value = sliderFromSeconds(7);
+    [delay sendActionsForControlEvents:UIControlEventValueChanged];
+    CHECK(player.options.typicalTime == 7);
+    auto restored = [CHAutoOptions new];
+    [restored load:NSUserDefaults.standardUserDefaults];
+    CHECK(restored.openingMoves == 5 && restored.typicalTime == 7 && restored.pace == Pace::Natural);
+
+    for (int width : {320, 390, 430}) {
+        auto card = [[UIView alloc] initWithFrame:CGRectMake(0,0,width-40,100)];
+        card.backgroundColor = [UIColor colorWithWhite:0.15 alpha:1];
+        card.layer.cornerRadius = 14;
+        [self.window.rootViewController.view addSubview:card];
+        [card addSubview:panel];
+        CGFloat w = width - 68;
+        CGSize size = [panel systemLayoutSizeFittingSize:CGSizeMake(w, 0)
+            withHorizontalFittingPriority:UILayoutPriorityRequired verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
+        CHECK(size.height > 100 && size.height < 1300 && size.width == w);
+        card.frame = CGRectMake(0, 0, width-40, ceil(size.height) + 24);
+        panel.frame = CGRectMake(14,12,w,ceil(size.height));
+        [card layoutIfNeeded];
+        checkLabels(panel, width);
+        auto format = [UIGraphicsImageRendererFormat preferredFormat];
+        format.scale = 2;
+        auto renderer = [[UIGraphicsImageRenderer alloc] initWithSize:card.bounds.size format:format];
+        NSData *png = [renderer PNGDataWithActions:^(UIGraphicsImageRendererContext *context) {
+            [card.layer renderInContext:context.CGContext];
+        }];
+        [png writeToFile:document([NSString stringWithFormat:@"controls-%d.png", width]) atomically:YES];
+        [panel removeFromSuperview];
+        [card removeFromSuperview];
+    }
+    player.options.pace = Pace::Fixed;
+    player.options.openingMoves = 0;
+    player.options.fixedDelay = 0;
+    [player menuClosed];
+}
+- (void)run:(Scenario)test {
+    if (test == Total) {
+        [@"PASS" writeToFile:document(@"result") atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        return;
+    }
+    CHAutoPlayer *player = [CHAutoPlayer new];
+    CHAutoOptions *o = player.options;
+    o.enabled = test != PlayOnce;
+    o.clockSide = ClockSide::Auto;
+    o.pace = Pace::Fixed;
+    o.fixedDelay = (test == ClockDrop || test == ClockZero) ? 120 : (test == Hold || test == Replaced) ? .35 : 0;
+    o.forcedOnly = test == Forced || test == NotForced;
+    o.openingMoves = test == WhiteOpening || test == BlackOpening ? 5 : 0;
+    o.alternateEnabled = o.jitterEnabled = NO;
+    o.input = test == DirectDrag ? Input::Drag : test == TapOnly ? Input::Tap : Input::Automatic;
+    self.top.text = @"15:30";
+    self.bottom.text = test == ClockZero ? @"0:00" : @"10:00";
+    auto board = [[TestBoard alloc] initWithFrame:CGRectMake(12, 110, 320, 320)];
+    board.contacts = [NSMutableArray array];
+    board.test = test;
+    board.player = player;
+    board.playerColor = board.flipped = test == Stuck || test == BlackOpening;
+    [self.window.rootViewController.view addSubview:board];
+    __weak TestBoard *weakBoard = board;
+    player.validBoard = ^BOOL(UIView *candidate, NSInteger color, BOOL flipped, NSString *fen) {
+        return candidate == weakBoard && weakBoard.flipped == flipped && color == weakBoard.playerColor && fen.length > 10;
+    };
+    player.trace = ^(NSString *text) { NSLog(@"%d game %@", test, text); };
+    NSString *position = board.playerColor || test == WrongTurn ? e4 : start;
+    if (test == Promote || test == UnclearPromotion) position = promotion;
+    if (test == Forced) position = [start stringByReplacingOccurrencesOfString:@"0 1" withString:@"0 9"];
+    board.position = position;
+    [board observe:position];
+    if (test == Normal) [self controls:board];
+    if (test == Menu || test == Skip || test == PlayOnce) [player menuOpened];
+
+    NSString *candidate = board.playerColor ? @"e7e5" : @"e2e4";
+    if (test == Promote || test == UnclearPromotion) candidate = @"g7g8n";
+    if (test == Illegal) candidate = @"e2e6";
+    [player offer:candidate alternative:nil fen:position board:board ambiguity:.5 changes:0];
+
+    if (test == Hold) [player manualTouch:board];
+    if (test == Skip) { [player toggleSkip]; [player menuClosed]; }
+    if (test == PlayOnce) { CHECK(player.canPlayOnce); [player requestOnce]; [player menuClosed]; }
+    if (test == ClockDrop) {
+        later(130, ^{
+            CHECK(!board.contacts.count);
+            self.bottom.text = @"0:03.5";
+        });
+    }
+    UIView *cover = nil;
+    if (test == Replaced) [board removeFromSuperview];
+    if (test == Covered) {
+        cover = [[UIView alloc] initWithFrame:board.frame];
+        [self.window.rootViewController.view addSubview:cover];
+    }
+    if (test == BlackOpening || test == WhiteOpening) {
+        CHECK(!board.contacts.count && player.completed == 0);
+        board.position = [position stringByReplacingOccurrencesOfString:@"0 1" withString:@"0 6"];
+        [board observe:board.position];
+        CHECK(player.completed == 5 && !player.inOpening);
+        [player offer:candidate alternative:nil fen:board.position board:board ambiguity:.5 changes:0];
+    }
+    int delay = 800;
+    if (test == Delayed || test == Stuck || test == TapOnly || test == NoEvidence) delay = 2200;
+    if (test == ClockDrop) delay = 1400;
+    later(delay, ^{
+        switch (test) {
+            case Stuck:
+                CHECK(board.releases == 3 && board.moves == 8 && player.lastMove.length);
+                break;
+            case DirectDrag:
+                CHECK(board.releases == 1 && board.moves == 8 && player.lastMove.length);
+                break;
+            case TapOnly: case NoEvidence: case UnclearPromotion:
+                CHECK(board.releases == 2 && !board.moves && player.skipped && !player.lastMove);
+                break;
+            case Pause: case Rotate:
+                CHECK(board.releases == 1 && player.skipped);
+                break;
+            case CancelTouch:
+                CHECK(board.contacts.count == 1 && !board.releases && board.cancelled == 1);
+                break;
+            case Skip: case Hold: case ClockZero: case Illegal: case Covered:
+                CHECK(!board.contacts.count && player.skipped);
+                break;
+            case Menu: case NotForced: case Replaced: case WrongTurn:
+                CHECK(!board.contacts.count);
+                break;
+            default:
+                CHECK(board.releases == 2 && !board.moves && player.lastMove.length);
+                if (test == PlayOnce) CHECK(!o.enabled);
+                break;
+        }
+        NSLog(@"Scenario %d PASS", test);
+        [player reset];
+        [board removeFromSuperview];
+        [cover removeFromSuperview];
+        [self run:Scenario(int(test)+1)];
+    });
+}
+@end
+
+int main(int argc, char **argv) {
+    @autoreleasepool {
+        return UIApplicationMain(argc, argv, nil, NSStringFromClass(TestDelegate.class));
+    }
+}
