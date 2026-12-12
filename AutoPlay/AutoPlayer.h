@@ -31,6 +31,7 @@
 @property(nonatomic, copy) void (^trace)(NSString *);
 @property(nonatomic, copy) void (^notice)(NSString *);
 @property(nonatomic, copy) void (^countdown)(double fraction, NSInteger seconds);
+@property(nonatomic, copy) void (^refreshPosition)(void);
 @property(nonatomic, copy) void (^awaitingBoard)(void);
 
 @property(nonatomic, readonly) NSString *status;
@@ -39,6 +40,7 @@
 @property(nonatomic, readonly) BOOL canPlayOnce;
 @property(nonatomic, readonly) BOOL canSkip;
 @property(nonatomic, readonly) BOOL canTakeOver;
+@property(nonatomic, readonly) BOOL prefersDrag;
 @property(nonatomic, readonly) BOOL skipped;
 @property(nonatomic, readonly) BOOL inOpening;
 @property(nonatomic, readonly) NSInteger completed;

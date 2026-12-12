@@ -46,6 +46,7 @@ NSString *displayClock(double value) {
     Difficulty _level;
     NSUInteger _generation;
     NSString *_planned;
+    std::string _expectedFen;
     Board _expected;
     CHBoardInput *_input;
     NSString *_stopReason;
@@ -75,8 +76,10 @@ NSString *displayClock(double value) {
     if (_options.clockSide == ClockSide::Off) return @"Clock adjustment off";
     if (!_board.window) return @"No board in view";
     double value = [self clockValue];
-    if (value < 0) return @"Clock unavailable · using your pace";
-    return [NSString stringWithFormat:@"Your clock  %@  ·  %@", displayClock(value), _reader.below ? @"Below" : @"Above"];
+    if (value < 0) return _lastSource == _options.clockSide && _clock.sample >= 0
+        ? @"Clock hidden · using the last reading" : @"Clock unavailable · using your pace";
+    NSString *limit = value == 0 ? @"  ·  Expired" : value <= _options.hurrySeconds ? @"  ·  No delay" : @"";
+    return [NSString stringWithFormat:@"Your clock  %@  ·  %@%@", displayClock(value), _reader.below ? @"Below" : @"Above", limit];
 }
 
 - (double)remaining {
@@ -113,7 +116,13 @@ NSString *displayClock(double value) {
     if (_noMove) return @"No move available";
     if (!_primary.length) return @"Waiting for a suggestion";
     if (!_options.enabled) return @"Play one move without turning Auto Play on";
-    if (_options.forcedOnly && _decision.legal > 1) return @"Several legal moves · your choice";
+    if (_options.forcedOnly) {
+        if (!_decision.legal) {
+            std::string unused;
+            chess::inspectMove(_fen.UTF8String, _primary.UTF8String, _decision, unused);
+        }
+        if (_decision.legal > 1) return @"Several legal moves · your choice";
+    }
     return _menu ? @"Ready when you close settings" : @"Your turn";
 }
 
@@ -121,6 +130,7 @@ NSString *displayClock(double value) {
     ++_generation;
     _waiting = NO;
     _once = NO;
+    _sent = NO;
     CHBoardInput *active = _input;
     _input = nil;
     [active cancel];
@@ -131,9 +141,9 @@ NSString *displayClock(double value) {
     [self stopInput];
     _primary = _alternative = _planned = nil;
     _noMove = NO;
-    _sent = NO;
     _decision = {};
     _expected = {};
+    _expectedFen.clear();
 }
 
 - (void)reset {
@@ -143,14 +153,26 @@ NSString *displayClock(double value) {
     _game = {};
     _clock = {};
     _early = NO;
+    _prefersDrag = NO;
     _fen = _stopReason = _lastMove = nil;
+}
+
+- (BOOL)confirmsMove:(const Board&)b fen:(NSString *)fen {
+    if (!_sent || !_planned) return NO;
+    if (_expected.sameTurn(b)) return YES;
+    // A bot can reply before the next board poll. Verify the extra ply from
+    // the expected position instead of assuming any changed board is success.
+    if (b.turn != _game.player || _expectedFen.empty()) return NO;
+    std::string placement(fen.UTF8String);
+    placement.resize(placement.find(' '));
+    return !chess::nextPosition(_expectedFen.c_str(), placement.c_str()).empty();
 }
 
 - (void)observe:(NSString *)fen board:(UIView *)board player:(NSInteger)player
         flipped:(BOOL)flipped fresh:(BOOL)fresh {
     if (!board.window || player < 0 || player > 1 || !fen.length) { [self reset]; return; }
     Board b;
-    if (!readBoard(fen.UTF8String, b)) { [self invalidateSuggestion]; return; }
+    if (!readBoard(fen.UTF8String, b)) { [self invalidateSuggestion]; _fen = nil; return; }
     if (_board != board || player != _game.player) [self reset];
     const BOOL orientationChanged = _board && _flipped != flipped;
     _board = board;
@@ -158,10 +180,13 @@ NSString *displayClock(double value) {
     if (_game.observe(b, int(player))) {
         if (b.initial()) {
             _early = NO;
+            _prefersDrag = NO;
             _lastMove = nil;
-        } else if (_sent && _planned && _expected.sameTurn(b)) {
-            _lastMove = [NSString stringWithFormat:@"%@ · %.1fs · %@%@", _planned, now() - _turnStart,
-                         levelName(_level), _input.retried ? @" · Drag retry" : @""];
+        } else if ([self confirmsMove:b fen:fen]) {
+            if (_input.retried) _prefersDrag = YES;
+            _lastMove = [NSString stringWithFormat:@"%@ · %.1f s · %@%@%@", _planned, now() - _turnStart,
+                         levelName(_level), _deadline.limited ? @" · Clock limited" : @"",
+                         _input.retried ? @" · Drag retry" : @""];
             if (_trace) _trace([@"confirmed " stringByAppendingString:_lastMove]);
         }
         [self invalidateSuggestion];
@@ -170,6 +195,11 @@ NSString *displayClock(double value) {
         _turnStart = now();
     } else if (orientationChanged) {
         [self hold:@"Board rotated · your turn"];
+    } else if (![_fen isEqualToString:fen]) {
+        // A FEN correction can change en passant, castling rights or the
+        // opening count while all pieces stay put. Preserve a manual skip.
+        if (_input) [self hold:@"Position updated · your turn"];
+        [self invalidateSuggestion];
     } else if (fresh && _input) {
         [_input observeUnchanged];
     }
@@ -237,10 +267,7 @@ NSString *displayClock(double value) {
 
 - (void)manualTouch:(UIView *)view {
     if (!(_options.enabled || _once || _input) || !_game.ourTurn() || (_game.skipped && !_once) || !_board) return;
-    if ([view isDescendantOfView:_board]) {
-        _sent = NO;
-        [self hold:@"You took over this turn"];
-    }
+    if ([view isDescendantOfView:_board]) [self hold:@"You took over this turn"];
 }
 
 - (void)resignActive {
@@ -270,6 +297,7 @@ NSString *displayClock(double value) {
     if (!_once && _options.forcedOnly && d.legal != 1) return;
     _level = difficulty(d);
     _planned = chosen;
+    _expectedFen = std::move(after);
     _stopReason = nil;
     Timing t{_options.pace, _options.pace == Pace::Natural ? _options.typicalTime : _options.fixedDelay,
              _options.jitterEnabled ? _options.jitter : 0};
@@ -301,18 +329,28 @@ NSString *displayClock(double value) {
 }
 
 - (void)beginInput {
+    NSUInteger generation = _generation;
+    if (_refreshPosition) _refreshPosition();
+    if (!_waiting || generation != _generation) return;
+    if (_menu || ![self eligible]) { [self stopInput]; return; }
+    double remaining = [self remaining];
+    if (remaining == 0) { [self hold:@"Clock expired"]; return; }
     _waiting = NO;
     if (_countdown) _countdown(-1, 0);
-    CHBoardInput *input = [[CHBoardInput alloc] initWithBoard:_board move:_planned flipped:_flipped input:_options.input];
+    Input mode = _options.input;
+    if (mode == Input::Automatic && _prefersDrag) mode = Input::Drag;
+    CHBoardInput *input = [[CHBoardInput alloc] initWithBoard:_board move:_planned flipped:_flipped input:mode];
     if (!input) { [self hold:@"Board unavailable"]; return; }
-    input.timing = gestureTiming([self remaining]);
+    input.timing = gestureTiming(remaining);
     __weak CHAutoPlayer *weakSelf = self;
-    NSUInteger generation = _generation;
     input.canContinue = ^BOOL{
         CHAutoPlayer *owner = weakSelf;
-        return owner && generation == owner->_generation && !owner->_menu &&
-               (owner.options.enabled || owner->_once) && [owner eligible];
+        if (!owner || generation != owner->_generation || owner->_menu ||
+            !(owner.options.enabled || owner->_once) || ![owner eligible]) return NO;
+        if ([owner remaining] == 0) { [owner hold:@"Clock expired"]; return NO; }
+        return YES;
     };
+    input.refreshPosition = _refreshPosition;
     input.awaitingBoard = _awaitingBoard;
     input.finished = ^(CHGestureResult result) {
         CHAutoPlayer *owner = weakSelf;
@@ -322,7 +360,10 @@ NSString *displayClock(double value) {
             case CHGestureStopped: reason = @"Board changed · move stopped"; break;
             case CHGestureCovered: reason = @"Board covered"; break;
             case CHGestureFailed: reason = @"Touch interrupted"; break;
-            case CHGestureUnconfirmed: reason = @"Move unconfirmed"; break;
+            case CHGestureUnconfirmed:
+                if (owner.options.input == Input::Automatic) owner->_prefersDrag = NO;
+                reason = @"Move unconfirmed";
+                break;
             case CHGesturePromotion: {
                 NSString *piece = @{@"q":@"queen", @"r":@"rook", @"b":@"bishop", @"n":@"knight"}
                     [[owner->_planned substringFromIndex:4]];

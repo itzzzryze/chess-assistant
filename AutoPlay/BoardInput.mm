@@ -165,6 +165,10 @@ using AutoStep = AutoPlaySequence::Step;
 - (void)performStep {
     if (![self ready]) { [self stop:CHGestureStopped]; return; }
     if (_sequence.step == AutoStep::Verify) {
+        // Ask for one last reading before a retry. The callback may confirm a
+        // delayed move, rotate the board or invalidate this entire sequence.
+        if (_refreshPosition) _refreshPosition();
+        if (![self ready]) { [self stop:CHGestureStopped]; return; }
         _sequence.verificationExpired();
         if (_sequence.step == AutoStep::Stop) { [self stop:CHGestureUnconfirmed]; return; }
         _retried = YES;

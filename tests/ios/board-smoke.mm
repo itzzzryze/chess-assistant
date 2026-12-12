@@ -46,11 +46,18 @@ bool chess::inspectMove(const char *fen, const char *move, Decision& d, std::str
     return true;
 }
 
+std::string chess::nextPosition(const char *previous, const char *placement, bool) {
+    if (std::string(previous) == e4.UTF8String &&
+        std::string(e5.UTF8String).find(std::string(placement) + " ") == 0) return e5.UTF8String;
+    return {};
+}
+
 enum Scenario {
     Normal, Stuck, DirectDrag, TapOnly, Delayed, NoEvidence, PlayOnce, Skip, Hold,
     Pause, Menu, BlackOpening, WhiteOpening, ClockDrop, ClockZero, WrongTurn,
     Forced, NotForced, Covered, Replaced, Rotate, CancelTouch, Promote, UnclearPromotion,
-    Illegal, CoveredAfterSelection, Total
+    Illegal, CoveredAfterSelection, ClockDuringTouch, Preflight, CorrectedFEN, CorrectedDuringTouch,
+    ConfirmBeforeRetry, FastReply, Resume, EarlyHandoff, Total
 };
 
 @interface TestBoard : UIView
@@ -121,12 +128,14 @@ enum Scenario {
     if (_releases == 1 && !_moves) {
         if (_test == Pause) [_player resignActive];
         if (_test == Rotate) { self.flipped = !self.flipped; [self observe:self.position]; }
+        if (_test == CorrectedDuringTouch) [self observe:[self.position stringByReplacingOccurrencesOfString:@"KQkq" withString:@"-"]];
         return;
     }
     CHECK(CGPointEqualToPoint([touch locationInView:self], [self expected:YES]));
     if (_test == NoEvidence || _test == UnclearPromotion) return;
     if (_test == Promote) { [self showPromotion]; return; }
-    if ((_test == Stuck || _test == TapOnly || _test == Delayed) && !_moves) {
+    if (_test == FastReply) { [self observe:e5]; return; }
+    if ((_test == Stuck || _test == TapOnly || _test == Delayed || _test == ConfirmBeforeRetry) && !_moves) {
         later(220, ^{ [self observe:self.position]; });
         if (_test == Delayed) later(550, ^{ [self observe:e4]; });
         return;
@@ -295,9 +304,10 @@ static void checkLabels(UIView *v, CGFloat width) {
     o.enabled = test != PlayOnce;
     o.clockSide = ClockSide::Auto;
     o.pace = Pace::Fixed;
-    o.fixedDelay = (test == ClockDrop || test == ClockZero) ? 120 : (test == Hold || test == Replaced) ? .35 : 0;
+    o.fixedDelay = (test == ClockDrop || test == ClockZero) ? 120 :
+        (test == Hold || test == Replaced || test == CorrectedFEN) ? .35 : 0;
     o.forcedOnly = test == Forced || test == NotForced;
-    o.openingMoves = test == WhiteOpening || test == BlackOpening ? 5 : 0;
+    o.openingMoves = test == WhiteOpening || test == BlackOpening || test == EarlyHandoff ? 5 : 0;
     o.alternateEnabled = o.jitterEnabled = NO;
     o.input = test == DirectDrag ? Input::Drag : test == TapOnly ? Input::Tap : Input::Automatic;
     self.top.text = @"15:30";
@@ -313,13 +323,16 @@ static void checkLabels(UIView *v, CGFloat width) {
         return candidate == weakBoard && weakBoard.flipped == flipped && color == weakBoard.playerColor && fen.length > 10;
     };
     player.trace = ^(NSString *text) { NSLog(@"%d game %@", test, text); };
+    player.refreshPosition = ^{
+        if (test == Preflight || (test == ConfirmBeforeRetry && weakBoard.releases == 2)) [weakBoard observe:e4];
+    };
     NSString *position = board.playerColor || test == WrongTurn ? e4 : start;
     if (test == Promote || test == UnclearPromotion) position = promotion;
     if (test == Forced) position = [start stringByReplacingOccurrencesOfString:@"0 1" withString:@"0 9"];
     board.position = position;
     [board observe:position];
     if (test == Normal) [self controls:board];
-    if (test == Menu || test == Skip || test == PlayOnce) [player menuOpened];
+    if (test == Menu || test == Skip || test == PlayOnce || test == Resume) [player menuOpened];
 
     NSString *candidate = board.playerColor ? @"e7e5" : @"e2e4";
     if (test == Promote || test == UnclearPromotion) candidate = @"g7g8n";
@@ -331,7 +344,24 @@ static void checkLabels(UIView *v, CGFloat width) {
 
     if (test == Hold) [player manualTouch:board];
     if (test == Skip) { [player toggleSkip]; [player menuClosed]; }
+    if (test == Resume) {
+        [player toggleSkip];
+        CHECK(player.skipped);
+        [player toggleSkip];
+        CHECK(!player.skipped && !board.contacts.count);
+        [player menuClosed];
+    }
     if (test == PlayOnce) { CHECK(player.canPlayOnce); [player requestOnce]; [player menuClosed]; }
+    if (test == EarlyHandoff) {
+        CHECK(player.inOpening && player.canTakeOver && !board.contacts.count);
+        [player takeOver];
+        CHECK(!player.inOpening && o.openingMoves == 5);
+    }
+    if (test == CorrectedFEN) {
+        [board observe:[position stringByReplacingOccurrencesOfString:@"KQkq" withString:@"-"]];
+        [player offer:candidate alternative:nil fen:position board:board ambiguity:.5 changes:0];
+    }
+    if (test == ClockDuringTouch) later(100, ^{ self.bottom.text = @"0:00"; });
     if (test == ClockDrop) {
         later(130, ^{
             CHECK(!board.contacts.count);
@@ -350,12 +380,26 @@ static void checkLabels(UIView *v, CGFloat width) {
         [player offer:candidate alternative:nil fen:board.position board:board ambiguity:.5 changes:0];
     }
     int delay = 800;
-    if (test == Delayed || test == Stuck || test == TapOnly || test == NoEvidence) delay = 2200;
+    if (test == Delayed || test == ConfirmBeforeRetry || test == TapOnly || test == NoEvidence) delay = 2200;
     if (test == ClockDrop) delay = 1400;
+    if (test == Stuck) {
+        delay = 3200;
+        later(2300, ^{
+            CHECK(board.releases == 3 && board.moves == 8 && player.lastMove.length);
+            CHECK(player.prefersDrag);
+            // Same game, next black turn. The first gesture should be a drag.
+            [board.contacts removeAllObjects];
+            board.position = [position stringByReplacingOccurrencesOfString:@"0 1" withString:@"0 2"];
+            [board observe:board.position];
+            [player offer:candidate alternative:nil fen:board.position board:board ambiguity:.5 changes:0];
+        });
+    }
     later(delay, ^{
         switch (test) {
             case Stuck:
-                CHECK(board.releases == 3 && board.moves == 8 && player.lastMove.length);
+                CHECK(board.releases == 4 && board.moves == 16 && board.contacts.count == 1 && player.lastMove.length);
+                [board observe:start];
+                CHECK(!player.prefersDrag);
                 break;
             case DirectDrag:
                 CHECK(board.releases == 1 && board.moves == 8 && player.lastMove.length);
@@ -363,7 +407,7 @@ static void checkLabels(UIView *v, CGFloat width) {
             case TapOnly: case NoEvidence: case UnclearPromotion:
                 CHECK(board.releases == 2 && !board.moves && player.skipped && !player.lastMove);
                 break;
-            case Pause: case Rotate: case CoveredAfterSelection:
+            case Pause: case Rotate: case CoveredAfterSelection: case CorrectedDuringTouch: case ClockDuringTouch:
                 CHECK(board.releases == 1 && player.skipped);
                 break;
             case CancelTouch:
@@ -372,7 +416,7 @@ static void checkLabels(UIView *v, CGFloat width) {
             case Skip: case Hold: case ClockZero: case Illegal: case Covered:
                 CHECK(!board.contacts.count && player.skipped);
                 break;
-            case Menu: case NotForced: case Replaced: case WrongTurn:
+            case Menu: case NotForced: case Replaced: case WrongTurn: case Preflight: case CorrectedFEN:
                 CHECK(!board.contacts.count);
                 break;
             default:

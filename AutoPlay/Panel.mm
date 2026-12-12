@@ -219,7 +219,8 @@ NSString *secondsText(double seconds) {
         [self segments:@[@"Auto", @"Tap", @"Drag"] selected:int(_o.input)
                   label:@"Move gesture" action:@selector(gesture:)];
         if (_o.input == Input::Automatic)
-            [self addArrangedSubview:label(@"If tapping leaves the piece in place, try one drag.", YES)];
+            [self addArrangedSubview:label(_player.prefersDrag ? @"Using drag for this game."
+                : @"Try one drag if tapping fails. Keep using it if the move lands.", YES)];
         [self addToggle:@"Forced moves only" on:_o.forcedOnly action:@selector(forced:)];
         [self addToggle:@"Countdown ring" on:_o.showCountdown action:@selector(countdown:)];
         if (!natural) {

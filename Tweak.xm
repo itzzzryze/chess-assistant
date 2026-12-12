@@ -35,6 +35,7 @@ static NSInteger gElo     = DEFAULT_ELO;
 static NSString *const CHMoveGraded = @"CHMoveGraded";
 static void toggleAssistant(void);
 static void refreshAutoPlay(void);
+static void enginePollTick(void);
 static NSUInteger gSearchGeneration;
 static BOOL      gEnabled = YES;
 static NSString *gLastFen = nil;
@@ -2055,6 +2056,7 @@ static void configureAutoPlay(void) {
     gAutoPlayer.trace = ^(NSString *text) { dbg([@"Auto Play " stringByAppendingString:text]); };
     gAutoPlayer.notice = ^(NSString *text) { showQualityToast(text, UIColor.systemOrangeColor); };
     gAutoPlayer.countdown = ^(double fraction, NSInteger seconds) { updateCountdown(fraction, seconds); };
+    gAutoPlayer.refreshPosition = ^{ enginePollTick(); };
     gAutoPlayer.awaitingBoard = ^{ gFreshSwiftFEN = false; gFreshSwiftTCN = false; };
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification
         object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
