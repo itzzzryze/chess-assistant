@@ -11,6 +11,8 @@ static NSString *const e4 = @"rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQ
 static NSString *const e5 = @"rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq e6 0 2";
 static NSString *const promotion = @"4k3/6P1/8/8/8/8/8/4K3 w - - 0 32";
 static NSString *const promoted = @"4k1N1/8/8/8/8/8/8/4K3 b - - 0 32";
+static NSString *const forced = @"k7/8/8/r7/r6K/r7/4P3/8 w - - 0 9";
+static NSString *const escaped = @"k7/8/8/r7/r3P2K/r7/8/8 b - - 0 9";
 
 static NSString *document(NSString *file) {
     return [[NSHomeDirectory() stringByAppendingPathComponent:@"Documents"] stringByAppendingPathComponent:file];
@@ -31,15 +33,18 @@ static void later(int ms, dispatch_block_t block) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, ms * NSEC_PER_MSEC), dispatch_get_main_queue(), block);
 }
 
-// The production controller and touch classes are linked unchanged. The fixture
-// supplies deterministic engine output. Real Stockfish is tested by engine.cpp.
+#if CH_ENGINE_TEST
+void RunEngineGame(UIView *container, UILabel *clock, void (^done)(NSString *));
+#else
+// Fast UI-only mode works without downloading the model or Stockfish.
 bool chess::inspectMove(const char *fen, const char *move, Decision& d, std::string& after) {
     Board board;
     if (!readBoard(fen, board)) return false;
     d.legal = board.moveNumber == 9 ? 1 : 20;
     d.moveNumber = board.moveNumber;
     d.pieces = board.pieces;
-    if (std::string(move) == "e2e4" && !board.turn) after = e4.UTF8String;
+    if (std::string(move) == "e2e4" && !board.turn)
+        after = board.moveNumber == 9 ? escaped.UTF8String : e4.UTF8String;
     else if (std::string(move) == "e7e5" && board.turn) after = e5.UTF8String;
     else if (std::string(move) == "g7g8n" && !board.turn) {
         after = promoted.UTF8String;
@@ -53,6 +58,7 @@ std::string chess::nextPosition(const char *previous, const char *placement, boo
         std::string(e5.UTF8String).find(std::string(placement) + " ") == 0) return e5.UTF8String;
     return {};
 }
+#endif
 
 enum Scenario {
     Normal, Stuck, DirectDrag, TapOnly, Delayed, NoEvidence, PlayOnce, Skip, Hold,
@@ -138,6 +144,7 @@ enum Scenario {
     if (_test == NoEvidence || _test == UnclearPromotion) return;
     if (_test == Promote) { [self showPromotion]; return; }
     if (_test == FastReply) { [self observe:e5]; return; }
+    if (_test == Forced) { [self observe:escaped]; return; }
     if ((_test == Stuck || _test == TapOnly || _test == Delayed || _test == ConfirmBeforeRetry) && !_moves) {
         later(220, ^{ [self observe:self.position]; });
         if (_test == Delayed) later(550, ^{ [self observe:e4]; });
@@ -338,12 +345,24 @@ static void checkLabels(UIView *v, CGFloat width) {
     player.options.fixedDelay = 0;
     [player menuClosed];
 }
+- (void)report:(NSString *)engineError {
+    NSString *status = [NSString stringWithFormat:@"%d scenarios passed", int(Total)];
+#if CH_ENGINE_TEST
+    status = [status stringByAppendingString:@"\nStockfish and Maia opening, clock and prediction checks passed"];
+#endif
+    if (failures.count) status = [failures componentsJoinedByString:@"\n"];
+    if (engineError) status = [NSString stringWithFormat:@"%@\nEngine test failed: %@", failures.count ? status : @"", engineError];
+    if (!failures.count && !engineError) status = [status stringByAppendingString:@"\nPASS"];
+    [status writeToFile:document(@"result") atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
 - (void)run:(Scenario)test {
     currentScenario = int(test);
     if (test == Total) {
-        NSString *result = failures.count ? [failures componentsJoinedByString:@"\n"] :
-            [NSString stringWithFormat:@"%d scenarios passed\nPASS", int(Total)];
-        [result writeToFile:document(@"result") atomically:YES encoding:NSUTF8StringEncoding error:nil];
+#if CH_ENGINE_TEST
+        RunEngineGame(self.window.rootViewController.view, self.bottom, ^(NSString *error) { [self report:error]; });
+#else
+        [self report:nil];
+#endif
         return;
     }
     NSUInteger previousFailures = failures.count;
@@ -379,7 +398,7 @@ static void checkLabels(UIView *v, CGFloat width) {
     };
     NSString *position = board.playerColor || test == WrongTurn ? e4 : start;
     if (test == Promote || test == UnclearPromotion) position = promotion;
-    if (test == Forced) position = [start stringByReplacingOccurrencesOfString:@"0 1" withString:@"0 9"];
+    if (test == Forced) position = forced;
     board.position = position;
     [board observe:position];
     if (test == Normal) [self controls:board];

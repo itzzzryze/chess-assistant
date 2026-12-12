@@ -2,7 +2,7 @@ name: Auto Play simulator checks
 on:
   push:
     branches: [feature/autoplay-controls]
-    paths: ['AutoPlay/**', 'AutoPlaySequence.h', 'tests/ios/**', '.github/workflows/autoplay-simulator.yml']
+    paths: ['AutoPlay/**', 'AutoPlaySequence.h', 'StockfishBridge.*', 'engine.*', 'maia.*', 'tests/ios/**', '.github/workflows/autoplay-simulator.yml']
   workflow_dispatch:
 
 permissions:
@@ -16,8 +16,19 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Run UIKit board, clock, and controls tests
-        run: tests/ios/run.sh
+      - name: Fetch the same Stockfish and Maia sources as the test IPA
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git clone --quiet --depth 1 --branch sf_18 https://github.com/official-stockfish/Stockfish.git sf
+          test "$(git -C sf rev-parse HEAD)" = cb3d4ee9b47d0c5aae855b12379378ea1439675c
+          make -C sf/src net
+          gh release download maia-model --repo epic0001/chess-assistant --pattern maia3_5m.mlpackage.zip --output model.zip
+          echo '2bcb6da75fad98af225bdb178c8aebe40da592394f52b48f2be63b03273a8053  model.zip' | shasum -a 256 -c
+          unzip -q model.zip -d "$RUNNER_TEMP/model"
+          echo "MAIA_PACKAGE=$RUNNER_TEMP/model/maia3_5m.mlpackage" >> "$GITHUB_ENV"
+      - name: Run UIKit board, clock, controller and engine tests
+        run: tests/ios/run.sh --engines
       - name: Save rendered settings at three iPhone widths
         if: always()
         uses: actions/upload-artifact@v6

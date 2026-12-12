@@ -1,0 +1,233 @@
+#import <UIKit/UIKit.h>
+#import "AutoPlay/AutoPlayer.h"
+#import "engine.h"
+#import "maia.h"
+#include "AutoPlay/Position.h"
+#include <set>
+
+// A real on-device round trip, independent of any chess service. Decode the
+// physical coordinates delivered to this view and accept only legal moves.
+@interface EngineBoard : UIView
+@property(nonatomic, strong) CHAutoPlayer *player;
+@property(nonatomic, strong) UILabel *clockLabel;
+@property(nonatomic, copy) void (^completion)(NSString *error);
+@property(nonatomic, copy) NSString *position;
+@property(nonatomic, copy) NSString *expected;
+@property(nonatomic) BOOL black;
+@property(nonatomic) int selected;
+@property(nonatomic) int releases;
+@property(nonatomic) int moved;
+- (void)start;
+@end
+
+namespace {
+NSString *const firstPosition = @"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+
+NSString *apply(NSString *position, NSString *move) {
+    autoplay::Decision info;
+    std::string after;
+    if (!chess::inspectMove(position.UTF8String, move.UTF8String, info, after)) return nil;
+    return @(after.c_str());
+}
+
+bool validPolicy(NSString *fen, const MaiaResult& result) {
+    if (!result.ok || result.count < 3 || result.count > 4 || !std::isfinite(result.whiteEval)) return false;
+    double sum = 0;
+    std::set<std::string> moves;
+    for (int i = 0; i < result.count; ++i) {
+        if (!apply(fen, @(result.moves[i])) || !moves.insert(result.moves[i]).second) return false;
+        if (!std::isfinite(result.policy[i]) || result.policy[i] < 0 ||
+            (i && result.policy[i] > result.policy[i-1])) return false;
+        sum += result.policy[i];
+    }
+    return sum > 0 && sum <= 1.00001 && [@(result.move) isEqualToString:@(result.moves[0])];
+}
+} // namespace
+
+@implementation EngineBoard
+- (void)finish:(NSString *)error {
+    if (!_completion) return;
+    void (^done)(NSString *) = _completion;
+    _completion = nil;
+    EngineCancel();
+    [_player reset];
+    [self removeFromSuperview];
+    done(error);
+}
+
+- (void)start {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        @autoreleasepool {
+            bool loaded = MaiaLoadEmbedded() && MaiaAvailable();
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (!loaded) { [self finish:@"Core ML could not load the embedded Maia model"]; return; }
+                // Warm NNUE outside the measured clock-drop test.
+                EngineGo(firstPosition.UTF8String, 8, 3500, 3, ^(const EngineLine *lines, int count) {
+                    bool ok = count == 3 && lines[0].hasScore;
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        if (!ok) { [self finish:@"Stockfish warm-up returned no lines"]; return; }
+                        [self beginSide:NO];
+                    });
+                });
+            });
+        }
+    });
+}
+
+- (void)observe:(NSString *)position {
+    _position = [position copy];
+    [_player observe:position board:self player:_black flipped:_black fresh:YES];
+}
+
+- (void)beginSide:(BOOL)black {
+    [_player reset];
+    _black = black;
+    _selected = -1;
+    _releases = _moved = 0;
+    _clockLabel.text = @"10:00";
+    _player = [CHAutoPlayer new];
+    CHAutoOptions *o = _player.options;
+    o.enabled = YES;
+    o.pace = autoplay::Pace::Natural;
+    o.typicalTime = black ? .3 : 120;
+    o.openingMoves = 5;
+    o.hideOpeningHints = YES;
+    o.forcedOnly = o.alternateEnabled = NO;
+    o.hurrySeconds = 5;
+    o.clockSide = autoplay::ClockSide::Auto;
+    o.input = black ? autoplay::Input::Drag : autoplay::Input::Automatic;
+    __weak EngineBoard *weakSelf = self;
+    _player.validBoard = ^BOOL(UIView *board, NSInteger player, BOOL flip, NSString *fen) {
+        EngineBoard *b = weakSelf;
+        return b && board == b && player == b.black && flip == b.black && [fen isEqualToString:b.position];
+    };
+    _player.notice = ^(NSString *message) { [weakSelf finish:message]; };
+    [self observe:firstPosition];
+    NSArray<NSString *> *opening = @[@"e2e4", @"e7e5", @"g1f3", @"b8c6", @"f1c4", @"f8c5",
+                                     @"e1g1", @"g8f6", @"d2d3", @"d7d6", @"b1c3"];
+    for (int i = 0; i < 10 + black; ++i) {
+        NSString *move = opening[i];
+        if (i % 2 == black) {
+            if (!_player.hidingHints || _player.completed != i / 2) {
+                [self finish:@"Opening ended too soon"];
+                return;
+            }
+            [_player offer:move alternative:nil fen:_position board:self ambiguity:.5 changes:0];
+            [_player manualTouch:self];
+        }
+        NSString *after = apply(_position, move);
+        if (!after || _selected >= 0 || _releases) { [self finish:@"Unexpected input during opening"]; return; }
+        [self observe:after];
+    }
+    if (_player.hidingHints || _player.inOpening || _player.completed != 5 || !_player.canSkip ||
+        ![_player.clockText containsString:@"10:00"]) {
+        [self finish:@"Wrong handoff turn or player clock"];
+        return;
+    }
+    if (black) [self maia:YES];
+    else [self stockfish:YES];
+}
+
+- (void)maia:(BOOL)ourTurn {
+    NSString *fen = _position;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        MaiaGo(fen.UTF8String, 1500, 1500, ^(MaiaResult result) {
+            bool ok = validPolicy(fen, result);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (!ok) { [self finish:@"Maia prediction was invalid"]; return; }
+                if (!ourTurn) {
+                    if (self.player.canPlayOnce || self.releases != 2) { [self finish:@"Opponent played on our board"]; return; }
+                    [self beginSide:YES];
+                    return;
+                }
+                self.expected = @(result.move);
+                [self.player offer:self.expected alternative:@(result.moves[1]) fen:fen board:self
+                         ambiguity:autoplay::maiaAmbiguity(result.policy[0], result.policy[1]) changes:0];
+            });
+        });
+    });
+}
+
+- (void)stockfish:(BOOL)ourTurn {
+    NSString *fen = _position;
+    if (!ourTurn) {
+        EngineGo(fen.UTF8String, 8, 3500, 3, ^(const EngineLine *lines, int count) {
+            bool ok = count == 3;
+            for (int i = 0; i < count; ++i)
+                if (!apply(fen, @(lines[i].move))) ok = false;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [self finish:(ok && !self.player.canPlayOnce && self.releases == 1) ?
+                    nil : @"Stockfish opponent prediction affected input"];
+            });
+        });
+        return;
+    }
+    double start = NSProcessInfo.processInfo.systemUptime;
+    __block int reads = 0;
+    __block int limit = 0;
+    EngineGoPlayer(fen.UTF8String, 32, 3500, 3, ^int{
+        ++reads;
+        limit = self.player.searchLimitMs;
+        return limit;
+    }, ^(const EngineLine *lines, int count) {
+        NSString *move = count ? @(lines[0].move) : nil;
+        NSString *alt = count > 1 ? @(lines[1].move) : nil;
+        int changes = count ? lines[0].changes : 0;
+        double ambiguity = count > 1 ? autoplay::stockfishAmbiguity(lines[0].score, lines[1].score) : .5;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (reads < 2 || !limit || limit > 100 || !move || !apply(fen, move) ||
+                NSProcessInfo.processInfo.systemUptime - start > 4) {
+                [self finish:@"Stockfish did not return a legal move on a live clock drop"];
+                return;
+            }
+            self.expected = move;
+            [self.player offer:move alternative:alt fen:fen board:self ambiguity:ambiguity changes:changes];
+        });
+    });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 80 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        self.clockLabel.text = @"0:03.5";
+    });
+}
+
+- (int)squareAtTouch:(UITouch *)touch {
+    CGPoint point = [touch locationInView:self];
+    int x = int(point.x / 40), y = int(point.y / 40);
+    return _black ? (7 - x) + 8 * y : x + 8 * (7 - y);
+}
+
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    if (_selected < 0) _selected = [self squareAtTouch:touches.anyObject];
+}
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    ++_moved;
+}
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    ++_releases;
+    if (!_black && _releases == 1) return;
+    int to = [self squareAtTouch:touches.anyObject];
+    NSString *played = [NSString stringWithFormat:@"%c%c%c%c", 'a' + _selected % 8, '1' + _selected / 8,
+                        'a' + to % 8, '1' + to / 8];
+    NSString *after = apply(_position, played);
+    if (!after || ![played isEqualToString:_expected] || _moved != (_black ? 8 : 0)) {
+        [self finish:@"Delivered squares differed from engine move"];
+        return;
+    }
+    [self observe:after];
+    if (_player.completed != 6 || ![_player.lastMove hasPrefix:played]) {
+        [self finish:@"The delivered move was not confirmed"];
+        return;
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self.black) [self stockfish:NO];
+        else [self maia:NO];
+    });
+}
+@end
+
+void RunEngineGame(UIView *container, UILabel *clock, void (^done)(NSString *)) {
+    auto board = [[EngineBoard alloc] initWithFrame:CGRectMake(12, 110, 320, 320)];
+    board.clockLabel = clock;
+    board.completion = done;
+    [container addSubview:board];
+    [board start];
+}
