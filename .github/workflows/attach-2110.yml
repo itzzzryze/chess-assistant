@@ -1,5 +1,6 @@
 name: Attach verified v2.11.0 IPA
 on:
+  workflow_dispatch:
   push:
     branches: [release/premove-c482cf6]
     paths: ['.github/workflows/attach-2110.yml']
