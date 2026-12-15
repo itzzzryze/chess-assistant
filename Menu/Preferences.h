@@ -2,6 +2,7 @@
 #import "Motion.h"
 
 namespace motion {
+inline NSString *const captureKey = @"ChessAssist_CapturePrivacy";
 // Retain the three original defaults keys. Previously, predictions shared
 // the player's levels and several indicators depended on the button.
 struct OpacityField {
@@ -78,6 +79,7 @@ inline bool restoreGlobal(NSUserDefaults *d) {
     NSDictionary *snapshot=[d dictionaryForKey:@"ChessAssistant.GlobalConfig.v1"];
     if (!snapshot.count) return false;
     // Restoring an older snapshot must not retain a newer master mute.
+    if (!snapshot[captureKey]) [d removeObjectForKey:captureKey];
     for (auto& f : opacityFields) if (!snapshot[f.key]) [d removeObjectForKey:f.key];
     if (!snapshot[@"ChessAssist_HideOverlays"]) [d removeObjectForKey:@"ChessAssist_HideOverlays"];
     for (NSString *key in snapshot) if (menuPreference(key)) [d setObject:snapshot[key] forKey:key];

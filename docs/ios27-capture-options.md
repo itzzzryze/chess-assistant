@@ -2,7 +2,20 @@
 
 **Can the user see the assistant while a screenshot or viewer sees only the board?** I found no public Apple API that does this for an arbitrary UIKit window or Metal-rendered ImGui menu. The system screenshot thumbnail is system UI. Its behavior doesn't establish a capability available to apps.
 
-This is a documentation review. The build adds manual visibility controls only. It doesn't observe captures, block screenshots, or apply any automatic redaction.
+## Experimental option in v2.16.0
+
+**Visuals → Capture privacy** is off by default. When enabled, the assistant puts its own visuals inside transparent secure text rendering containers. It does not change the app's window, board, pieces, system keyboard, or native highlights. It doesn't observe screenshot notifications or wait for recording to begin.
+
+This uses undocumented UIKit behavior. A view can still appear in the capture, or the area can be blank. The menu warns when it cannot find a compatible container and keeps the controls accessible without protection. Even a successful attachment cannot verify the output of the compositor. If the menu renders incorrectly, close it or relaunch, then hold the floating button still for three seconds and release to turn protection off.
+
+### Device checks before sharing
+
+1. On a practice board, first check a normal screenshot with the option off.
+2. Enable the option. Take separate screenshots with the menu open and closed. Inspect the saved images in Photos, including the score, button, arrows and move grade. Check for blank rectangles or missing board pieces.
+3. Record a short clip while moving the button and changing tabs. Check the first and last frames. Verify mirroring or screen sharing separately on the receiving device.
+4. Check that the board still accepts taps, the menu opens and search works. Turn the option off and verify the original display returns. Repeat after any iOS update.
+
+If you need to avoid revealing an overlay, use the manual controls below and inspect the result before sending it.
 
 ## What works today
 

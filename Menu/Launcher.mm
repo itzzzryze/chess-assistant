@@ -1,8 +1,10 @@
 #import "Launcher.h"
+#import "CapturePrivacy.h"
 
 @implementation CHLauncherWindow {
     CGPoint _start, _previous;
     BOOL _dragging;
+    CFTimeInterval _holdBegan;
     UILabel *_ready;
 }
 
@@ -16,7 +18,7 @@
 
 - (void)installButton:(UIButton *)button {
     _button = button;
-    [self.rootViewController.view addSubview:button];
+    [CHOverlayContent(self.rootViewController.view, CHOverlaySlot::Launcher) addSubview:button];
     [button addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(pan:)]];
     UILongPressGestureRecognizer *press = [[UILongPressGestureRecognizer alloc]
         initWithTarget:self action:@selector(press:)];
@@ -79,13 +81,16 @@
     if (press.state == UIGestureRecognizerStateBegan) {
         _start = _previous = point;
         _dragging = NO;
+        _holdBegan = CACurrentMediaTime();
     } else if (press.state == UIGestureRecognizerStateChanged || press.state == UIGestureRecognizerStateEnded) {
         if (hypot(point.x - _start.x, point.y - _start.y) >= 8) _dragging = YES;
         if (_dragging) {
             [self moveButtonBy:CGPointMake(point.x - _previous.x, point.y - _previous.y)];
             _previous = point;
-        } else if (press.state == UIGestureRecognizerStateEnded && _onHold) {
-            _onHold();
+        } else if (press.state == UIGestureRecognizerStateEnded) {
+            // The launcher remains reachable even if the secure menu renders blank.
+            if (_recoverPrivacy && CACurrentMediaTime() - _holdBegan >= 2.5 && _recoverPrivacy()) return;
+            if (_onHold) _onHold();
         }
     }
 }

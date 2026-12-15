@@ -16,6 +16,7 @@ struct Settings {
     bool enabled = true, maia = false, opponent = false, opponentMaia = false;
     bool percent = false, bar = true, labels = true, outline = true, colors = true, grades = true;
     int elo = 800, arrows = 1, predictions = 1, thickness = 2;
+    bool capturePrivacy = false;
     OverlayOpacity opacity;
 };
 struct Game {

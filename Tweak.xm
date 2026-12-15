@@ -8,6 +8,7 @@
 #import "engine.h"
 #import "Menu/Preferences.h"
 #import "Menu/Launcher.h"
+#import "Menu/CapturePrivacy.h"
 #import "AutoPlay/NewGameQueue.h"
 #import "AutoPlay/ResultReader.h"
 #import "AutoPlay/BoardHUD.h"
@@ -52,6 +53,7 @@ static int       gForcedFlip = -1;
 static BOOL      gShowWinPct = NO;
 static NSInteger gArrowCount = 1;
 static motion::OverlayOpacity gOpacity;
+static BOOL gCapturePrivacy;
 static BOOL      gArrowOutline = YES;
 static const CGFloat arrowThickness[] = {0.35, 0.7, 1.0, 1.4};
 static CGFloat   gArrowThick = 1.0;
@@ -164,6 +166,7 @@ static void savePrefs(void) {
     [d setInteger:gArrowCount forKey:PREF_ARROWS];
     [d setBool:gArrowOutline forKey:PREF_OUTLINE];
     motion::storeOpacity(d,gOpacity);
+    [d setBool:gCapturePrivacy forKey:motion::captureKey];
     [d setDouble:gArrowThick forKey:PREF_THICK];
     [d setBool:gArrowEvalColor forKey:PREF_EVALCLR];
     [d setBool:gTrackQuality forKey:PREF_QUALITY];
@@ -185,6 +188,8 @@ static void loadPrefs(void) {
     if ([d objectForKey:PREF_ARROWS]) gArrowCount = [d integerForKey:PREF_ARROWS];
     if ([d objectForKey:PREF_OUTLINE]) gArrowOutline = [d boolForKey:PREF_OUTLINE];
     gOpacity = motion::loadOpacity(d);
+    gCapturePrivacy = [d boolForKey:motion::captureKey];
+    CHSetCapturePrivacy(gCapturePrivacy);
     gNewGameQueue.bannerOpacity = gOpacity.effective(gOpacity.queue);
     if ([d objectForKey:PREF_THICK])  gArrowThick = [d doubleForKey:PREF_THICK];
     if ([d objectForKey:PREF_EVALCLR]) gArrowEvalColor = [d boolForKey:PREF_EVALCLR];
@@ -569,6 +574,7 @@ static void drawArrowsCore(UIView *board, BOOL flipped) {
     if (!board || !board.window || !gCurrentArrows.count) return;
     CGRect bounds = board.bounds;
     CGFloat sqSize = bounds.size.width / 8.0;
+    CALayer *overlay = CHOverlayContent(board, CHOverlaySlot::Board).layer;
     if (!gArrowLayers) gArrowLayers = [NSMutableArray array];
     for (CALayer *l in gArrowLayers) [l removeFromSuperlayer];
     [gArrowLayers removeAllObjects];
@@ -585,7 +591,7 @@ static void drawArrowsCore(UIView *board, BOOL flipped) {
             CGFloat opacity = arrow * (1.0 - 0.22 * [a[@"rank"] integerValue]);
             layer.fillColor = [UIColor colorWithRed:0.96 green:0.46 blue:0.20 alpha:opacity].CGColor;
         }
-        if (layer) { [board.layer addSublayer:layer]; [gArrowLayers addObject:layer]; }
+        if (layer) { [overlay addSublayer:layer]; [gArrowLayers addObject:layer]; }
 
         NSString *label = a[@"label"];
         int fromSq = 0, toSq = 0;
@@ -603,7 +609,7 @@ static void drawArrowsCore(UIView *board, BOOL flipped) {
             CGFloat lw = MIN(sqSize - 2, MAX(sqSize * .58, label.length * tl.fontSize * .59 + 8)), lh = ceil(tl.fontSize * 1.35);
             tl.frame = CGRectMake(toPt.x - lw / 2, toPt.y - lh / 2, lw, lh);
             tl.zPosition = 10001;
-            [board.layer addSublayer:tl]; [gArrowLayers addObject:tl];
+            [overlay addSublayer:tl]; [gArrowLayers addObject:tl];
         }
     }
 }
@@ -634,7 +640,7 @@ static void reassertArrow(UIView *board) {
     if (board != (gDrawBoard ?: gBoardView ?: gBotBoard)) return;
     if ([gCurrentArrows.firstObject[@"opponent"] boolValue] && board != gOpponentBoard) return;
     CALayer *first = gArrowLayers.firstObject;
-    if (first && first.superlayer == board.layer) return;
+    if (first && first.superlayer == CHOverlayContent(board, CHOverlaySlot::Board).layer) return;
     drawArrowsCore(board, gArrowFlipped);
 }
 
@@ -737,6 +743,14 @@ static void setupFloatingButton(void) {
     [gFloatBtn addSubview:gFloatFace];
     [gFloatBtn addTarget:[CHAssistBtnHandler class] action:@selector(floatBtnTapped) forControlEvents:UIControlEventTouchUpInside];
 
+    gBtnWin.recoverPrivacy = ^BOOL{
+        if (!gCapturePrivacy) return NO;
+        gCapturePrivacy = NO;
+        CHSetCapturePrivacy(NO);
+        savePrefs();
+        showQualityToast(@"Capture privacy off", UIColor.systemOrangeColor);
+        return YES;
+    };
     gBtnWin.onHold = ^{
         toggleAssistant();
         dbg([NSString stringWithFormat:@"quick toggle: %@", gEnabled ? @"ON" : @"OFF"]);
@@ -892,6 +906,7 @@ static motion::Settings readSettings() {
     s.colors=gArrowEvalColor;
     s.grades=gTrackQuality;
     s.opacity=gOpacity;
+    s.capturePrivacy=gCapturePrivacy;
     return s;
 }
 
@@ -985,6 +1000,8 @@ static NSString *menuAction(motion::Action action, motion::Settings& s) {
         gArrowOutline=s.outline;
         gArrowEvalColor=s.colors;
         gOpacity=s.opacity;
+        gCapturePrivacy=s.capturePrivacy;
+        CHSetCapturePrivacy(gCapturePrivacy);
         gNewGameQueue.bannerOpacity=gOpacity.effective(gOpacity.queue);
         redrawArrows();
         updateEvalBar();
@@ -1030,7 +1047,7 @@ static void showMotion(motion::Tab tab) {
         showQualityToast(@"Menu could not start",UIColor.systemOrangeColor);
         return;
     }
-    [root addSubview:menu];
+    [CHOverlayContent(root, CHOverlaySlot::Menu) addSubview:menu];
 }
 
 static void showSettingsMenu(void) {
@@ -1095,7 +1112,7 @@ static void showQualityToast(NSString *text, UIColor *color) {
         CGFloat x = MAX(6, MIN(c.x - w/2, gBtnWin.bounds.size.width - w - 6));
         toast.frame = CGRectMake(x, MAX(gBtnWin.safeAreaInsets.top, c.y - 40), w, h);
         toast.alpha = 0;
-        [gBtnWin addSubview:toast];
+        [gFloatBtn.superview addSubview:toast];
         [UIView animateWithDuration:0.2 animations:^{ toast.alpha = opacity; }];
         [UIView animateWithDuration:0.3 delay:1.6 options:0
             animations:^{ toast.alpha = 0; }
@@ -1125,7 +1142,7 @@ static BOOL isBoardOnScreen(UIView *v) {
 #pragma mark - Evaluation strip
 
 static void removeEvalBar(void) {
-    [gScoreStrip removeFromSuperview];
+    CHRemoveSingleOverlay(gScoreStrip);
 }
 
 static void updateEvalBar(void) {
@@ -1135,7 +1152,7 @@ static void updateEvalBar(void) {
         clearGrade();
         return;
     }
-    if (gGradeBadge && gGradeBadge.superview == board) {
+    if (gGradeBadge && [gGradeBadge isDescendantOfView:board]) {
         gGradeBadge.alpha = gOpacity.effective(gOpacity.grade);
         CHPlaceBadge(gGradeBadge, board, gGradeSquare, detectBoardFlipped(board));
     }

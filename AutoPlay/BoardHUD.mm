@@ -1,4 +1,5 @@
 #import "BoardHUD.h"
+#import "../Menu/CapturePrivacy.h"
 #import "NewGameQueue.h"
 
 @protocol CHResultLabels
@@ -197,7 +198,8 @@ void CHPlaceBadge(UIView *badge, UIView *board, int square, BOOL flipped) {
     badge.layer.borderColor = [UIColor colorWithWhite:1 alpha:.94].CGColor;
     badge.layer.borderWidth = 1;
     badge.layer.zPosition = 10003;
-    if (badge.superview != board) [board addSubview:badge];
+    UIView *content = CHOverlayContent(board, CHOverlaySlot::Board);
+    if (badge.superview != content) [content addSubview:badge];
 }
 
 @implementation CHScoreStrip {
@@ -234,22 +236,26 @@ void CHPlaceBadge(UIView *badge, UIView *board, int square, BOOL flipped) {
 
 - (BOOL)placeAbove:(UIView *)board fraction:(double)white text:(NSString *)text {
     UIWindow *window = board.window;
-    if (!window || board.bounds.size.width < 120) { [self removeFromSuperview]; return NO; }
+    if (!window || board.bounds.size.width < 120) { CHRemoveSingleOverlay(self); return NO; }
     CGRect rect = [board convertRect:board.bounds toView:window];
     CGRect safe = UIEdgeInsetsInsetRect(window.bounds, window.safeAreaInsets);
     CGFloat width = MIN(156, MAX(108, floor(rect.size.width * .38)));
     CGRect box = CGRectMake(round(CGRectGetMidX(rect) - width/2), floor(CGRectGetMinY(rect))-25, width, 22);
     if (!CGRectContainsRect(safe, box)) box.origin.y = ceil(CGRectGetMaxY(rect)) + 3;
-    if (!CGRectContainsRect(safe, box)) { [self removeFromSuperview]; return NO; }
+    if (!CGRectContainsRect(safe, box)) { CHRemoveSingleOverlay(self); return NO; }
     // Move out of clipped board containers. Keep the HUD below presented sheets.
     UIView *child = board;
     while (child.superview && child.superview != window &&
            !CGRectContainsRect(child.superview.bounds, [child.superview convertRect:box fromView:window]))
         child = child.superview;
     UIView *host = child.superview;
-    if (!host) { [self removeFromSuperview]; return NO; }
-    if (self.superview != host) [host insertSubview:self aboveSubview:child];
-    self.frame = [host convertRect:box fromView:window];
+    if (!host) { CHRemoveSingleOverlay(self); return NO; }
+    UIView *content = CHOverlayContent(host, CHOverlaySlot::Score, child);
+    if (self.superview != content) {
+        CHRemoveSingleOverlay(self);
+        [content addSubview:self];
+    }
+    self.frame = [content convertRect:box fromView:window];
     CGFloat labelWidth = MIN(58., MAX(42., ceil([text sizeWithAttributes:@{NSFontAttributeName:_score.font}].width)+8));
     _score.text = text;
     _score.frame = CGRectMake(3, 0, labelWidth, 22);

@@ -36,18 +36,22 @@ static void checkMotion(CHAutoPlayer *player, UILabel *clock) {
     levels.queue=0;
     levels.premove=.5f;
     motion::storeOpacity(defaults,levels);
+    [defaults setBool:YES forKey:motion::captureKey];
     CHECK(motion::restoreGlobal(defaults));
+    CHECK(![defaults boolForKey:motion::captureKey]);
     levels=motion::loadOpacity(defaults);
     CHECK(!levels.hidden && levels.queue==1 && levels.premove==0);
     int ordinal=0;
     for (auto& f:motion::opacityFields) levels.*f.level=(++ordinal)*.05f;
     levels.hidden=true;
     motion::storeOpacity(defaults,levels);
+    [defaults setBool:YES forKey:motion::captureKey];
     motion::saveGlobal(defaults);
+    [defaults setBool:NO forKey:motion::captureKey];
     motion::storeOpacity(defaults,{});
     CHECK(motion::restoreGlobal(defaults));
     auto snapshot=motion::loadOpacity(defaults);
-    CHECK(snapshot.hidden);
+    CHECK(snapshot.hidden && [defaults boolForKey:motion::captureKey]);
     for (auto& f:motion::opacityFields) CHECK(snapshot.*f.level==levels.*f.level);
     [defaults removePersistentDomainForName:@"dev.chess.BoardSmoke.openings"];
     __block int saves=0;
@@ -56,7 +60,10 @@ static void checkMotion(CHAutoPlayer *player, UILabel *clock) {
     model.perform=^NSString *(motion::Action action,motion::Settings& s){
         ++saves;
         if (action==motion::Action::Power) s.enabled=!s.enabled;
-        if (action==motion::Action::Display) motion::storeOpacity(defaults,s.opacity);
+        if (action==motion::Action::Display) {
+            motion::storeOpacity(defaults,s.opacity);
+            [defaults setBool:s.capturePrivacy forKey:motion::captureKey];
+        }
         if (action==motion::Action::Appearance) {
             motion::storeAppearance(defaults,s);
             scale=s.scale;
@@ -269,6 +276,10 @@ static void checkMotion(CHAutoPlayer *player, UILabel *clock) {
         frame(14);
         screenshot(label);
         if ([label isEqual:@"Visuals"]) {
+            tap(@"Capture privacy");
+            CHECK([defaults boolForKey:motion::captureKey]);
+            tap(@"Capture privacy");
+            CHECK(![defaults boolForKey:motion::captureKey]);
             tap(@"Master opacity",.5f);
             auto dimmed=motion::loadOpacity(defaults);
             CHECK(dimmed.master>.4 && dimmed.master<.6);

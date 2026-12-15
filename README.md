@@ -119,7 +119,9 @@ In **Visuals**, **Hide overlays** hides the assistant’s in-game visuals withou
 
 Set each level from 0% to 100%. The evaluation bar, move grades, arrows and labels for each side, floating button, result, premove caption, timer ring, new game banner and notices have separate controls. Save global config includes these settings.
 
-Hiding the countdown leaves Auto new game running. Tap the game screen during the countdown to cancel. Native board highlights and matchmaking screens belong to Chess.com and remain visible. These settings affect normal display and do not detect screenshots or screen sharing.
+Hiding the countdown leaves Auto new game running. Tap the game screen during the countdown to cancel. Native board highlights and matchmaking screens belong to Chess.com and remain visible. These opacity settings affect normal display.
+
+**Visuals → Capture privacy** is a separate, experimental switch that starts off. It attempts to exclude assistant visuals from screenshots and recordings while keeping them on the phone. The result depends on undocumented iOS behavior and may include blank areas or visible overlays. Test privately before sharing. If the menu becomes unreadable, close it or relaunch and hold the floating button for three seconds to disable capture privacy. See the [device checklist and limitations](docs/ios27-capture-options.md).
 
 ## Changes in v2.5.3
 

@@ -44,7 +44,7 @@ for section in __maia_mfst __maia_model __maia_wghts __review_pgn __review_chess
     grep -F "sectname $section" commands
 done
 grep -F 'cmd LC_CODE_SIGNATURE' commands
-for label in 'Game review' 'Pick opening' CHMotionMenu 'Opponent predictions' 'Play my opening' 'Hide opening hints' \
+for label in 'Game review' 'Pick opening' CHMotionMenu CHOverlaySurface CHPrivacyField 'Capture privacy' 'Opponent predictions' 'Play my opening' 'Hide opening hints' \
     'My clock' 'Require a clock' 'Natural' 'Play once' 'Skip this turn' \
     'Auto new game' CHNewGameQueue CHScoreStrip CHAutoPlayer CHPlayerClock CHMenuElement CHBoardInput CHPromotionPicker; do
     grep -Fx "$label" labels

@@ -1,4 +1,5 @@
 #import "Menu/Motion.h"
+#import "Menu/CapturePrivacy.h"
 #import "Menu/Launcher.h"
 #import "engine.h"
 #import <UIKit/UIKit.h>
@@ -367,8 +368,13 @@ static bool gridTest(Scenario s) { return s >= GridQueen && s <= IncompleteGrid;
     CHECK(!CHFindResultDialog(self.window, 0));
     rematch.hidden = review.hidden = NO;
     auto cancelButton = [&]() -> UIButton * {
-        for (UIView *v in self.window.subviews)
+        NSMutableArray<UIView *> *stack = [self.window.subviews mutableCopy];
+        while (stack.count) {
+            UIView *v = stack.lastObject;
+            [stack removeLastObject];
             if ([v.accessibilityIdentifier isEqual:@"AutoNewGameCancel"]) return (UIButton *)v;
+            [stack addObjectsFromArray:v.subviews];
+        }
         return nil;
     };
     CHNewGameQueue *queue = [CHNewGameQueue new];
@@ -736,7 +742,8 @@ static bool gridTest(Scenario s) { return s >= GridQueen && s <= IncompleteGrid;
         parent.backgroundColor = dark ? UIColor.blackColor : UIColor.whiteColor;
         for (NSString *label in @[@"+0.1", @"−M12", @"100%", @"-12.5"]) {
             CHECK([strip placeAbove:board fraction:dark ? .03 : .97 text:label]);
-            CHECK(strip.superview == parent && !CGRectIntersectsRect(board.frame, strip.frame));
+            CHECK([strip isDescendantOfView:parent] && ![strip isDescendantOfView:board]);
+            CHECK(!CGRectIntersectsRect(board.frame, [strip convertRect:strip.bounds toView:parent]));
             CHECK(!strip.userInteractionEnabled);
             UILabel *score = (UILabel *)strip.subviews.firstObject;
             CHECK([score.text isEqual:label] && [score.textColor isEqual:UIColor.whiteColor]);
@@ -754,7 +761,40 @@ static bool gridTest(Scenario s) { return s >= GridQueen && s <= IncompleteGrid;
         CHECK(!badge.userInteractionEnabled && [badge.accessibilityLabel isEqual:qName(grade)]);
         [badge removeFromSuperview];
     }
+    CHRemoveSingleOverlay(strip);
+    CHECK(parent.subviews.count == 1 && parent.subviews.firstObject == board);
+    CHECK([board hitTest:CGPointMake(160,160) withEvent:nil] == board);
     [parent removeFromSuperview];
+
+    // Verify a real UIKit surface, including the unsupported-canvas fallback.
+    // Whether the compositor omits it still needs a device screenshot.
+    UIView *host = [[UIView alloc] initWithFrame:CGRectMake(0,0,320,460)];
+    [self.window.rootViewController.view addSubview:host];
+    UIView *underneath = [[UIView alloc] initWithFrame:host.bounds];
+    [host addSubview:underneath];
+    CHSetCapturePrivacy(YES);
+    UIView *content = CHOverlayContent(host, CHOverlaySlot::Banner);
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+    button.frame = CGRectMake(50,90,120,40);
+    [content addSubview:button];
+    [host layoutIfNeeded];
+    CHECK(CHOverlayContent(host, CHOverlaySlot::Banner) == content);
+    CHECK(underneath.superview == host && content.window == self.window);
+    CHECK([host hitTest:CGPointMake(60,100) withEvent:nil] == button);
+    CHECK([host hitTest:CGPointMake(40,40) withEvent:nil] == underneath);
+    UITextField *secure = nil;
+    for (UIView *v=content.superview; v!=nil && v!=host; v=v.superview) {
+        if ([v isKindOfClass:UITextField.class]) secure=(UITextField *)v;
+    }
+    CHECK(secure ? (secure.secureTextEntry && !secure.canBecomeFirstResponder) : CHCaptureUnavailable());
+    CHSetCapturePrivacy(NO);
+    [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.03]];
+    CHECK(!secure.superview && !CHCaptureUnavailable());
+    CHECK([host hitTest:CGPointMake(60,100) withEvent:nil] == button);
+    CHECK([host hitTest:CGPointMake(40,40) withEvent:nil] == underneath);
+    CHRemoveSingleOverlay(button);
+    CHECK(host.subviews.count == 1 && host.subviews.firstObject == underneath);
+    [host removeFromSuperview];
 }
 - (void)controls:(TestBoard *)board {
     CHPlayerClock *reader = [CHPlayerClock new];

@@ -1,4 +1,5 @@
 #import "Panel.h"
+#import "CapturePrivacy.h"
 #include "gui/framework/badge/badge.hpp"
 #include "gui/framework/button/button.hpp"
 #include "gui/framework/checkbox/checkbox.hpp"
@@ -292,7 +293,17 @@ void Panel::board() {
     if (check(@"Hide overlays",o.hidden)) { o.hidden=!o.hidden; act(Action::Display); }
     opacity(@"Master opacity",o.master);
     if (button(@"Reset opacity")) { o=OverlayOpacity{}; act(Action::Display); }
-    note(@"The menu button still works at zero. Hiding overlays keeps Auto Play and the queue running.");
+    if (check(@"Capture privacy",s.capturePrivacy)) {
+        s.capturePrivacy=!s.capturePrivacy;
+        act(Action::Display);
+    }
+    if (s.capturePrivacy && CHCaptureUnavailable())
+        note(@"Unavailable for some overlays. Use Hide overlays before sharing.",true);
+    else if (s.capturePrivacy)
+        note(@"Test before sharing. Hold the floating button for 3s to turn off.");
+    else
+        note(@"Experimental capture protection for assistant overlays.");
+    note(@"At zero the button still works. Auto Play and the queue keep running.");
     ksd::EndGroupBox();
     ksd::BeginColumnBox("Board");
     bool percentMode = combo(@"Evaluation",@[@"Pawns",@"Win %"],s.percent);

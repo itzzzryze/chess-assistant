@@ -1,4 +1,5 @@
 #import "NewGameQueue.h"
+#import "../Menu/CapturePrivacy.h"
 #import "BoardInput.h"
 #import "ResultReader.h"
 #include <initializer_list>
@@ -289,7 +290,7 @@ NSString *CHNewGameTime(NSString *title) { return timeControl(compact(title)); }
 }
 
 - (void)pause {
-    [_cancelButton removeFromSuperview];
+    CHRemoveSingleOverlay(_cancelButton);
     _cancelButton = nil;
     _pendingDialog = nil;
     _target = nil;
@@ -372,7 +373,7 @@ NSString *CHNewGameTime(NSString *title) { return timeControl(compact(title)); }
         [_cancelButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
         [_cancelButton addTarget:self action:@selector(cancel) forControlEvents:UIControlEventTouchUpInside];
         _cancelButton.alpha = _bannerOpacity;
-        [window addSubview:_cancelButton];
+        [CHOverlayContent(window, CHOverlaySlot::Banner) addSubview:_cancelButton];
     }
     // Animating sheets may recreate the hit view between OCR samples.
     // Only keep the countdown for the same host, outcome and label position.
