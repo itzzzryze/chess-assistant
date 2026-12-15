@@ -16,7 +16,7 @@ Tap the floating button to open the [MenuMotion window](Menu/README.md). Drag th
 | Auto Play | Play once, manual opening moves, timing, clock and new games |
 | Engines | Strength, opponent predictions, move gestures and alternate moves |
 | Openings | Search, preview and save a repertoire for White and Black |
-| Visuals | Arrows, evaluation bar, labels and button opacity |
+| Visuals | Hide overlays, master opacity and separate controls for board hints, button and alerts |
 | Analysis | Move grades, accuracy, opening name, game review and copying a position or game |
 | Config | Pause or resume, preferred settings, scale, color picker, search, Reduce Motion, logs and credits |
 
@@ -115,7 +115,11 @@ Display now keeps the thickness buttons at full height. Set Eval Label Opacity f
 
 ## Changes in v2.5.4
 
-In **Display**, set arrow opacity as low as 1%, choose Super Thin, or turn off outlines for all arrows. The separate Button Opacity slider ranges from 0% to 100%. Tap the button’s usual spot to open the menu even when it is invisible.
+In **Visuals**, **Hide overlays** hides the assistant’s in-game visuals without changing the saved levels. **Master opacity** scales all levels together. For example, 50% master and a 40% premove indicator give a 20% indicator. **Reset opacity** restores the original levels and turns off Hide overlays. The settings menu stays readable. Tap the floating button’s usual spot to reopen it, even at zero opacity.
+
+Set each level from 0% to 100%. The evaluation bar, move grades, arrows and labels for each side, floating button, result, premove caption, timer ring, new game banner and notices have separate controls. Save global config includes these settings.
+
+Hiding the countdown leaves Auto new game running. Tap the game screen during the countdown to cancel. Native board highlights and matchmaking screens belong to Chess.com and remain visible. These settings affect normal display and do not detect screenshots or screen sharing.
 
 ## Changes in v2.5.3
 

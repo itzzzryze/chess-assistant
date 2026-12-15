@@ -24,13 +24,10 @@
 #define PREF_CREDIT2 @"ChessAssist_CreditShown2"
 #define PREF_WINPCT  @"ChessAssist_WinPct"
 #define PREF_ARROWS  @"ChessAssist_ArrowCount"
-#define PREF_ALPHA   @"ChessAssist_ArrowAlpha"
 #define PREF_OUTLINE @"ChessAssist_ArrowOutline"
-#define PREF_BUTTON_ALPHA @"ChessAssist_ButtonAlpha"
 #define PREF_THICK   @"ChessAssist_ArrowThick"
 #define PREF_EVALCLR @"ChessAssist_ArrowEvalColor"
 #define PREF_QUALITY @"ChessAssist_TrackQuality"
-#define PREF_LABEL_ALPHA @"ChessAssist_EvalLabelAlpha"
 #define PREF_EVALLBL @"ChessAssist_EvalLabels"
 #define PREF_EVALBAR @"ChessAssist_EvalBar"
 #define PREF_USEMAIA @"ChessAssist_UseMaia"
@@ -54,9 +51,8 @@ static BOOL      gHasEval  = NO;
 static int       gForcedFlip = -1;
 static BOOL      gShowWinPct = NO;
 static NSInteger gArrowCount = 1;
-static CGFloat   gArrowAlpha = 0.7;
+static motion::OverlayOpacity gOpacity;
 static BOOL      gArrowOutline = YES;
-static CGFloat   gButtonAlpha = 1.0;
 static const CGFloat arrowThickness[] = {0.35, 0.7, 1.0, 1.4};
 static CGFloat   gArrowThick = 1.0;
 static BOOL      gArrowEvalColor = YES;
@@ -79,7 +75,6 @@ static void clearGrade(void) {
     gGradeSquare = -1;
 }
 static int    gQ[Q_COUNT] = {0};
-static CGFloat gEvalLabelAlpha = 1.0;
 static BOOL gShowEvalLabels = YES;
 static BOOL gUseMaia = NO;
 static CHAutoPlayer *gAutoPlayer;
@@ -168,12 +163,10 @@ static void savePrefs(void) {
     [d setBool:gShowWinPct forKey:PREF_WINPCT];
     [d setInteger:gArrowCount forKey:PREF_ARROWS];
     [d setBool:gArrowOutline forKey:PREF_OUTLINE];
-    [d setDouble:gButtonAlpha forKey:PREF_BUTTON_ALPHA];
-    [d setDouble:gArrowAlpha forKey:PREF_ALPHA];
+    motion::storeOpacity(d,gOpacity);
     [d setDouble:gArrowThick forKey:PREF_THICK];
     [d setBool:gArrowEvalColor forKey:PREF_EVALCLR];
     [d setBool:gTrackQuality forKey:PREF_QUALITY];
-    [d setDouble:gEvalLabelAlpha forKey:PREF_LABEL_ALPHA];
     [d setBool:gShowEvalLabels forKey:PREF_EVALLBL];
     [d setBool:gUseMaia forKey:PREF_USEMAIA];
     [gAutoPlayer.options save:d];
@@ -191,12 +184,11 @@ static void loadPrefs(void) {
     if ([d objectForKey:PREF_WINPCT]) gShowWinPct = [d boolForKey:PREF_WINPCT];
     if ([d objectForKey:PREF_ARROWS]) gArrowCount = [d integerForKey:PREF_ARROWS];
     if ([d objectForKey:PREF_OUTLINE]) gArrowOutline = [d boolForKey:PREF_OUTLINE];
-    if ([d objectForKey:PREF_BUTTON_ALPHA]) gButtonAlpha = [d doubleForKey:PREF_BUTTON_ALPHA];
-    if ([d objectForKey:PREF_ALPHA])  gArrowAlpha = [d doubleForKey:PREF_ALPHA];
+    gOpacity = motion::loadOpacity(d);
+    gNewGameQueue.bannerOpacity = gOpacity.effective(gOpacity.queue);
     if ([d objectForKey:PREF_THICK])  gArrowThick = [d doubleForKey:PREF_THICK];
     if ([d objectForKey:PREF_EVALCLR]) gArrowEvalColor = [d boolForKey:PREF_EVALCLR];
     if ([d objectForKey:PREF_QUALITY]) gTrackQuality = [d boolForKey:PREF_QUALITY];
-    if ([d objectForKey:PREF_LABEL_ALPHA]) gEvalLabelAlpha = [d doubleForKey:PREF_LABEL_ALPHA];
     if ([d objectForKey:PREF_EVALLBL]) gShowEvalLabels = [d boolForKey:PREF_EVALLBL];
     if ([d objectForKey:PREF_USEMAIA]) gUseMaia = [d boolForKey:PREF_USEMAIA];
     [gAutoPlayer.options load:d];
@@ -270,6 +262,7 @@ static void presentGrade(const grading::Move& move, grading::Grade grade, UIView
     clearGrade();
     gGradeSquare = move.destination;
     gGradeBadge = CHGradeBadge(grade.category, MIN(32., MAX(17., round(board.bounds.size.width * .46 / 8))));
+    gGradeBadge.alpha = gOpacity.effective(gOpacity.grade);
     CHPlaceBadge(gGradeBadge, board, gGradeSquare, detectBoardFlipped(board));
 }
 
@@ -529,7 +522,7 @@ static void clearArrow(void) {
 }
 
 static CAShapeLayer *buildArrowLayer(NSString *moveUCI, CGRect bounds, BOOL flipped,
-                                     double evalForUs, int rank) {
+                                     double evalForUs, int rank, CGFloat a) {
     int fromSq = 0, toSq = 0;
     if (!parseMoveUCI(moveUCI, &fromSq, &toSq)) return nil;
     if (bounds.size.width < 8) return nil;
@@ -542,7 +535,6 @@ static CAShapeLayer *buildArrowLayer(NSString *moveUCI, CGRect bounds, BOOL flip
     UIBezierPath *path = arrowPath(fromPt, toPt, sqSize * 0.45, sqSize * 0.65 * t, sqSize * 0.25 * t);
     if (!path) return nil;
 
-    CGFloat a = gArrowAlpha;
     CGFloat edgeBoost = 0.2 * MIN(1.0, a / 0.3);
     UIColor *fillColor, *strokeColor;
     if (rank > 0) {
@@ -582,20 +574,25 @@ static void drawArrowsCore(UIView *board, BOOL flipped) {
     [gArrowLayers removeAllObjects];
 
     for (NSDictionary *a in gCurrentArrows) {
+        BOOL opponent = [a[@"opponent"] boolValue];
+        CGFloat arrow = opponent ? gOpacity.opponentArrows : gOpacity.arrows;
+        CGFloat labelAlpha = gOpacity.effective(opponent ? gOpacity.opponentLabels : gOpacity.labels);
         CAShapeLayer *layer = buildArrowLayer(a[@"move"], bounds, flipped,
-                                              [a[@"eval"] doubleValue], [a[@"rank"] intValue]);
-        if (layer && [a[@"opponent"] boolValue]) {
-            CGFloat opacity = gArrowAlpha * (1.0 - 0.22 * [a[@"rank"] integerValue]);
+                                              [a[@"eval"] doubleValue], [a[@"rank"] intValue], arrow);
+        // Fade the outline with its fill, including when restoring a hidden HUD.
+        layer.opacity = gOpacity.effective(1);
+        if (layer && opponent) {
+            CGFloat opacity = arrow * (1.0 - 0.22 * [a[@"rank"] integerValue]);
             layer.fillColor = [UIColor colorWithRed:0.96 green:0.46 blue:0.20 alpha:opacity].CGColor;
         }
         if (layer) { [board.layer addSublayer:layer]; [gArrowLayers addObject:layer]; }
 
         NSString *label = a[@"label"];
         int fromSq = 0, toSq = 0;
-        if (gShowEvalLabels && gEvalLabelAlpha > 0 && label.length && parseMoveUCI(a[@"move"], &fromSq, &toSq)) {
+        if (gShowEvalLabels && labelAlpha > 0 && label.length && parseMoveUCI(a[@"move"], &fromSq, &toSq)) {
             CGPoint toPt = squareToPoint(toSq, bounds, flipped);
             CATextLayer *tl = [CATextLayer layer];
-            tl.opacity = gEvalLabelAlpha;
+            tl.opacity = labelAlpha;
             tl.string = label;
             tl.fontSize = MAX(10.0, MIN(15., sqSize * 0.28));
             tl.alignmentMode = kCAAlignmentCenter;
@@ -657,6 +654,7 @@ static CHLauncherWindow *gBtnWin = nil;
 static UIButton *gFloatBtn = nil;
 static UILabel *gFloatFace = nil;
 static CAShapeLayer *gCountdownRing;
+static __weak UILabel *gNotice;
 
 static void updateCountdown(double fraction, NSInteger seconds) {
     if (!gFloatFace) return;
@@ -672,11 +670,13 @@ static void updateCountdown(double fraction, NSInteger seconds) {
         gCountdownRing.strokeColor = CH_ACCENT.CGColor;
         gCountdownRing.lineWidth = 2.5;
         gCountdownRing.lineCap = kCALineCapRound;
-        [gFloatFace.layer addSublayer:gCountdownRing];
+        gCountdownRing.zPosition = 1;
+        [gFloatBtn.layer addSublayer:gCountdownRing];
     }
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    gCountdownRing.frame = gFloatFace.bounds;
+    gCountdownRing.opacity = gOpacity.effective(gOpacity.ring);
+    gCountdownRing.frame = gFloatBtn.bounds;
     gCountdownRing.path = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(gFloatFace.bounds, 1.5, 1.5)
                                                     cornerRadius:7].CGPath;
     gCountdownRing.strokeEnd = MIN(1, MAX(0, fraction));
@@ -732,7 +732,7 @@ static void setupFloatingButton(void) {
     gFloatFace.layer.borderWidth = 1;
     gFloatFace.text = @"♟";
     gFloatFace.font = [UIFont systemFontOfSize:20];
-    gFloatFace.alpha = gButtonAlpha;
+    gFloatFace.alpha = gOpacity.effective(gOpacity.button);
     gFloatBtn.accessibilityLabel = @"Chess Assistant";
     [gFloatBtn addSubview:gFloatFace];
     [gFloatBtn addTarget:[CHAssistBtnHandler class] action:@selector(floatBtnTapped) forControlEvents:UIControlEventTouchUpInside];
@@ -814,7 +814,7 @@ static UIView *findBoardArea(UIView *view, int depth);
 
 static void redrawArrows(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
-        UIView *b = gDrawBoard ?: gBoardView;
+        UIView *b = activeBoard();
         if (b && b.window && gCurrentArrows.count) drawArrowsCore(b, gArrowFlipped);
     });
 }
@@ -891,14 +891,13 @@ static motion::Settings readSettings() {
     s.outline=gArrowOutline;
     s.colors=gArrowEvalColor;
     s.grades=gTrackQuality;
-    s.labelAlpha=gEvalLabelAlpha;
-    s.buttonAlpha=gButtonAlpha;
-    s.arrowAlpha=gArrowAlpha;
+    s.opacity=gOpacity;
     return s;
 }
 
 static NSString *menuAction(motion::Action action, motion::Settings& s) {
     using motion::Action;
+    if (action == Action::Display || action == Action::RestoreGlobal) [gNotice removeFromSuperview];
     switch (action) {
         case Action::Appearance:
             motion::storeAppearance(NSUserDefaults.standardUserDefaults,s);
@@ -960,7 +959,7 @@ static NSString *menuAction(motion::Action action, motion::Settings& s) {
             break;
         case Action::Preset:
             s.arrows=3;
-            s.arrowAlpha=.3f;
+            s.opacity.arrows=s.opacity.opponentArrows=.3f;
             s.percent=true;
             s.thickness=1;
             s.maia=true;
@@ -985,9 +984,8 @@ static NSString *menuAction(motion::Action action, motion::Settings& s) {
         gArrowThick=arrowThickness[s.thickness];
         gArrowOutline=s.outline;
         gArrowEvalColor=s.colors;
-        gArrowAlpha=s.arrowAlpha;
-        gEvalLabelAlpha=s.labelAlpha;
-        gButtonAlpha=s.buttonAlpha;
+        gOpacity=s.opacity;
+        gNewGameQueue.bannerOpacity=gOpacity.effective(gOpacity.queue);
         redrawArrows();
         updateEvalBar();
         updateFloatBtn();
@@ -1051,11 +1049,17 @@ static void updateFloatBtn(void) {
         NSString *face = @"♟";
         if (result.window) face = gNewGameQueue.screenResult.outcome ?: CHResultText(result, gResultPlayer) ?: @"♟";
         else if (gEnabled && gBarHave && !gAutoPlayer.hidingHints) face = currentEvalText();
-        gFloatFace.alpha = result.window ? MAX(gButtonAlpha, .95) : gButtonAlpha;
-        NSString *prepared = (result.window || !gEnabled || !gButtonAlpha) ? nil : gAutoPlayer.preparedText;
+        gFloatFace.alpha = gOpacity.effective(result.window ? gOpacity.result : gOpacity.button);
+        if (gCountdownRing && gCountdownRing.opacity != gOpacity.effective(gOpacity.ring)) {
+            [CATransaction begin];
+            [CATransaction setDisableActions:YES];
+            gCountdownRing.opacity = gOpacity.effective(gOpacity.ring);
+            [CATransaction commit];
+        }
+        NSString *prepared = (result.window || !gEnabled) ? nil : gAutoPlayer.preparedText;
         if (!gCountdownRing) gFloatBtn.accessibilityValue = prepared ?
             [NSString stringWithFormat:@"%@ · Premove %@", face, prepared] : face;
-        if ([face isEqual:gFloatFace.text]) { [gBtnWin showPremove:prepared]; return; }
+        if ([face isEqual:gFloatFace.text]) { [gBtnWin showPremove:prepared opacity:gOpacity.effective(gOpacity.premove)]; return; }
         gFloatFace.text = face;
         gFloatFace.textColor = [face isEqual:@"WIN"] ? [UIColor colorWithRed:.69 green:.91 blue:.45 alpha:1] :
                                [face isEqual:@"LOSS"] ? [UIColor colorWithRed:1 green:.57 blue:.54 alpha:1] :
@@ -1064,7 +1068,7 @@ static void updateFloatBtn(void) {
         CGFloat h = 32;
         CGRect f = gFloatBtn.frame;
         gFloatBtn.frame = CGRectMake(MAX(0, MIN(f.origin.x, gBtnWin.bounds.size.width - w)), f.origin.y, w, h);
-        [gBtnWin showPremove:prepared];
+        [gBtnWin showPremove:prepared opacity:gOpacity.effective(gOpacity.premove)];
         gFloatFace.font = (face.length > 2)
             ? [UIFont boldSystemFontOfSize:13]
             : [UIFont systemFontOfSize:20];
@@ -1073,8 +1077,11 @@ static void updateFloatBtn(void) {
 
 static void showQualityToast(NSString *text, UIColor *color) {
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (!gFloatBtn || !gBtnWin) return;
+        CGFloat opacity = gOpacity.effective(gOpacity.notices);
+        if (!gFloatBtn || !gBtnWin || opacity <= 0) return;
+        [gNotice removeFromSuperview];
         UILabel *toast = [[UILabel alloc] init];
+        gNotice = toast;
         toast.text = text;
         toast.font = [UIFont boldSystemFontOfSize:13];
         toast.textColor = [UIColor whiteColor];
@@ -1089,7 +1096,7 @@ static void showQualityToast(NSString *text, UIColor *color) {
         toast.frame = CGRectMake(x, MAX(gBtnWin.safeAreaInsets.top, c.y - 40), w, h);
         toast.alpha = 0;
         [gBtnWin addSubview:toast];
-        [UIView animateWithDuration:0.2 animations:^{ toast.alpha = 1; }];
+        [UIView animateWithDuration:0.2 animations:^{ toast.alpha = opacity; }];
         [UIView animateWithDuration:0.3 delay:1.6 options:0
             animations:^{ toast.alpha = 0; }
             completion:^(BOOL fin) { [toast removeFromSuperview]; }];
@@ -1128,12 +1135,15 @@ static void updateEvalBar(void) {
         clearGrade();
         return;
     }
-    if (gGradeBadge && gGradeBadge.superview == board)
+    if (gGradeBadge && gGradeBadge.superview == board) {
+        gGradeBadge.alpha = gOpacity.effective(gOpacity.grade);
         CHPlaceBadge(gGradeBadge, board, gGradeSquare, detectBoardFlipped(board));
+    }
     if (!gShowEvalBar || !gBarHave) { removeEvalBar(); return; }
     double fraction = evalToWinPct(gBarWhiteEval, gBarIsMate, gBarMateWhite) / 100.;
     NSString *score = currentEvalText();
     if (!gScoreStrip) gScoreStrip = [CHScoreStrip new];
+    gScoreStrip.alpha = gOpacity.effective(gOpacity.bar);
     [gScoreStrip placeAbove:board fraction:fraction text:score];
 }
 

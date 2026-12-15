@@ -7,6 +7,7 @@ BOOL CHIsGameResultHost(UIView *view);
 
 @interface CHNewGameQueue : NSObject
 @property(nonatomic, weak) UIView *resultView;
+@property(nonatomic) CGFloat bannerOpacity;
 @property(nonatomic, strong) CHScreenResult *screenResult;
 @property(nonatomic, copy) void (^notice)(NSString *);
 @property(nonatomic, copy) void (^trace)(NSString *);

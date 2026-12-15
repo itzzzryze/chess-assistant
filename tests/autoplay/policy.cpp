@@ -1,4 +1,5 @@
 #include "../../AutoPlay/Clock.h"
+#include "../../Menu/OverlayOpacity.h"
 #include "../../AutoPlay/Position.h"
 #include "../../StockfishBridge.h"
 #include <cassert>
@@ -433,7 +434,30 @@ static void testOpening() {
     assert(partial.observe(next, 0) && partial.completed == 12);
 }
 
+static void testOpacity() {
+    motion::OverlayOpacity levels;
+    assert(levels.effective(levels.arrows)==.7f && levels.effective(levels.queue)==1);
+    levels.button=0;
+    levels.premove=.5f;
+    levels.master=.5f;
+    assert(levels.effective(levels.button)==0 && levels.effective(levels.premove)==.25f);
+    for (int i=0; i<=100; ++i) {
+        levels.master=i/100.f;
+        for (int j=0; j<=100; ++j) {
+            float alpha=j/100.f;
+            levels.hidden=true;
+            assert(levels.effective(alpha)==0);
+            levels.hidden=false;
+            assert(std::abs(levels.effective(alpha)-i*j/10000.f)<1e-6);
+        }
+    }
+    assert(levels.premove==.5f && levels.effective(NAN)==0);
+    assert(levels.effective(2)==1 && levels.effective(-1)==0);
+    std::puts("Overlay opacity, mute and restore tests passed");
+}
+
 int main() {
+    testOpacity();
     testClocks();
     testIncrements();
     testPacing();

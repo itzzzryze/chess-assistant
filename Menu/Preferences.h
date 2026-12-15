@@ -2,6 +2,42 @@
 #import "Motion.h"
 
 namespace motion {
+// Retain the three original defaults keys. Previously, predictions shared
+// the player's levels and several indicators depended on the button.
+struct OpacityField {
+    NSString *__unsafe_unretained key;
+    float OverlayOpacity::*level;
+    float OverlayOpacity::*legacy = nullptr;
+};
+inline constexpr OpacityField opacityFields[] = {
+    {@"ChessAssist_ArrowAlpha", &OverlayOpacity::arrows},
+    {@"ChessAssist_EvalLabelAlpha", &OverlayOpacity::labels},
+    {@"ChessAssist_ButtonAlpha", &OverlayOpacity::button},
+    {@"ChessAssist_MasterAlpha", &OverlayOpacity::master},
+    {@"ChessAssist_OpponentArrowAlpha", &OverlayOpacity::opponentArrows, &OverlayOpacity::arrows},
+    {@"ChessAssist_OpponentLabelAlpha", &OverlayOpacity::opponentLabels, &OverlayOpacity::labels},
+    {@"ChessAssist_BarAlpha", &OverlayOpacity::bar},
+    {@"ChessAssist_GradeAlpha", &OverlayOpacity::grade},
+    {@"ChessAssist_ResultAlpha", &OverlayOpacity::result, &OverlayOpacity::button},
+    {@"ChessAssist_PremoveAlpha", &OverlayOpacity::premove, &OverlayOpacity::button},
+    {@"ChessAssist_RingAlpha", &OverlayOpacity::ring, &OverlayOpacity::button},
+    {@"ChessAssist_QueueAlpha", &OverlayOpacity::queue},
+    {@"ChessAssist_NoticeAlpha", &OverlayOpacity::notices}
+};
+inline void storeOpacity(NSUserDefaults *d, const OverlayOpacity& levels) {
+    for (auto& f : opacityFields) [d setFloat:OverlayOpacity::clamp(levels.*f.level) forKey:f.key];
+    [d setBool:levels.hidden forKey:@"ChessAssist_HideOverlays"];
+}
+inline OverlayOpacity loadOpacity(NSUserDefaults *d) {
+    OverlayOpacity levels;
+    for (auto& f : opacityFields) {
+        if ([d objectForKey:f.key]) levels.*f.level = OverlayOpacity::clamp([d floatForKey:f.key]);
+        else if (f.legacy) levels.*f.level = levels.*f.legacy;
+    }
+    levels.hidden = [d boolForKey:@"ChessAssist_HideOverlays"];
+    return levels;
+}
+
 inline void storeAppearance(NSUserDefaults *d, const Settings& s) {
     [d setObject:@[@(s.accent[0]),@(s.accent[1]),@(s.accent[2]),@(s.accent[3])] forKey:@"ChessAssist_MenuRGB"];
     [d setBool:s.search forKey:@"ChessAssist_MenuSearch"];
@@ -41,6 +77,9 @@ inline void saveGlobal(NSUserDefaults *d) {
 inline bool restoreGlobal(NSUserDefaults *d) {
     NSDictionary *snapshot=[d dictionaryForKey:@"ChessAssistant.GlobalConfig.v1"];
     if (!snapshot.count) return false;
+    // Restoring an older snapshot must not retain a newer master mute.
+    for (auto& f : opacityFields) if (!snapshot[f.key]) [d removeObjectForKey:f.key];
+    if (!snapshot[@"ChessAssist_HideOverlays"]) [d removeObjectForKey:@"ChessAssist_HideOverlays"];
     for (NSString *key in snapshot) if (menuPreference(key)) [d setObject:snapshot[key] forKey:key];
     return true;
 }

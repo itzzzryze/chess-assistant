@@ -244,6 +244,16 @@ NSString *CHNewGameTime(NSString *title) { return timeControl(compact(title)); }
 }
 @synthesize resultView = _resultView;
 
+- (instancetype)init {
+    if ((self = [super init])) _bannerOpacity = 1;
+    return self;
+}
+
+- (void)setBannerOpacity:(CGFloat)value {
+    _bannerOpacity = MIN(1, MAX(0, value));
+    _cancelButton.alpha = _bannerOpacity;
+}
+
 - (void)status:(NSString *)message {
     if ([_lastStatus isEqual:message]) return;
     _lastStatus = message;
@@ -361,6 +371,7 @@ NSString *CHNewGameTime(NSString *title) { return timeControl(compact(title)); }
         _cancelButton.titleLabel.adjustsFontSizeToFitWidth = YES;
         [_cancelButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
         [_cancelButton addTarget:self action:@selector(cancel) forControlEvents:UIControlEventTouchUpInside];
+        _cancelButton.alpha = _bannerOpacity;
         [window addSubview:_cancelButton];
     }
     // Animating sheets may recreate the hit view between OCR samples.

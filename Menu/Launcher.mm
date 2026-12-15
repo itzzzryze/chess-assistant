@@ -26,7 +26,7 @@
 
 // A passive caption in the launcher's window. It never receives touches
 // or changes the host board's layout, even when dragged over a square.
-- (void)showPremove:(NSString *)text {
+- (void)showPremove:(NSString *)text opacity:(CGFloat)opacity {
     if (!text.length) { _ready.hidden = YES; return; }
     if (!_ready) {
         _ready = [UILabel new];
@@ -39,6 +39,7 @@
         _ready.userInteractionEnabled = NO;
         [_button.superview addSubview:_ready];
     }
+    _ready.alpha = opacity;
     _ready.hidden = NO;
     _ready.text = [@"↳ " stringByAppendingString:text];
     [self positionCaption];

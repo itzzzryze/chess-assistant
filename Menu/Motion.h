@@ -1,4 +1,5 @@
 #pragma once
+#include "OverlayOpacity.h"
 #import <MetalKit/MetalKit.h>
 #import "../AutoPlay/AutoPlayer.h"
 #import "../AutoPlay/BoardHUD.h"
@@ -15,7 +16,7 @@ struct Settings {
     bool enabled = true, maia = false, opponent = false, opponentMaia = false;
     bool percent = false, bar = true, labels = true, outline = true, colors = true, grades = true;
     int elo = 800, arrows = 1, predictions = 1, thickness = 2;
-    float arrowAlpha = .7f, labelAlpha = 1, buttonAlpha = 1;
+    OverlayOpacity opacity;
 };
 struct Game {
     int side = -1, depth = 0, count = 0, totals[Q_COUNT]{};

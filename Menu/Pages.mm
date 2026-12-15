@@ -282,34 +282,48 @@ void Panel::engines() {
 
 void Panel::board() {
     auto& s=model.settings;
+    auto& o=s.opacity;
+    auto opacity = [&](NSString *name,float& a) {
+        int n=slider(name,percent(a),lround(a*100),0,100);
+        if (n!=lround(a*100)) { a=n*.01f; act(Action::Display); }
+    };
     ksd::BeginColumn(.5f);
-    ksd::BeginColumnBox("Evaluation",0.55f);
+    ksd::BeginColumnBox("Visibility",.43f);
+    if (check(@"Hide overlays",o.hidden)) { o.hidden=!o.hidden; act(Action::Display); }
+    opacity(@"Master opacity",o.master);
+    if (button(@"Reset opacity")) { o=OverlayOpacity{}; act(Action::Display); }
+    note(@"The menu button still works at zero. Hiding overlays keeps Auto Play and the queue running.");
+    ksd::EndGroupBox();
+    ksd::BeginColumnBox("Board");
     bool percentMode = combo(@"Evaluation",@[@"Pawns",@"Win %"],s.percent);
     if (percentMode!=s.percent) { s.percent=percentMode; act(Action::Display); }
     if (check(@"Eval bar",s.bar)) { s.bar=!s.bar; act(Action::Display); }
+    opacity(@"Eval bar opacity",o.bar);
+    opacity(@"Move grades",o.grade);
     if (check(@"Eval labels",s.labels)) { s.labels=!s.labels; act(Action::Display); }
-    auto opacity = [&](NSString *name,float& a,int minimum) {
-        int n=slider(name,percent(a),lround(a*100),minimum,100);
-        if (n!=lround(a*100)) { a=n*.01f; act(Action::Display); }
-    };
-    opacity(@"Eval label opacity",s.labelAlpha,0);
-    ksd::EndGroupBox();
-    ksd::BeginColumnBox("Floating button");
-    opacity(@"Button opacity",s.buttonAlpha,0);
-    note(@"Drag to move. Long press to pause or resume.");
+    opacity(@"Eval label opacity",o.labels);
+    opacity(@"Opponent labels",o.opponentLabels);
     ksd::EndGroupBox();
     ksd::EndColumn();
     ksd::BeginColumn();
-    ksd::BeginColumnBox("Arrows");
-
+    ksd::BeginColumnBox("Arrows",.45f);
     int count=combo(@"Arrows",@[@"1",@"2",@"3"],s.arrows-1)+1;
     if (count!=s.arrows) { s.arrows=count; act(Action::Analysis); }
-
     int t=combo(@"Thickness",@[@"Fine",@"Thin",@"Medium",@"Thick"],s.thickness);
     if (t!=s.thickness) { s.thickness=t; act(Action::Display); }
-    opacity(@"Arrow opacity",s.arrowAlpha,1);
+    opacity(@"Arrow opacity",o.arrows);
+    opacity(@"Opponent arrows",o.opponentArrows);
     if (check(@"Arrow outline",s.outline)) { s.outline=!s.outline; act(Action::Display); }
     if (check(@"Color by evaluation",s.colors)) { s.colors=!s.colors; act(Action::Display); }
+    ksd::EndGroupBox();
+    ksd::BeginColumnBox("Button and alerts");
+    opacity(@"Button opacity",o.button);
+    opacity(@"Game result",o.result);
+    opacity(@"Premove indicator",o.premove);
+    opacity(@"Move timer ring",o.ring);
+    opacity(@"New game banner",o.queue);
+    opacity(@"Notices",o.notices);
+    note(@"Tap the game screen during the countdown to cancel the queue.");
     ksd::EndGroupBox();
     ksd::EndColumn();
 }

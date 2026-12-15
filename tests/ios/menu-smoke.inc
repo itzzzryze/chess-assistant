@@ -25,12 +25,38 @@ static void checkMotion(CHAutoPlayer *player, UILabel *clock) {
     model.game.totals[Q_EXCELLENT]=7;
     auto defaults=[[NSUserDefaults alloc] initWithSuiteName:@"dev.chess.BoardSmoke.openings"];
     [defaults removePersistentDomainForName:@"dev.chess.BoardSmoke.openings"];
+    // Migrate old shared levels, then test independent values and snapshots.
+    [defaults setFloat:0 forKey:@"ChessAssist_ButtonAlpha"];
+    [defaults setFloat:.25f forKey:@"ChessAssist_ArrowAlpha"];
+    motion::saveGlobal(defaults);
+    auto levels=motion::loadOpacity(defaults);
+    CHECK(!levels.hidden && levels.master==1 && levels.button==0 && levels.premove==0);
+    CHECK(levels.ring==0 && levels.result==0 && levels.opponentArrows==.25f);
+    levels.hidden=true;
+    levels.queue=0;
+    levels.premove=.5f;
+    motion::storeOpacity(defaults,levels);
+    CHECK(motion::restoreGlobal(defaults));
+    levels=motion::loadOpacity(defaults);
+    CHECK(!levels.hidden && levels.queue==1 && levels.premove==0);
+    int ordinal=0;
+    for (auto& f:motion::opacityFields) levels.*f.level=(++ordinal)*.05f;
+    levels.hidden=true;
+    motion::storeOpacity(defaults,levels);
+    motion::saveGlobal(defaults);
+    motion::storeOpacity(defaults,{});
+    CHECK(motion::restoreGlobal(defaults));
+    auto snapshot=motion::loadOpacity(defaults);
+    CHECK(snapshot.hidden);
+    for (auto& f:motion::opacityFields) CHECK(snapshot.*f.level==levels.*f.level);
+    [defaults removePersistentDomainForName:@"dev.chess.BoardSmoke.openings"];
     __block int saves=0;
     __block int scale=1;
     __block bool reduced=false;
     model.perform=^NSString *(motion::Action action,motion::Settings& s){
         ++saves;
         if (action==motion::Action::Power) s.enabled=!s.enabled;
+        if (action==motion::Action::Display) motion::storeOpacity(defaults,s.opacity);
         if (action==motion::Action::Appearance) {
             motion::storeAppearance(defaults,s);
             scale=s.scale;
@@ -242,6 +268,15 @@ static void checkMotion(CHAutoPlayer *player, UILabel *clock) {
         tap(label);
         frame(14);
         screenshot(label);
+        if ([label isEqual:@"Visuals"]) {
+            tap(@"Master opacity",.5f);
+            auto dimmed=motion::loadOpacity(defaults);
+            CHECK(dimmed.master>.4 && dimmed.master<.6);
+            tap(@"Hide overlays");
+            CHECK(motion::loadOpacity(defaults).hidden);
+            tap(@"Reset opacity");
+            CHECK(motion::loadOpacity(defaults).master==1 && !motion::loadOpacity(defaults).hidden);
+        }
         if ([label isEqual:@"Analysis"]) {
             tap(@"Review rating",.3f);
             [restored load:defaults];
