@@ -18,6 +18,9 @@ typedef NS_ENUM(NSInteger, CHGestureResult) {
 @property(nonatomic, copy) BOOL (^canContinue)(void);
 @property(nonatomic, copy) BOOL (^refreshPosition)(void);
 @property(nonatomic, copy) void (^awaitingBoard)(void);
+// A queued gesture leaves the board unchanged until the opponent moves.
+// Report delivery once without starting normal move confirmation or retry.
+@property(nonatomic, copy) void (^premoveSent)(void);
 @property(nonatomic, copy) void (^finished)(CHGestureResult);
 - (instancetype)initWithBoard:(UIView *)board move:(NSString *)move
                        flipped:(BOOL)flipped input:(autoplay::Input)input;

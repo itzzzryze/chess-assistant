@@ -70,9 +70,13 @@ The configured engine rating modestly adjusts familiar openings and the length o
 
 Turn on **Auto Play → Timing → Natural → Safe premoves** for bot practice. It starts off. While the opponent is thinking, the assistant can prepare a mate in one or an only legal reply after a forced move. For an ordinary recapture, the opponent must have just one legal capture on that square. You can have several defenders. The assistant considers the best retake in Stockfish’s top three that passes a material exchange check and stays within 0.35 pawns of the best move. It preserves forced mates. A short search can still overlook tactics.
 
-A green caption beside the floating menu button shows a prepared reply such as **↳ Qxf6**. A number like **+1** means another capture has a separate reply ready. The debug log records why a capture was skipped, matched or discarded.
+Enable premoves in the host app too. During the opponent’s turn, the assistant checks that the same gesture would be illegal after **every other legal opponent move**. It sends at most one qualifying reply per turn. Automatic and Drag use a continuous drag. Tap sends two taps. Other prepared responses stay local. Manual openings, repertoire choices, forced-only mode and touches take priority before submission.
 
-Replies are queued locally. When the exact expected position arrives, the assistant skips the thinking delay and rechecks the board, clock and legality before moving. Board updates and gestures still take time. If the opponent plays something else or preparation is incomplete, your usual engine and timing apply. Manual opening moves, your repertoire, **Forced moves only** and board touches take priority. Opponent predictions can stay off.
+- **Plan** means a local reply is available.
+- **Sending** means the gesture is in progress.
+- **Sent** means the gesture reached the board. Look for the host’s red squares to confirm acceptance. You can cancel an accepted premove on the board using the host’s own controls. Pausing the assistant cannot retract a gesture already sent.
+
+If the host reports the expected capture alone, the assistant allows 350 ms for the queued reply to appear, then reads the board again before attempting a fallback. If both moves arrive together, the final position confirms the premove immediately. A different opponent move uses a matching local reply or the normal engine. Opponent predictions can stay off.
 
 ### Auto new game
 

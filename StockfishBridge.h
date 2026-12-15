@@ -79,7 +79,9 @@ struct Premove {
     std::string move;
     bool onlyReply;
     std::string label;
-    bool matches(std::string_view fen) const {
+    std::string nativeResult; // empty if the gesture is unsafe before the turn
+    bool matches(std::string_view fen) const { return samePosition(position, fen); }
+    static bool samePosition(std::string_view position, std::string_view fen) {
         // Match all available fields. Four-field snapshots have no move counters,
         // but side, castling rights and en passant must still match exactly.
         if (position == fen) return true;

@@ -370,6 +370,30 @@ static std::string notation(const Position& pos, Move m) {
     return std::string(1, piece == 'P' ? uci[0] : piece) + "x" + uci.substr(2);
 }
 
+// The host stores coordinates, not our condition. Prove that those
+// coordinates cannot play a different move after any other legal reply.
+// For example, en passant might remove the defending pawn and leave
+// its square empty for a rook to slide onto without capturing anything.
+static std::string nativeResult(const std::string& fen, Move trigger, Move reply, Position& after) {
+    if (reply.type_of() != NORMAL) return {};
+    Position root;
+    StateInfo initial;
+    if (!load(root, initial, fen.c_str())) return {};
+    for (Move alternative : MoveList<LEGAL>(root)) {
+        if (alternative == trigger) continue;
+        StateInfo next;
+        root.do_move(alternative, next);
+        bool alsoLegal = MoveList<LEGAL>(root).contains(reply);
+        root.undo_move(alternative);
+        if (alsoLegal) return {};
+    }
+    StateInfo final;
+    after.do_move(reply, final);
+    auto result = after.fen();
+    after.undo_move(reply);
+    return result;
+}
+
 Premoves preparePremoves(Ticket ticket, const std::string& fen, const PlanUpdate& update) {
     Position pos;
     StateInfo root;
@@ -400,7 +424,8 @@ Premoves preparePremoves(Ticket ticket, const std::string& fen, const PlanUpdate
         pos.do_move(m, next);
         const MoveList<LEGAL> replies(pos);
         auto queue = [&](Move reply) {
-            plans.push_back({pos.fen(), UCIEngine::move(reply, false), replies.size() == 1, notation(pos, reply)});
+            plans.push_back({pos.fen(), UCIEngine::move(reply, false), replies.size() == 1,
+                             notation(pos, reply), nativeResult(fen, m, reply, pos)});
             report("ready: " + plans.back().label);
         };
         if (forced && replies.size()) {

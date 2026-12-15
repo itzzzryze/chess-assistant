@@ -19,6 +19,7 @@
 @property(nonatomic) int moved;
 @property(nonatomic) int moveNumber;
 @property(nonatomic) int premoveCase;
+@property(nonatomic, copy) NSString *queued;
 - (void)start;
 @end
 
@@ -114,50 +115,73 @@ bool validPolicy(NSString *fen, const MaiaResult& result) {
         EngineBoard *b = weakSelf;
         return b && board == b && player == b.black && flip == b.black && [fen isEqualToString:b.position];
     };
+    _player.validPremoveBoard = _player.validBoard;
     _player.notice = ^(NSString *message) { [weakSelf finish:message]; };
 }
 
-// Use the real serialized Stockfish worker and a UIKit board. First verify
-// the miss path, then a confirmed capture and a forced mate on a long clock.
+// Use real board events, then model acceptance, a declined capture and
+// an app that ignores the premove because the host setting is disabled.
 - (void)checkPremove:(int)scenario {
-    BOOL flipped = scenario == 4;
+    BOOL flipped = scenario >= 4;
     [self configureSide:flipped];
     _premoveCase = scenario;
+    _queued = nil;
     BOOL mate = scenario == 3;
-    _moveNumber = flipped ? 9 : mate ? 41 : 15;
+    _moveNumber = scenario == 5 ? 7 : flipped ? 9 : mate ? 41 : 15;
     auto options = _player.options;
     options.safePremoves = YES;
+    options.input = flipped ? autoplay::Input::Automatic : autoplay::Input::Tap;
     options.alternateEnabled = YES;
     options.alternatePercent = 100;
     NSString *root = mate ? @"7k/8/5K2/6Q1/8/8/8/8 b - - 0 40" : @"4k3/8/8/3q4/3P4/2P5/8/4K3 b - - 0 14";
     if (flipped) root = @"rnbq1rk1/pp3ppp/2pp1n2/8/2PPp3/2P1P1P1/P3NPBP/R1BQK2R w KQ - 0 9";
+    if (scenario == 5) root = @"r1bqk2r/ppp2pp1/2np1n1p/2b1p3/2B1P3/3P1N1P/PPPN1PP1/R1BQK2R w KQkq - 2 7";
     [self observe:root];
     if (flipped) {
         [_player menuOpened];
-        [_player menuClosed]; // repeated observation, re-arm after settings
+        [_player menuClosed];
     } else [_player preparePremoves];
-    // Queue behind preparation, so no sleeps or assumptions about NNUE speed.
-    EngineGo(root.UTF8String, 1, 3500, 1, ^(const EngineLine *, int) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (self.selected >= 0 || self.releases) { [self finish:@"A premove touched the opponent turn"]; return; }
-            if (!self.player.hasPreparedPremoves) { [self finish:@"Expected a prepared reply"]; return; }
-            if (flipped && ![self.player.preparedText isEqual:@"Nxe4"]) {
-                [self finish:@"Missing Black recapture caption"]; return;
-            }
-            NSString *next = apply(root, flipped ? @"g2e4" : mate ? @"h8h7" : scenario == 1 ? @"d5d6" : @"d5d4");
-            self.expected = flipped ? @"f6e4" : mate ? @"g5g7" : scenario == 1 ? @"e1f2" : @"c3d4";
-            [self observe:next];
-            EngineCancel();
-            BOOL played = [self.player offerPremove:next board:self];
-            if (self.player.hasPreparedPremoves || played != (scenario != 1) || (played && self.selected < 0)) {
-                [self finish:@"Conditional move did not match the confirmed turn"]; return;
-            }
-            if (!played) {
-                options.typicalTime = 0;
-                [self.player offer:self.expected alternative:nil fen:next board:self choices:autoplay::Choices{}];
-            }
-        });
+    // A real release invokes resolvePremove on the following run loop.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        if (self.completion && self.premoveCase == scenario) [self finish:@"Premove did not complete"];
     });
+}
+
+- (void)resolvePremove {
+    int scenario = _premoveCase;
+    if (!_player.hasPreparedPremoves || ![_player.preparedText hasPrefix:@"Sent "]) {
+        [self finish:@"Gesture did not reach sent state"]; return;
+    }
+    NSString *trigger = scenario == 5 ? @"f3e5" : scenario == 4 ? @"g2e4" : scenario == 3 ? @"h8h7" :
+                        scenario == 1 ? @"d5d6" : @"d5d4";
+    NSString *next = apply(_position, trigger);
+    NSString *final = apply(next, _queued);
+    if (!next || (final != nil) != (scenario != 1)) { [self finish:@"Unsafe native reply"]; return; }
+    _expected = scenario == 1 ? @"e1f2" : _queued;
+    EngineCancel();
+    if (scenario != 3) {
+        [self observe:next];
+        BOOL offered = [_player offerPremove:next board:self];
+        if (offered != (scenario != 1) || _selected >= 0) {
+            [self finish:@"Unexpected input before host queue resolved"]; return;
+        }
+    }
+    if (scenario == 1) {
+        _player.options.typicalTime = 0;
+        [_player offer:_expected alternative:nil fen:next board:self choices:autoplay::Choices{}];
+    } else if (scenario != 2) {
+        // Scenario 3 coalesces both plies. Black publishes them separately.
+        [self observe:final];
+        if (_player.completed != _moveNumber || ![_player.lastMove hasPrefix:_queued] ||
+            ![_player.lastMove containsString:@"Premove confirmed"]) {
+            [self finish:@"Host premove was not confirmed"]; return;
+        }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 550 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+            if (self.selected >= 0 || self.releases) { [self finish:@"Duplicate premove"]; return; }
+            if (scenario == 5) [self beginSide:NO];
+            else [self checkPremove:scenario + 1];
+        });
+    } // Scenario 2 ignores the native gesture and waits for normal input.
 }
 
 - (void)beginSide:(BOOL)black {
@@ -284,6 +308,19 @@ bool validPolicy(NSString *fen, const MaiaResult& result) {
     int to = [self squareAtTouch:touches.anyObject];
     NSString *played = [NSString stringWithFormat:@"%c%c%c%c", 'a' + _selected % 8, '1' + _selected / 8,
                         'a' + to % 8, '1' + to / 8];
+    if (_premoveCase && !_queued) {
+        NSString *wanted = _premoveCase == 5 ? @"c6e5" : _premoveCase == 4 ? @"f6e4" :
+                           _premoveCase == 3 ? @"g5g7" : @"c3d4";
+        if ((![played isEqual:wanted] && !(_premoveCase == 5 && [played isEqual:@"d6e5"])) ||
+            _moved != (_black ? 8 : 0) || _player.canPlayOnce) {
+            [self finish:@"Wrong opponent-turn gesture"]; return;
+        }
+        _queued = played;
+        _selected = -1;
+        _moved = _releases = 0;
+        dispatch_async(dispatch_get_main_queue(), ^{ [self resolvePremove]; });
+        return;
+    }
     NSString *after = apply(_position, played);
     if (!after || ![played isEqualToString:_expected] || _moved != (_black ? 8 : 0)) {
         [self finish:@"Delivered squares differed from engine move"];
@@ -299,8 +336,7 @@ bool validPolicy(NSString *fen, const MaiaResult& result) {
             if ([self.player.lastMove containsString:@"Premove"] != (self.premoveCase != 1)) {
                 [self finish:@"Premove status did not match the delivered move"]; return;
             }
-            if (self.premoveCase < 4) [self checkPremove:self.premoveCase + 1];
-            else [self beginSide:NO];
+            [self checkPremove:self.premoveCase + 1];
         } else if (self.black) [self stockfish:NO];
         else [self maia:NO];
     });

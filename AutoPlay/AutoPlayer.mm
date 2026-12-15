@@ -3,6 +3,7 @@
 #import "BoardInput.h"
 #import "PlayerClock.h"
 #include "Position.h"
+#include "NativePremove.h"
 #import "../engine.h"
 
 using namespace autoplay;
@@ -51,6 +52,8 @@ NSString *durationText(double seconds) {
     ClockSide _lastSource;
     NSString *_primary, *_alternative;
     chess::Premoves _premoves;
+    NativePremove _native;
+    CHBoardInput *_nativeInput;
     Choices _choices;
     BOOL _menu, _once, _early, _waiting, _noMove;
     BOOL _suspended, _needsFresh, _resumePlan, _resumeDrag, _ownsIdleTimer;
@@ -209,6 +212,9 @@ NSString *durationText(double seconds) {
 
 - (void)stopInput {
     ++_generation;
+    CHBoardInput *pending = _nativeInput;
+    _nativeInput = nil;
+    [pending cancel];
     if (!_premoves.empty()) {
         _premoves.clear();
         if (_preparedChanged) _preparedChanged();
@@ -239,6 +245,7 @@ NSString *durationText(double seconds) {
     [_heldTouches removeAllObjects];
     _board = nil;
     _game = {};
+    _native = {};
     _slot = book::Slot::Unknown;
     _clock = {};
     _gains = {};
@@ -302,6 +309,13 @@ NSString *durationText(double seconds) {
     const BOOL wasOurTurn = _game.ourTurn();
     if (orientationChanged || takeback || b.initial()) _gains = {};
     if (_game.observe(b, int(player))) {
+        if (orientationChanged || takeback || b.initial()) _native = {};
+        const auto sentMove = _native.plan.move;
+        bool confirmedNative = _native.advance(fen.UTF8String, now());
+        if (confirmedNative) {
+            _lastMove = [NSString stringWithFormat:@"%s · Premove confirmed", sentMove.c_str()];
+            if (_trace) _trace(_lastMove);
+        }
         if (!player) _slot = book::Slot::White;
         else if (b.initial()) _slot = book::Slot::Unknown;
         else if (b.turn == 1 && !_game.completed) _slot = book::firstMove(b);
@@ -348,7 +362,7 @@ NSString *durationText(double seconds) {
                     break;
                 }
         }
-        if (!_premoves.empty() && _trace)
+        if (!confirmedNative && !_premoves.empty() && _trace)
             _trace(match ? [@"Premove matched " stringByAppendingString:match] : @"Premove discarded · turn did not match");
         [self invalidateSuggestion];
         _clock = {};
@@ -398,9 +412,66 @@ NSString *durationText(double seconds) {
 
 - (NSString *)preparedText {
     if (!self.hasPreparedPremoves) return nil;
-    NSString *first = @(_premoves.front().label.c_str());
-    return _premoves.size() == 1 ? first :
-        [NSString stringWithFormat:@"%@ +%zu", first, _premoves.size() - 1];
+    if (_native.sent) return [NSString stringWithFormat:@"Sent %s", _native.plan.label.c_str()];
+    if (_nativeInput) return [NSString stringWithFormat:@"Sending %s", _native.plan.label.c_str()];
+    return [NSString stringWithFormat:@"Plan %s", _premoves.front().label.c_str()];
+}
+
+- (BOOL)canSubmitPremove {
+    return !_menu && [self premovesEnabled] && !_game.ourTurn() && !_heldTouches.count &&
+           UIApplication.sharedApplication.applicationState == UIApplicationStateActive &&
+           _validPremoveBoard && _validPremoveBoard(_board, _game.player, _flipped, _fen);
+}
+
+- (void)submitPremove {
+    if (_native.attempted || ![self canSubmitPremove]) return;
+    const auto *opening = CHOpening(_options.repertoire, _slot);
+    for (const auto& candidate : _premoves) {
+        if (candidate.nativeResult.empty()) continue;
+        if (opening && _game.completed < 10) {
+            const auto *reply = book::lookup(*opening, candidate.position);
+            if (reply && candidate.move != reply->uci) continue;
+        }
+        if (_options.clockSide != ClockSide::Off) {
+            double seconds = [self clockValue];
+            if (seconds == 0 || (_options.requireClock && seconds < 0)) return;
+        }
+        if (_native.begin(candidate)) break;
+    }
+    if (!_native.attempted) return;
+    NSUInteger generation = _generation;
+    if ((_refreshPosition && !_refreshPosition()) || generation != _generation || ![self canSubmitPremove]) return;
+
+    // A continuous drag can land on our own occupied square without a
+    // separate selection. Honor a user who explicitly chose two taps.
+    Input mode = _options.input == Input::Tap ? Input::Tap : Input::Drag;
+    CHBoardInput *input = [[CHBoardInput alloc] initWithBoard:_board move:@(_native.plan.move.c_str())
+                                                    flipped:_flipped input:mode];
+    if (!input) return;
+    __weak CHAutoPlayer *weakSelf = self;
+    input.timing = QuickGesture;
+    input.refreshPosition = _refreshPosition;
+    input.canContinue = ^BOOL{
+        CHAutoPlayer *owner = weakSelf;
+        return owner && generation == owner->_generation && [owner canSubmitPremove];
+    };
+    input.premoveSent = ^{
+        CHAutoPlayer *owner = weakSelf;
+        if (!owner || generation != owner->_generation) return;
+        owner->_nativeInput = nil;
+        owner->_native.sent = true;
+        if (owner.trace) owner.trace([NSString stringWithFormat:@"Premove sent %s", owner->_native.plan.move.c_str()]);
+        if (owner.preparedChanged) owner.preparedChanged();
+    };
+    input.finished = ^(CHGestureResult result) {
+        CHAutoPlayer *owner = weakSelf;
+        if (!owner || generation != owner->_generation) return;
+        owner->_nativeInput = nil;
+        if (owner.trace) owner.trace([NSString stringWithFormat:@"Premove gesture stopped (%ld) · local only", (long)result]);
+        if (owner.preparedChanged) owner.preparedChanged();
+    };
+    _nativeInput = input;
+    [input start];
 }
 
 - (void)preparePremoves {
@@ -412,6 +483,7 @@ NSString *durationText(double seconds) {
         self->_premoves.clear();
         for (const auto& plan : plans)
             if (!self.options.forcedOnly || plan.onlyReply) self->_premoves.push_back(plan);
+        if (!self->_premoves.empty()) [self submitPremove];
         if (self.preparedChanged) self.preparedChanged();
     });
 }
@@ -526,6 +598,8 @@ NSString *durationText(double seconds) {
             // A real board touch disarms speculative replies, even if the
             // finger lifts in time for normal play on the next turn.
             [self stopInput];
+            _native = {};
+            _native.attempted = true; // never queue over a manual premove
             if (!_heldTouches) _heldTouches = [NSHashTable weakObjectsHashTable];
             [_heldTouches addObject:touch];
         }
@@ -628,6 +702,12 @@ NSString *durationText(double seconds) {
     }
     _deadline.constrain(_turnStart, time, remaining, _decision, _level, int(_options.hurrySeconds));
     const double wait = _deadline.wait(time);
+    // Give the host time to consume a sent gesture. beginInput polls the
+    // actual board again before allowing a fallback if the queue was off.
+    if (_native.fallbackAt > time) {
+        [self tickAfter:_native.fallbackAt - time];
+        return;
+    }
     if (wait <= 0.005) { [self beginInput]; return; }
     if (_countdown && _options.showCountdown && _deadline.due - _countdownStart >= 0.5)
         _countdown(wait / (_deadline.due - _countdownStart), NSInteger(ceil(wait)));
@@ -650,6 +730,10 @@ NSString *durationText(double seconds) {
         return;
     }
     _waiting = NO;
+    if (_native.fallbackAt) {
+        if (_trace) _trace(@"No board change after sent premove · fallback");
+        _native = {};
+    }
     if (_countdown) _countdown(-1, 0);
     Input mode = _options.input;
     if (mode == Input::Automatic && (_prefersDrag || _resumeDrag)) mode = Input::Drag;

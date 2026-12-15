@@ -195,7 +195,7 @@ void Panel::play() {
     note(timing);
     if (!pace) {
         if (check(@"Safe premoves",o.safePremoves)) { o.safePremoves=!o.safePremoves; act(Action::Analysis); }
-        if (o.safePremoves) note(@"A reply under the menu button is ready. It plays only if the expected move happens.");
+        if (o.safePremoves) note(@"Enable premoves in Chess.com. Sent means a gesture was sent. Red squares confirm the queue. Plan stays local.");
     }
     if (pace) {
         if (check(@"Jitter",o.jitterEnabled)) { o.jitterEnabled = !o.jitterEnabled; act(Action::Save); }

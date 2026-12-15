@@ -34,6 +34,7 @@
 @interface CHAutoPlayer : NSObject
 @property(nonatomic, readonly) CHAutoOptions *options;
 @property(nonatomic, copy) BOOL (^validBoard)(UIView *, NSInteger, BOOL, NSString *);
+@property(nonatomic, copy) BOOL (^validPremoveBoard)(UIView *, NSInteger, BOOL, NSString *);
 @property(nonatomic, copy) void (^trace)(NSString *);
 @property(nonatomic, copy) void (^notice)(NSString *);
 @property(nonatomic, copy) void (^countdown)(double fraction, NSInteger seconds);

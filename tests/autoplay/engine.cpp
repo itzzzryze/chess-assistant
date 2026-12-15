@@ -3,6 +3,7 @@
 #include "../../AutoPlay/Position.h"
 #include "../../AutoPlay/BoardHistory.h"
 #include "../../AutoPlay/MoveGrade.h"
+#include "../../AutoPlay/NativePremove.h"
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -200,6 +201,36 @@ static void checkRepertoire() {
     std::printf("Verified %zu openings and %d legal book replies\n", ids.size(), count);
 }
 
+static void checkNative(const char *root, const Premove& plan) {
+    // Independently enumerate every opponent response. A native premove
+    // must be legal after exactly one, with precisely the expected result.
+    char moves[256 * 6]{};
+    int count = legalMoves(root, moves, 256);
+    int matched = 0;
+    autoplay::Decision info;
+    std::string after, final;
+    for (int i = 0; i < count; ++i) {
+        CHECK(inspectMove(root, moves + i * 6, info, after));
+        bool legal = inspectMove(after.c_str(), plan.move.c_str(), info, final);
+        CHECK(legal == plan.matches(after));
+        if (legal) {
+            CHECK(plan.nativeResult == final);
+            ++matched;
+        }
+    }
+    CHECK(matched == 1);
+    autoplay::NativePremove queue;
+    CHECK(queue.begin(plan) && !queue.begin(plan));
+    queue.sent = true;
+    CHECK(!queue.begin(plan));
+    auto combined = queue, declined = queue;
+    CHECK(combined.advance(plan.nativeResult, 10) && !combined.attempted);
+    CHECK(!declined.advance("different", 10) && !declined.attempted && !declined.fallbackAt);
+    CHECK(!queue.advance(plan.position, 10) && queue.fallbackAt > 10);
+    CHECK(queue.advance(plan.nativeResult, 10.1) && !queue.sent && !queue.fallbackAt);
+    CHECK(!queue.advance(plan.nativeResult, 10.2));
+}
+
 static void checkPremoves() {
     const auto ticket = currentTicket();
     const auto expect = [&](const char *fen, const char *opponent, const char *reply, bool mate) {
@@ -210,6 +241,7 @@ static void checkPremoves() {
         CHECK(plans.size() == 1 && plans[0].position == after && plans[0].move == reply);
         CHECK(inspectMove(after.c_str(), reply, move, final));
         CHECK(move.mateInOne == mate && plans[0].onlyReply == (move.legal == 1));
+        checkNative(fen, plans[0]);
     };
     expect("7k/8/5K2/6Q1/8/8/8/8 b - - 0 40", "h8h7", "g5g7", true);
     expect("8/8/8/8/6q1/5k2/8/7K w - - 0 40", "h1h2", "g4g2", true);
@@ -220,6 +252,8 @@ static void checkPremoves() {
     // actual successor's turn, rights, counters and legal recapture square.
     struct Example { const char *root, *capture, *allowed; };
     for (const auto& test : std::vector<Example>{
+        {"r1bqk1nr/ppp2pp1/2np3p/2b1p3/2B1P3/3P1N1P/PPP2PP1/RNBQK2R w KQkq - 0 6", "f3e5", "d6e5 c6e5"},
+        {"r1bqk2r/ppp2pp1/2np1n1p/2b1p3/2B1P3/3P1N1P/PPPN1PP1/R1BQK2R w KQkq - 2 7", "f3e5", "c6e5 d6e5"},
         {"rnbqkb1r/pp3ppp/2p1pn2/3p2B1/2PP4/2N5/PP2PPPP/R2QKBNR w KQkq - 0 5", "g5f6", "d8f6 g7f6"},
         {"rnbq1rk1/pp3ppp/2pp1n2/8/2PPp3/2P1P1P1/P3NPBP/R1BQK2R w KQ - 0 9", "g2e4", "f6e4"},
         {"rn1q1rk1/pp3ppp/2p2n2/3p3b/P1PPp3/2P1P1PP/4NPB1/R1BQ1RK1 w - - 1 12", "c4d5", "c6d5 f6d5 d8d5"},
@@ -243,10 +277,19 @@ static void checkPremoves() {
             CHECK(plan.matches(after.substr(0,after.rfind(' ',after.rfind(' ')-1))));
             CHECK(std::string(test.allowed).find(plan.move) != std::string::npos);
             CHECK(inspectMove(after.c_str(), plan.move.c_str(), move, final) && move.capture && !move.riskyExchange);
+            checkNative(test.root, plan);
+            if (std::string(test.capture) == "f3e5") CHECK(plans.front().move == plan.move);
             ++hits;
         }
         CHECK(events > 0 && hits == 1);
     }
+    // After ...d5 a knight could take d5, but exd6 e.p. could also
+    // remove d5, allowing an unintended quiet Rd5. Keep that plan local.
+    const char *ep = "7k/8/8/r2pP3/5N2/8/8/7K w - d6 0 15";
+    auto unsafe = preparePremoves(ticket, ep);
+    CHECK(!unsafe.empty() && unsafe.front().move == "a5d5" && unsafe.front().nativeResult.empty());
+    autoplay::NativePremove queue;
+    CHECK(!queue.begin(unsafe.front()));
     for (const char *fen : {
         "invalid", "7k/8/5K2/6Q1/8/8/p7/8 b - - 0 40", // Kh7 isn't forced
         "7k/6Q1/5K2/8/8/8/8/8 b - - 1 41", // game over

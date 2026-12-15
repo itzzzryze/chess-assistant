@@ -1054,7 +1054,7 @@ static void updateFloatBtn(void) {
         gFloatFace.alpha = result.window ? MAX(gButtonAlpha, .95) : gButtonAlpha;
         NSString *prepared = (result.window || !gEnabled || !gButtonAlpha) ? nil : gAutoPlayer.preparedText;
         if (!gCountdownRing) gFloatBtn.accessibilityValue = prepared ?
-            [NSString stringWithFormat:@"%@ · Premove ready %@", face, prepared] : face;
+            [NSString stringWithFormat:@"%@ · Premove %@", face, prepared] : face;
         if ([face isEqual:gFloatFace.text]) { [gBtnWin showPremove:prepared]; return; }
         gFloatFace.text = face;
         gFloatFace.textColor = [face isEqual:@"WIN"] ? [UIColor colorWithRed:.69 green:.91 blue:.45 alpha:1] :
@@ -1262,6 +1262,12 @@ static void configureAutoPlay(void) {
     gAutoPlayer.validBoard = ^BOOL(UIView *board, NSInteger player, BOOL flipped, NSString *fen) {
         return gEnabled && !gNewGameQueue.resultView.window && !gPuzzleCtx && !gOpponentFen && gMyColor == player && board == activeBoard() &&
                board != gPuzzleBoard && board == gSearchBoard && [fen isEqualToString:gLastFen] &&
+               isBoardOnScreen(board) && detectBoardFlipped(board) == flipped;
+    };
+    gAutoPlayer.validPremoveBoard = ^BOOL(UIView *board, NSInteger player, BOOL flipped, NSString *fen) {
+        return gEnabled && !gShowingResult && !gNewGameQueue.resultView.window && !gPuzzleCtx &&
+               gMyColor == player && board == activeBoard() && board != gPuzzleBoard &&
+               board == gOpponentBoard && [fen isEqualToString:gOpponentFen] &&
                isBoardOnScreen(board) && detectBoardFlipped(board) == flipped;
     };
     gAutoPlayer.trace = ^(NSString *text) { dbg([@"Auto Play " stringByAppendingString:text]); };

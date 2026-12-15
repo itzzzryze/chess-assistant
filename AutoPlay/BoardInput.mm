@@ -206,6 +206,12 @@ using AutoStep = AutoPlaySequence::Step;
     [self performStep];
 }
 
+- (BOOL)refreshPremove {
+    if ((!_refreshPosition || _refreshPosition()) && [self ready]) return YES;
+    [self stop:CHGestureStopped];
+    return NO;
+}
+
 - (void)performStep {
     if (_ended) return;
     if (![self ready]) {
@@ -247,6 +253,7 @@ using AutoStep = AutoPlaySequence::Step;
     }
 
     // Avoid selecting a piece when a partial overlay already blocks the drop.
+    if (_premoveSent && _sequence.step == AutoStep::Place && ![self refreshPremove]) return;
     if (_sequence.step != AutoStep::Place && ![self destinationOpen]) { [self stop:CHGestureCovered]; return; }
     CGPoint point = [self point:_sequence.step == AutoStep::Place ? _to : _from];
     UIView *target = [_window hitTest:point withEvent:nil];
@@ -283,6 +290,9 @@ using AutoStep = AutoPlaySequence::Step;
         // A sheet or alert can cover the board after touchesBegan. Cancel
         // rather than releasing through it, including during a continuous drag.
         if (![self destinationOpen]) { [self stop:CHGestureCovered]; return; }
+        // The opponent can move while a gesture is in flight.
+        if (_premoveSent && remaining <= 1 && _sequence.step != AutoStep::Select &&
+            ![self refreshPremove]) return;
         CGPoint point = event.contact.currentPoint;
         if (remaining > 0) {
             CGPoint end = [self point:_to];
@@ -302,7 +312,13 @@ using AutoStep = AutoPlaySequence::Step;
 
 - (void)gestureEnded {
     _sequence.gestureEnded(_promotion != nil);
-    if (_sequence.step == AutoStep::Verify) { [self awaitConfirmation]; return; }
+    if (_sequence.step == AutoStep::Verify) {
+        if (_premoveSent) {
+            _ended = YES;
+            _premoveSent();
+        } else [self awaitConfirmation];
+        return;
+    }
     if (_sequence.step == AutoStep::Promote) {
         // A system sheet can take longer to appear than an inline picker.
         _promotionUntil = NSProcessInfo.processInfo.systemUptime + 1.5;
