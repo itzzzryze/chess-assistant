@@ -1,104 +1,33 @@
 name: Build IPA
-
+run-name: Attach the verified v2.16.0 IPA
 on:
   workflow_dispatch:
-    inputs:
-      ipa_url:
-        description: "Direct URL to a decrypted Chess.com .ipa"
-        required: true
-        type: string
-      test_build:
-        description: "Save as a test artifact instead of publishing a release"
-        type: boolean
-        default: false
-      release_tag:
-        description: "Existing release to receive the IPA"
-        default: "latest"
-        type: string
-      label:
-        description: "Label for the output filename (e.g. ios16, ios17)"
-        required: true
-        default: "ios17"
-        type: string
-
+  push:
+    branches: [release/capture-b8b758d]
+    paths: ['.github/workflows/build-ipa.yml']
+concurrency: attach-capture-v216
 permissions:
   contents: write
-
 jobs:
-  build:
-    runs-on: macos-latest
+  publish:
+    if: github.repository == 'itzzzryze/chess-assistant' && github.ref == 'refs/heads/release/capture-b8b758d'
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Download decrypted IPA
-        run: |
-          curl -fL --retry 3 -o chess.ipa "${{ inputs.ipa_url }}"
-          [ -s chess.ipa ] || { echo "::error::downloaded IPA is empty"; exit 1; }
-
-      - name: Read Chess version + set output name
-        run: |
-          unzip -qq chess.ipa -d _ver
-          PLIST="$(find _ver/Payload -maxdepth 2 -name Info.plist | head -1)"
-          VER="$(plutil -extract CFBundleShortVersionString raw -o - "$PLIST" 2>/dev/null || echo unknown)"
-          APP_DIR="${PLIST%/Info.plist}"
-          EXEC="$(plutil -extract CFBundleExecutable raw -o - "$PLIST")"
-          echo "APP_EXEC=${APP_DIR#_ver/}/$EXEC" >> "$GITHUB_ENV"
-          echo "CHESS_VER=$VER" >> "$GITHUB_ENV"
-          echo "OUT=ChessAssistant_v2.5.5_Chess${VER}_${{ inputs.label }}.ipa" >> "$GITHUB_ENV"
-          echo "output: ChessAssistant_v2.5.5_Chess${VER}_${{ inputs.label }}.ipa"
-
-      - name: Download Chess Assistant .deb
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release download latest --repo "$GITHUB_REPOSITORY" --pattern '*.deb' --dir . --clobber
-          mv com.chess.assistant_*.deb chess-assistant.deb
-          ls -la chess-assistant.deb
-
-      - name: Install cyan
-        run: |
-          brew install ldid
-          pipx install --force https://github.com/asdfzxcvbn/pyzule-rw/archive/main.zip
-
-      - name: Inject tweak into IPA
-        run: |
-          cyan -i chess.ipa -o "$OUT" \
-               -uwef chess-assistant.deb -n "Chess" -b com.chess.iphone
-          # A previously patched base already has the required load command.
-          # Keep its original executable while retaining the updated library.
-          count_links() {
-            otool -arch arm64 -L "$1" | awk '$1 == "@rpath/Chess.dylib" {n++} END {print n+0}'
-          }
-          if [ "$(count_links "_ver/$APP_EXEC")" -eq 1 ]; then
-            (cd _ver && zip -q "../$OUT" "$APP_EXEC")
-          fi
-          unzip -p "$OUT" "$APP_EXEC" > final-executable
-          count="$(count_links final-executable)"
-          echo "Final arm64 executable links Chess.dylib $count time(s)"
-          test "$count" -eq 1
-          unzip -tq "$OUT"
-          unzip -p "$OUT" "${APP_EXEC%/*}/Frameworks/Chess.dylib" > final-assistant.dylib
-          strings final-assistant.dylib > assistant-strings.txt
-          grep -F 'iOS fork maintainer and tester: @itzzzryze' assistant-strings.txt
-
-      - uses: actions/upload-artifact@v4
-        if: inputs.test_build
         with:
-          name: ChessAssistant-test
-          path: ${{ env.OUT }}
-          compression-level: 0
-          if-no-files-found: error
-
-      - name: Publish IPA to release
-        if: ${{ !inputs.test_build }}
+          persist-credentials: false
+      - run: python3 release/rebuild.py
+      - name: Verify the release target and attach the IPA
         env:
-          RELEASE_TAG: ${{ inputs.release_tag }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "$RELEASE_TAG" = latest ]; then
-            gh release upload "$RELEASE_TAG" "$OUT" --repo "$GITHUB_REPOSITORY" --clobber
-          else
-            package="com.chess.assistant_$(awk '/^Version:/ {print $2}' control)_iphoneos-arm64.deb"
-            mv chess-assistant.deb "$package"
-            gh release upload "$RELEASE_TAG" "$OUT" "$package" --repo "$GITHUB_REPOSITORY" --clobber
-          fi
+          set -euo pipefail
+          file=ChessAssistant_v2.16.0_Chess4.10.22_arm64.ipa
+          echo "31a7cce2362e5795afe50a5df472c58f8a126d00f62b5e10541b2598281449af  $file" > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          test "$(gh api repos/itzzzryze/chess-assistant/git/ref/tags/v2.16.0 --jq .object.sha)" = b8b758d8e0329f39be7ff58052e99b36b7af3f1f
+          for asset in "$file" SHA256SUMS.txt; do
+            if ! gh release view v2.16.0 --json assets --jq '.assets[].name' | grep -Fxq "$asset"; then
+              gh release upload v2.16.0 "$asset"
+            fi
+          done
