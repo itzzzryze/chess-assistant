@@ -48,7 +48,7 @@ static void later(int ms, dispatch_block_t block) {
 void RunEngineGame(UIView *container, UILabel *clock, void (^done)(NSString *));
 #else
 // Fast UI-only mode works without downloading the model or Stockfish.
-void EnginePreparePremoves(const char *, void (^done)(const chess::Premoves&)) { done({}); }
+void EnginePreparePremoves(const char *, PlanProgress) {}
 
 bool chess::inspectMove(const char *fen, const char *move, Decision& d, std::string& after) {
     Board board;
@@ -706,10 +706,11 @@ static bool gridTest(Scenario s) { return s >= GridQueen && s <= IncompleteGrid;
     CHECK(CHGradeMove(70, 63, 0, facts) == Q_INACC);
     CHECK(CHGradeMove(70, 56, 0, facts) == Q_MISTAKE);
     CHECK(CHGradeMove(70, 25, 0, facts) == Q_BLUNDER);
-    CHECK(CHGradeMove(80, 50, 0, facts) == Q_MISS);
-    CHECK(CHGradeMove(70, 70, 2, facts) == Q_GREAT);
+    CHECK(CHGradeMove(80, 50, 0, facts, false, 25) == Q_MISS);
+    CHECK(CHGradeMove(70, 70, 2, facts) == Q_BEST);
+    CHECK(CHGradeMove(50, 50, 25, facts) == Q_GREAT);
     facts.inCheck = true;
-    CHECK(CHGradeMove(70, 70, 2, facts) == Q_GREAT);
+    CHECK(CHGradeMove(70, 70, 2, facts) == Q_BEST);
     for (int i = 0; i < Q_COUNT; ++i) CHECK(![qName(i) isEqual:@"Critical"]);
     facts.materialOffer = true;
     CHECK(CHGradeMove(70, 70, 2, facts) == Q_BRILLIANT);
@@ -1064,6 +1065,8 @@ static bool gridTest(Scenario s) { return s >= GridQueen && s <= IncompleteGrid;
         UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
         button.frame = CGRectMake(164, 354, 56, 32);
         [launcher installButton:button];
+        [launcher showPremove:@"Qxf6"];
+        CHECK([launcher hitTest:CGPointMake(192, 394) withEvent:nil] == nil);
         CHECK(!launcher.canBecomeKeyWindow && !launcher.isKeyWindow);
         CHECK([launcher hitTest:button.center withEvent:nil] == button);
         CHECK(![launcher hitTest:CGPointMake(30, 120) withEvent:nil]);

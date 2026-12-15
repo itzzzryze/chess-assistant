@@ -12,6 +12,7 @@ void EngineGradePreview(const char *fen, const char *missingPrevious,
 void EngineGoPlayer(const char *fen, int depth, int elo, int multipv, EngineTimeLimit limit, EngineResultBlock done);
 void EngineCancel(void);
 // Called on the main queue if the opponent position is still current.
-void EnginePreparePremoves(const char *fen, void (^done)(const chess::Premoves&));
+typedef void (^PlanProgress)(const chess::Premoves&, NSString *reason);
+void EnginePreparePremoves(const char *fen, PlanProgress progress);
 int StockfishLegalMoves(const char *fen, char *out, int maxMoves);
 bool StockfishFenLegal(const char *fen);

@@ -258,6 +258,7 @@ static void resetAccuracy(void) {
 static void presentGrade(const grading::Move& move, grading::Grade grade, UIView *board) {
     if (grade.category < 0 || !gEnabled || !gTrackQuality || !board.window ||
         board != activeBoard() || gNewGameQueue.resultView.window) return;
+    gGrades.lastLoss = std::max(0., grade.before - grade.after);
     if (move.player == gMyColor) {
         double acc = moveAccuracy(grade.before, grade.after);
         ++gQ[grade.category];
@@ -273,7 +274,7 @@ static void presentGrade(const grading::Move& move, grading::Grade grade, UIView
 }
 
 // The first search on either turn is a short, full-strength grading pass.
-// The position's normal search can replace its cached lines for the next move.
+// Keep this independent of strength-limited player and prediction searches.
 static void gradePosition(NSString *fen, UIView *board) {
     if (!gTrackQuality || !board.window || gPuzzleCtx || gMyColor < 0) {
         clearGrade();
@@ -292,12 +293,13 @@ static void gradePosition(NSString *fen, UIView *board) {
     if (gGrades.fen.empty() && [fen containsString:@" b "] && [fen hasSuffix:@" 1"])
         gGrades.fen = autoplay::Initial;
     std::string previous = gGrades.fen;
-    grading::Move move = gGrades.advance(fen.UTF8String);
+    grading::Move move = gGrades.advance(fen.UTF8String, int(gAutoPlayer.options.reviewRating ?: gElo));
     grading::Grade instant = move.assess();
     if (instant.category >= 0) presentGrade(move, instant, board);
     // A very fast manual move can interrupt the previous preview before
     // it has returned any score. Reconstruct that baseline on the worker.
-    BOOL missing = move.destination >= 0 && instant.category < 0 && !move.prior.count;
+    BOOL missing = move.destination >= 0 && instant.category < 0 &&
+                   (!move.prior.count || move.prior.lines[0].depth < 6);
     EngineGradePreview(fen.UTF8String, missing ? previous.c_str() : nullptr,
                        ^(chess::Lines baseline, chess::Lines current) {
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -306,7 +308,7 @@ static void gradePosition(NSString *fen, UIView *board) {
             gGrades.lines = current;
             if (instant.category >= 0 || move.destination < 0) return;
             grading::Move pending = move;
-            if (missing) pending.prior = baseline;
+            if (missing && baseline.count) pending.prior = baseline;
             presentGrade(pending, pending.assess(current.count ? &current.lines[0] : nullptr), board);
         });
     });
@@ -1050,8 +1052,10 @@ static void updateFloatBtn(void) {
         if (result.window) face = gNewGameQueue.screenResult.outcome ?: CHResultText(result, gResultPlayer) ?: @"♟";
         else if (gEnabled && gBarHave && !gAutoPlayer.hidingHints) face = currentEvalText();
         gFloatFace.alpha = result.window ? MAX(gButtonAlpha, .95) : gButtonAlpha;
-        if (!gCountdownRing) gFloatBtn.accessibilityValue = face;
-        if ([face isEqual:gFloatFace.text]) return;
+        NSString *prepared = (result.window || !gEnabled || !gButtonAlpha) ? nil : gAutoPlayer.preparedText;
+        if (!gCountdownRing) gFloatBtn.accessibilityValue = prepared ?
+            [NSString stringWithFormat:@"%@ · Premove ready %@", face, prepared] : face;
+        if ([face isEqual:gFloatFace.text]) { [gBtnWin showPremove:prepared]; return; }
         gFloatFace.text = face;
         gFloatFace.textColor = [face isEqual:@"WIN"] ? [UIColor colorWithRed:.69 green:.91 blue:.45 alpha:1] :
                                [face isEqual:@"LOSS"] ? [UIColor colorWithRed:1 green:.57 blue:.54 alpha:1] :
@@ -1060,6 +1064,7 @@ static void updateFloatBtn(void) {
         CGFloat h = 32;
         CGRect f = gFloatBtn.frame;
         gFloatBtn.frame = CGRectMake(MAX(0, MIN(f.origin.x, gBtnWin.bounds.size.width - w)), f.origin.y, w, h);
+        [gBtnWin showPremove:prepared];
         gFloatFace.font = (face.length > 2)
             ? [UIFont boldSystemFontOfSize:13]
             : [UIFont systemFontOfSize:20];
@@ -1249,6 +1254,7 @@ static void observeAutoPlay(NSString *fen, BOOL fresh) {
 
 static void configureAutoPlay(void) {
     gAutoPlayer = [CHAutoPlayer new];
+    gAutoPlayer.preparedChanged = ^{ updateFloatBtn(); };
     gAutoPlayer.practiceRating = ^int{ return int(gElo); };
     gNewGameQueue = [CHNewGameQueue new];
     gNewGameQueue.trace = ^(NSString *text) { dbg([@"Auto new game · " stringByAppendingString:text]); };
@@ -1307,9 +1313,9 @@ static void applyEngineResult(NSString *bestmove, NSArray *extraMoves, BOOL isMa
     dbg([NSString stringWithFormat:@"suggest: %@ %@", bestmove, currentEvalText()]);
     updateFloatBtn();
 
-    // A book move already owns this turn. Keep the position evaluation and
+    // A book move or confirmed premove already owns this turn. Keep the position evaluation and
     // grading search, without replacing the arrow or scheduling an alternate.
-    if (gAutoPlayer.bookMove) {
+    if (gAutoPlayer.bookMove || gAutoPlayer.premove) {
         updateEvalBar();
         return;
     }
@@ -1383,7 +1389,7 @@ static BOOL sMaiaFailed = NO;
 static void opponentMaiaReady(BOOL loaded) {
     dispatch_async(dispatch_get_main_queue(), ^{
         sMaiaFailed = !loaded;
-        if (gEnabled && gUseMaia && !gOpponentFen && gLastFen && !gAutoPlayer.bookMove) refreshAutoPlay();
+        if (gEnabled && gUseMaia && !gOpponentFen && gLastFen && !gAutoPlayer.bookMove && !gAutoPlayer.premove) refreshAutoPlay();
         if (!gEnabled || !gOpponentEnabled || !gOpponentMaia || !gOpponentFen || !isBoardOnScreen(gOpponentBoard)) return;
         if (!loaded) { showQualityToast(@"Opponent Maia unavailable", UIColor.systemOrangeColor); return; }
         NSString *fen = gOpponentFen;
@@ -1720,9 +1726,6 @@ static void fetchMove(NSString *fen) {
             [extras addObject:@{@"move": mv, @"label": formatEvalLabel(evUs, cm, mateUs)}];
         }
 
-        chess::Lines analyzed;
-        for (int i = 0; i < count && i < (int)analyzed.lines.size(); ++i)
-            if (lines[i].hasScore) analyzed.lines[analyzed.count++] = lines[i];
         dispatch_async(dispatch_get_main_queue(), ^{
             if (generation != gSearchGeneration || ![snap isEqualToString:gLastFen] ||
                 drawBoard != activeBoard() || !gEnabled || gOpponentFen) return;
@@ -1737,8 +1740,6 @@ static void fetchMove(NSString *fen) {
                 else { double cp = lscore / 100.0; rawWhite = stmWhite ? cp : -cp; }
             }
             applyEngineResult(bm, extras, mate, mateIn, rawWhite, drawBoard, choices);
-            if (gTrackQuality && analyzed.count && gGrades.fen == snap.UTF8String && gGradeBoard == drawBoard)
-                gGrades.lines = analyzed;
         });
     });
 }

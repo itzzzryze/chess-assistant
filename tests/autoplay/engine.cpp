@@ -58,8 +58,63 @@ static void checkGrades() {
     tracker.advance(start);
     CHECK(tracker.advance(d5).destination < 0);
 
-    // Both sides can hang their queen. Cached scores should grade without
-    // any reply search. An unlisted move needs a score from the other side.
+    // A standard Semi-Slav reached by two orders. The opponent's next
+    // recapture is routine even if the second line loses a lot of material.
+    for (auto line : {std::vector<const char *>{"d2d4","d7d5","c2c4","c7c6","b1c3","g8f6","c1g5","e7e6"},
+                      std::vector<const char *>{"d2d4","d7d5","c2c4","e7e6","b1c3","g8f6","c1g5","c7c6"}}) {
+        tracker = {};
+        auto fen = start;
+        tracker.advance(fen);
+        grading::Move last;
+        for (auto step : line) {
+            std::string after;
+            CHECK(inspectMove(fen.c_str(), step, facts, after));
+            fen = after;
+            last = tracker.advance(fen);
+        }
+        CHECK(last.assess().category == Q_BOOK);
+        CHECK(grading::bookPosition(fen));
+        CHECK(!grading::bookPosition("rnbqkb1r/pp3ppp/2p1pn2/3p2B1/2PP4/2N5/PP2PPPP/R2QKBNR w - - 0 5"));
+        std::string captured, retaken;
+        CHECK(inspectMove(fen.c_str(), "g5f6", facts, captured));
+        tracker.advance(captured);
+        CHECK(inspectMove(captured.c_str(), "d8f6", facts, retaken));
+        CHECK(tracker.advance(retaken).facts.recapture);
+    }
+    CHECK(grading::expected(0, 1000) == 50);
+    CHECK(grading::expected(2, 1200) < grading::expected(2, 2200));
+    CHECK(std::abs(grading::expected(-2, 2200) + grading::expected(2, 2200) - 100) < 1e-8);
+    facts = {};
+    facts.legal = 24;
+    CHECK(CHGradeMove(70, 70, 2, facts) == Q_BEST);
+    CHECK(CHGradeMove(70, 70, 25, facts) == Q_GREAT);
+    CHECK(CHGradeMove(95, 95, 25, facts) == Q_BEST);
+    CHECK(CHGradeMove(50, 50, 24, facts, false) == Q_BEST);
+    CHECK(CHGradeMove(50, 49.9, 0, facts) == Q_EXCELLENT);
+    facts.practiceRating = 1000;
+    CHECK(CHGradeMove(70, 70, 16, facts) == Q_GREAT);
+    facts.practiceRating = 2400;
+    CHECK(CHGradeMove(70, 70, 16, facts) == Q_BEST);
+    CHECK(CHGradeMove(50, 48, 0, facts) == Q_EXCELLENT);
+    CHECK(CHGradeMove(50, 45, 0, facts) == Q_GOOD);
+    CHECK(CHGradeMove(50, 40, 0, facts) == Q_INACC);
+    CHECK(CHGradeMove(50, 30, 0, facts) == Q_MISTAKE);
+    CHECK(CHGradeMove(50, 29, 0, facts) == Q_BLUNDER);
+    CHECK(CHGradeMove(80, 50, 0, facts) == Q_BLUNDER);
+    CHECK(CHGradeMove(80, 50, 0, facts, false, 25) == Q_MISS);
+    facts.recapture = true;
+    CHECK(CHGradeMove(50, 50, 25, facts) == Q_BEST);
+    facts.recapture = false;
+    facts.materialOffer = true;
+    CHECK(CHGradeMove(54, 54, 24, facts) == Q_BRILLIANT);
+    CHECK(CHGradeMove(97, 97, 5, facts) == Q_BEST);
+    CHECK(CHGradeMove(97, 97, 40, facts) == Q_BRILLIANT);
+    CHECK(CHGradeMove(64, 62.5, 0, facts, false) == Q_EXCELLENT);
+    facts.practiceRating = 1000;
+    CHECK(CHGradeMove(64, 62.5, 0, facts, false) == Q_BRILLIANT);
+    CHECK(CHGradeMove(89, 49, 0, facts, false, 15) == Q_BLUNDER);
+    // Both sides can hang their queen. Confirm a severe drop from
+    // the other side of the board before displaying it.
     for (int color = 0; color < 2; ++color) {
         std::string position = color ? "4k3/3q4/8/8/8/8/8/4K3 b - - 0 24" :
                                        "4k3/8/8/8/8/8/3Q4/4K3 w - - 0 24";
@@ -71,11 +126,17 @@ static void checkGrades() {
         tracker.lines.lines[0] = {"d2d3", true, false, 900};
         tracker.lines.lines[1] = color ? EngineLine{"d7d2", true, false, -600} :
                                          EngineLine{"d2d7", true, false, -600};
+        tracker.lines.lines[0].depth = tracker.lines.lines[1].depth = 9;
         auto played = tracker.advance(after);
-        CHECK(played.player == color && played.assess().category == Q_BLUNDER);
+        CHECK(played.player == color && played.assess().category == -1);
+        EngineLine reply{"e8d7", true, false, 600};
+        reply.depth = 9;
+        CHECK(played.assess(&reply).category == Q_BLUNDER);
+        reply.score = -900;
+        CHECK(played.assess(&reply).category == Q_BEST);
+        reply.score = 600;
         played.prior.count = 1;
         CHECK(played.assess().category == -1);
-        EngineLine reply{"e8d7", true, false, 600};
         CHECK(played.assess(&reply).category == Q_BLUNDER);
         reply.isMate = true;
         CHECK(played.assess(&reply).category == Q_BLUNDER);
@@ -155,11 +216,41 @@ static void checkPremoves() {
     expect("4k3/8/8/3q4/3P4/2P5/8/4K3 b - - 0 14", "d5d4", "c3d4", false);
     expect("4k3/8/2p5/3p4/3Q4/8/8/4K3 w - - 0 14", "d4d5", "c6d5", false);
     expect("4k3/8/8/4p3/3P4/2P5/8/4K3 b - - 0 14", "e5d4", "c3d4", false);
+    // Reported Black positions and rank-reflected color swaps. Test the
+    // actual successor's turn, rights, counters and legal recapture square.
+    struct Example { const char *root, *capture, *allowed; };
+    for (const auto& test : std::vector<Example>{
+        {"rnbqkb1r/pp3ppp/2p1pn2/3p2B1/2PP4/2N5/PP2PPPP/R2QKBNR w KQkq - 0 5", "g5f6", "d8f6 g7f6"},
+        {"rnbq1rk1/pp3ppp/2pp1n2/8/2PPp3/2P1P1P1/P3NPBP/R1BQK2R w KQ - 0 9", "g2e4", "f6e4"},
+        {"rn1q1rk1/pp3ppp/2p2n2/3p3b/P1PPp3/2P1P1PP/4NPB1/R1BQ1RK1 w - - 1 12", "c4d5", "c6d5 f6d5 d8d5"},
+        {"r2qkbnr/pp2pppp/2n5/2pp4/3P2b1/2P1PN2/PP3PPP/RNBQKB1R b KQkq - 0 5", "g4f3", "d1f3 g2f3"},
+        {"r1bqk2r/p3npbp/2p1p1p1/2ppP3/8/2PP1N2/PP3PPP/RNBQ1RK1 b kq - 0 9", "g7e5", "f3e5"},
+        {"r1bq1rk1/4npb1/2p1p1pp/p1ppP3/3P3B/2P2N2/PP3PPP/RN1Q1RK1 b - - 1 12", "c5d4", "c3d4 f3d4 d1d4"},
+        {"4k3/8/8/4p3/3P4/2P1P3/8/4K3 b - - 0 14", "e5d4", "c3d4 e3d4"}
+    }) {
+        std::string after, final;
+        autoplay::Decision move;
+        CHECK(inspectMove(test.root, test.capture, move, after));
+        int events = 0;
+        auto plans = preparePremoves(ticket, test.root, [&](const Premoves& batch, const std::string& reason) {
+            if (!batch.empty()) ++events;
+            std::printf("%s: %s\n", test.capture, reason.c_str());
+        });
+        int hits = 0;
+        for (const auto& plan : plans) {
+            if (!plan.matches(after)) continue;
+            CHECK(!plan.matches(test.root) && !plan.matches(after + "0"));
+            CHECK(plan.matches(after.substr(0,after.rfind(' ',after.rfind(' ')-1))));
+            CHECK(std::string(test.allowed).find(plan.move) != std::string::npos);
+            CHECK(inspectMove(after.c_str(), plan.move.c_str(), move, final) && move.capture && !move.riskyExchange);
+            ++hits;
+        }
+        CHECK(events > 0 && hits == 1);
+    }
     for (const char *fen : {
         "invalid", "7k/8/5K2/6Q1/8/8/p7/8 b - - 0 40", // Kh7 isn't forced
         "7k/6Q1/5K2/8/8/8/8/8 b - - 1 41", // game over
         "4k3/8/8/2p1p3/3P4/2P5/8/4K3 b - - 0 14", // two attackers
-        "4k3/8/8/4p3/3P4/2P1P3/8/4K3 b - - 0 14", // two defenders
         "2r1k3/8/8/4p3/3P4/2P5/8/2K5 b - - 0 14", // pinned defender
         "4k3/6b1/8/4p3/3P4/8/8/3QK3 b - - 0 14", // discovered bishop wins queen
         "7k/8/5K2/4p1Q1/3P4/2P5/8/8 b - - 0 14", // retaking misses mate
@@ -242,7 +333,7 @@ int main() {
     }
     // Bxh7+ gives up a bishop for a pawn. SEE flags the stake, not soundness.
     CHECK(inspectMove("6k1/7p/8/8/8/3B4/8/4K3 w - - 0 16", "d3h7", d, after));
-    CHECK(d.riskyExchange && d.materialOffer && autoplay::difficulty(d) == autoplay::Difficulty::Critical);
+    CHECK(d.riskyExchange && d.materialOffer && d.offeredToCapture && autoplay::difficulty(d) == autoplay::Difficulty::Critical);
     CHECK(inspectMove("4k3/8/8/3p4/2P1P3/8/8/4K3 w - - 0 18", "c4d5", d, after));
     CHECK(d.multipleCaptures && !d.materialOffer);
     CHECK(inspectMove("4k3/8/8/3p4/2P5/8/8/4K3 w - - 0 18", "c4d5", d, after));

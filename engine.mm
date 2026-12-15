@@ -28,9 +28,9 @@ void EngineGradePreview(const char *fen, const char *missingPrevious,
     dispatch_async(engineQueue(), ^{
         if (ticket != chess::currentTicket()) return;
         chess::Lines prior;
-        if (!baseline.empty()) prior = chess::search(ticket, baseline, 7, 3500, 3, 35);
+        if (!baseline.empty()) prior = chess::review(ticket, baseline, 10, 55);
         if (ticket != chess::currentTicket()) return;
-        auto current = chess::search(ticket, position, 7, 3500, 3, 35);
+        auto current = chess::review(ticket, position, 10, 55);
         if (ticket == chess::currentTicket()) done(prior, current);
     });
 }
@@ -66,14 +66,18 @@ void EngineGoPlayer(const char *fen, int depth, int elo, int multipv, EngineTime
 
 void EngineCancel(void) { chess::interrupt(); }
 
-void EnginePreparePremoves(const char *fen, void (^done)(const chess::Premoves&)) {
+void EnginePreparePremoves(const char *fen, PlanProgress progress) {
     auto ticket = chess::currentTicket();
     std::string position = fen;
     dispatch_async(engineQueue(), ^{
-        auto plans = chess::preparePremoves(ticket, position);
-        if (ticket != chess::currentTicket()) return;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (ticket == chess::currentTicket()) done(plans);
+        chess::preparePremoves(ticket, position, [ticket, progress](const chess::Premoves& plans, const std::string& reason) {
+            // Copy at the worker boundary. A subsequent candidate can resize
+            // the vector before UIKit receives the first one.
+            auto snapshot = plans;
+            NSString *message = @(reason.c_str());
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (ticket == chess::currentTicket()) progress(snapshot, message);
+            });
         });
     });
 }

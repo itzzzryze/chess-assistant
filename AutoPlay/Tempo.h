@@ -61,6 +61,7 @@ struct Decision {
     bool mateInOne = false;
     bool riskyExchange = false;
     bool materialOffer = false;
+    bool offeredToCapture = false; // a legal reply can take the moved piece
     bool familiar = false;
     bool multipleCaptures = false;
     bool spentHeavily = false;

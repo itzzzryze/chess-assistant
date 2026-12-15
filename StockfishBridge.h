@@ -1,7 +1,10 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <functional>
 #include <string>
+#include <string_view>
 #include <cstdint>
 #include <vector>
 #include "AutoPlay/Tempo.h"
@@ -65,7 +68,9 @@ Ticket currentTicket();
 // searches can share a ticket, but must never receive this request.
 bool finishPlayerSearch(Ticket ticket);
 Lines search(Ticket ticket, const std::string& fen, int depth, int elo, int multipv, int maxMillis,
-             bool player = false);
+             bool player = false, bool completedOnly = false);
+// Full-strength analysis with all reported candidates from one depth.
+Lines review(Ticket ticket, const std::string& fen, int depth, int maxMillis);
 
 // Each reply belongs to exactly one legal successor of the opponent's FEN.
 // Uses the same serial worker and cancellation ticket as search().
@@ -73,8 +78,18 @@ struct Premove {
     std::string position;
     std::string move;
     bool onlyReply;
+    std::string label;
+    bool matches(std::string_view fen) const {
+        // Match all available fields. Four-field snapshots have no move counters,
+        // but side, castling rights and en passant must still match exactly.
+        if (position == fen) return true;
+        if (std::count(fen.begin(), fen.end(), ' ') != 3) return false;
+        return position.size() > fen.size() && position[fen.size()] == ' ' &&
+               position.compare(0, fen.size(), fen) == 0;
+    }
 };
 using Premoves = std::vector<Premove>;
-Premoves preparePremoves(Ticket ticket, const std::string& fen);
+using PlanUpdate = std::function<void(const Premoves&, const std::string&)>;
+Premoves preparePremoves(Ticket ticket, const std::string& fen, const PlanUpdate& update = {});
 
 } // namespace chess

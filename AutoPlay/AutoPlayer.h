@@ -6,6 +6,7 @@
 @property(nonatomic) BOOL enabled;
 @property(nonatomic) BOOL autoNewGame;
 @property(nonatomic) BOOL safePremoves;
+@property(nonatomic) NSInteger reviewRating; // zero follows the engine setting
 @property(nonatomic) autoplay::Pace pace;
 @property(nonatomic) autoplay::Input input;
 @property(nonatomic) autoplay::ClockSide clockSide;
@@ -59,6 +60,9 @@
 @property(nonatomic, readonly) BOOL playingBlack;
 @property(nonatomic, readonly) NSString *bookMove;
 @property(nonatomic, readonly) BOOL hasPreparedPremoves;
+@property(nonatomic, readonly) NSString *preparedText;
+@property(nonatomic, readonly) NSString *premove;
+@property(nonatomic, copy) void (^preparedChanged)(void);
 - (void)preparePremoves;
 - (BOOL)offerPremove:(NSString *)fen board:(UIView *)board;
 - (BOOL)offerOpening:(NSString *)fen board:(UIView *)board;

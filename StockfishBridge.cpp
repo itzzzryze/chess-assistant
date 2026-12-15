@@ -42,7 +42,8 @@ Ticket activePlayer = 0;
 
 class Searcher {
     Engine engine;
-    Lines result;
+    Lines result, completed;
+    int exactCount = 0;
     std::string lastBest;
     int lastDepth = 0;
     int lastChangeDepth = 0;
@@ -85,6 +86,13 @@ class Searcher {
             line.score = info.score.get<Score::InternalUnits>().value;
         }
         result.count = std::max(result.count, i + 1);
+        // A timeout can mix PV 1 from depth N with older or bounded scores
+        // for its alternatives. Only use a complete iteration for comparisons.
+        if (i == 0) exactCount = 0;
+        if (i == exactCount && line.depth == result.lines[0].depth && info.bound.empty()) {
+            ++exactCount;
+            if (exactCount == wanted) completed = result;
+        }
     }
 
 public:
@@ -102,9 +110,10 @@ public:
         });
     }
 
-    Lines run(Ticket ticket, const std::string& fen, int depth, int elo, int multipv, int maxMillis, bool player) {
+    Lines run(Ticket ticket, const std::string& fen, int depth, int elo, int multipv, int maxMillis, bool player, bool completedOnly) {
         if (ticket != generation.load()) return {};
-        result = {};
+        result = completed = {};
+        exactCount = 0;
         lastBest.clear();
         lastDepth = lastChangeDepth = changes = 0;
         wanted = std::clamp(multipv, 1, int(result.lines.size()));
@@ -134,6 +143,7 @@ public:
         if (ticket != generation.load()) return {};
         // A time limit can cut off a multi-PV update partway through. Only
         // return distinct, populated lines in engine order.
+        if (completedOnly) return completed;
         Lines unique;
         for (int i = 0; i < result.count; ++i) {
             auto& line = result.lines[i];
@@ -213,7 +223,14 @@ bool inspectMove(const char *fen, const char *uci, autoplay::Decision& d, std::s
         }
         pos.do_move(move, next);
         after = pos.fen();
-        d.mateInOne = d.givesCheck && !MoveList<LEGAL>(pos).size();
+        d.mateInOne = false;
+        d.offeredToCapture = false;
+        if (d.givesCheck || d.riskyExchange) {
+            const MoveList<LEGAL> replies(pos);
+            d.mateInOne = d.givesCheck && !replies.size();
+            for (Move reply : replies)
+                if (pos.capture(reply) && reply.to_sq() == move.to_sq()) d.offeredToCapture = true;
+        }
         return true;
     }
     return false;
@@ -320,12 +337,18 @@ bool finishPlayerSearch(Ticket ticket) {
     return true;
 }
 
-Lines search(Ticket ticket, const std::string& fen, int depth, int elo, int multipv, int maxMillis, bool player) {
+Lines search(Ticket ticket, const std::string& fen, int depth, int elo, int multipv, int maxMillis, bool player, bool completedOnly) {
     if (ticket != currentTicket() || !validPosition(fen.c_str())) return {};
     // NNUE loading only happens on the search queue. UI validation only needs
     // the small bitboard tables, even when the primary engine is Maia.
     static auto worker = std::make_unique<Searcher>();
-    return worker->run(ticket, fen, depth, elo, multipv, maxMillis, player);
+    return worker->run(ticket, fen, depth, elo, multipv, maxMillis, player, completedOnly);
+}
+
+Lines review(Ticket ticket, const std::string& fen, int depth, int maxMillis) {
+    char moves[3 * 6]{};
+    const int count = legalMoves(fen.c_str(), moves, 3);
+    return count ? search(ticket, fen, depth, 3500, count, maxMillis, false, true) : Lines{};
 }
 
 static Move mateInOne(Position& pos, const MoveList<LEGAL>& replies) {
@@ -340,7 +363,14 @@ static Move mateInOne(Position& pos, const MoveList<LEGAL>& replies) {
     return Move::none();
 }
 
-Premoves preparePremoves(Ticket ticket, const std::string& fen) {
+static std::string notation(const Position& pos, Move m) {
+    std::string uci = UCIEngine::move(m, false);
+    if (!pos.capture(m) || m.type_of() != NORMAL) return uci;
+    char piece = " PNBRQK"[type_of(pos.piece_on(m.from_sq()))];
+    return std::string(1, piece == 'P' ? uci[0] : piece) + "x" + uci.substr(2);
+}
+
+Premoves preparePremoves(Ticket ticket, const std::string& fen, const PlanUpdate& update) {
     Position pos;
     StateInfo root;
     if (ticket != currentTicket() || !load(pos, root, fen.c_str())) return {};
@@ -351,40 +381,64 @@ Premoves preparePremoves(Ticket ticket, const std::string& fen) {
         if (pos.capture(m)) ++captures[m.to_sq()];
 
     Premoves plans;
-    // Keep speculative searches bounded even on very tactical boards.
+    // Bound background work. Publish each hit immediately so the first
+    // reply needn't wait for analysis of unrelated captures.
     int budget = 3;
     for (Move m : moves) {
         if (ticket != currentTicket()) return {};
+        if (!forced && !pos.capture(m)) continue;
+        const std::string trigger = notation(pos, m);
+        auto report = [&](const std::string& reason) {
+            if (update && ticket == currentTicket()) update(plans, trigger + " " + reason);
+        };
         const bool take = m.type_of() == NORMAL && pos.capture(m) && captures[m.to_sq()] == 1;
-        if (!forced && !take) continue;
+        if (!forced && !take) {
+            report(m.type_of() == NORMAL ? "multiple attackers" : "special capture");
+            continue;
+        }
         StateInfo next;
         pos.do_move(m, next);
         const MoveList<LEGAL> replies(pos);
+        auto queue = [&](Move reply) {
+            plans.push_back({pos.fen(), UCIEngine::move(reply, false), replies.size() == 1, notation(pos, reply)});
+            report("ready: " + plans.back().label);
+        };
         if (forced && replies.size()) {
             Move reply = replies.size() == 1 ? *replies.begin() : mateInOne(pos, replies);
-            if (reply != Move::none())
-                return {{pos.fen(), UCIEngine::move(reply, false), replies.size() == 1}};
+            if (reply != Move::none()) {
+                queue(reply);
+                return plans;
+            }
         }
         if (take) {
-            Move retake = Move::none();
-            for (Move reply : replies) {
-                if (reply.to_sq() != m.to_sq()) continue;
-                if (retake != Move::none() || reply.type_of() != NORMAL || !pos.capture(reply)) {
-                    retake = Move::none();
-                    break;
-                }
-                retake = reply;
-            }
-            if (retake != Move::none() && pos.see_ge(retake, 0) && budget > 0) {
-                // A unique recapture can still miss a tactic elsewhere. Only
-                // cache a confirmed first choice, never a partial cold start.
+            // Multiple *defenders* are fine. Rank all sound retakes against
+            // the unrestricted best move, including tactics on other squares.
+            std::vector<Move> candidates;
+            for (Move reply : replies)
+                if (reply.to_sq() == m.to_sq() && reply.type_of() == NORMAL &&
+                    pos.capture(reply) && pos.see_ge(reply, 0)) candidates.push_back(reply);
+            if (candidates.empty()) report("no safe exchange");
+            else if (!budget) report("analysis budget reached");
+            else {
                 --budget;
-                const std::string after = pos.fen(), uci = UCIEngine::move(retake, false);
-                auto result = search(ticket, after, 10, 3500, 1, 65);
+                auto result = review(ticket, pos.fen(), 11, 100);
+                if (ticket != currentTicket()) return {};
                 const auto& best = result.lines[0];
-                if (result.count && best.hasScore && best.depth >= 8 && uci == best.move &&
-                    (!best.isMate || best.score > 0))
-                    plans.push_back({after, uci, replies.size() == 1});
+                if (!result.count || best.depth < 7) report("insufficient search depth");
+                else {
+                    Move selected = Move::none();
+                    for (int i = 0; i < result.count && selected == Move::none(); ++i) {
+                        const auto& line = result.lines[i];
+                        // A quiet alternative can edge out a routine recapture
+                        // by a few centipawns. Never trade away a forced mate.
+                        if (best.isMate ? (best.score <= 0 || i != 0)
+                                        : (line.isMate || best.score - line.score > 35)) continue;
+                        for (Move reply : candidates)
+                            if (UCIEngine::move(reply, false) == line.move) selected = reply;
+                    }
+                    if (selected == Move::none()) report("stronger alternative: " + std::string(best.move));
+                    else queue(selected);
+                }
             }
         }
         pos.undo_move(m);

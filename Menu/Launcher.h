@@ -6,5 +6,6 @@
 @property(nonatomic, weak, readonly) UIButton *button;
 @property(nonatomic, copy) void (^onHold)(void);
 - (void)installButton:(UIButton *)button;
+- (void)showPremove:(NSString *)text;
 - (void)moveButtonBy:(CGPoint)delta;
 @end

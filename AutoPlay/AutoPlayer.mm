@@ -51,7 +51,6 @@ NSString *durationText(double seconds) {
     ClockSide _lastSource;
     NSString *_primary, *_alternative;
     chess::Premoves _premoves;
-    NSString *_premove;
     Choices _choices;
     BOOL _menu, _once, _early, _waiting, _noMove;
     BOOL _suspended, _needsFresh, _resumePlan, _resumeDrag, _ownsIdleTimer;
@@ -60,7 +59,7 @@ NSString *durationText(double seconds) {
     Deadline _deadline;
     Decision _decision;
     Difficulty _level;
-    NSUInteger _generation;
+    NSUInteger _generation, _planRequest;
     NSString *_planned;
     std::string _expectedFen;
     Board _expected;
@@ -210,7 +209,10 @@ NSString *durationText(double seconds) {
 
 - (void)stopInput {
     ++_generation;
-    _premoves.clear();
+    if (!_premoves.empty()) {
+        _premoves.clear();
+        if (_preparedChanged) _preparedChanged();
+    }
     _waiting = NO;
     _resumePlan = _resumeDrag = NO;
     _once = NO;
@@ -341,11 +343,13 @@ NSString *durationText(double seconds) {
         if (!wasOurTurn && _game.ourTurn() && fresh && !orientationChanged && !takeback &&
             !_menu && [self premovesEnabled]) {
             for (const auto& plan : _premoves)
-                if (plan.position == fen.UTF8String && (!_options.forcedOnly || plan.onlyReply)) {
+                if (plan.matches(fen.UTF8String) && (!_options.forcedOnly || plan.onlyReply)) {
                     match = @(plan.move.c_str());
                     break;
                 }
         }
+        if (!_premoves.empty() && _trace)
+            _trace(match ? [@"Premove matched " stringByAppendingString:match] : @"Premove discarded · turn did not match");
         [self invalidateSuggestion];
         _clock = {};
         _stopReason = nil;
@@ -365,7 +369,15 @@ NSString *durationText(double seconds) {
     }
     _fen = [fen copy];
     if (fresh && _needsFresh && !_suspended && now() >= _resumeAfter) {
-        if (!_game.ourTurn()) { _needsFresh = NO; return; }
+        if (!_game.ourTurn()) {
+            _needsFresh = NO;
+            // Re-arm even if this is a repeated poll of the same position.
+            NSUInteger generation = _generation, request = _planRequest;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (generation == self->_generation && request == self->_planRequest) [self preparePremoves];
+            });
+            return;
+        }
         // The observer can run inside refreshPosition. Finish updating the
         // host's current FEN before validating or starting another gesture.
         NSUInteger generation = _generation;
@@ -384,17 +396,32 @@ NSString *durationText(double seconds) {
 
 - (BOOL)hasPreparedPremoves { return !_premoves.empty() && !_menu && [self premovesEnabled]; }
 
+- (NSString *)preparedText {
+    if (!self.hasPreparedPremoves) return nil;
+    NSString *first = @(_premoves.front().label.c_str());
+    return _premoves.size() == 1 ? first :
+        [NSString stringWithFormat:@"%@ +%zu", first, _premoves.size() - 1];
+}
+
 - (void)preparePremoves {
-    if (![self premovesEnabled] || _game.ourTurn() || !_fen.length || !_game.board.hasCounters) return;
-    NSUInteger generation = _generation;
-    EnginePreparePremoves(_fen.UTF8String, ^(const chess::Premoves& plans) {
-        if (generation == self->_generation && [self premovesEnabled]) self->_premoves = plans;
+    if (![self premovesEnabled] || _menu || _game.ourTurn() || !_fen.length || _game.player < 0) return;
+    NSUInteger generation = _generation, request = ++_planRequest;
+    EnginePreparePremoves(_fen.UTF8String, ^(const chess::Premoves& plans, NSString *reason) {
+        if (generation != self->_generation || request != self->_planRequest || ![self premovesEnabled]) return;
+        if (self.trace) self.trace([@"Premove · " stringByAppendingString:reason]);
+        self->_premoves.clear();
+        for (const auto& plan : plans)
+            if (!self.options.forcedOnly || plan.onlyReply) self->_premoves.push_back(plan);
+        if (self.preparedChanged) self.preparedChanged();
     });
 }
 
 - (BOOL)offerPremove:(NSString *)fen board:(UIView *)board {
-    if (!_premove || _bookMove || ![self premovesEnabled] || _menu || _game.skipped ||
-        !_game.ourTurn() || _board != board || ![_fen isEqualToString:fen] || ![self eligible]) return NO;
+    if (!_premove || _bookMove || _board != board || ![_fen isEqualToString:fen]) return NO;
+    if (![self premovesEnabled] || _menu || _game.skipped || !_game.ourTurn() || ![self eligible]) {
+        _premove = nil;
+        return NO;
+    }
     [self offer:_premove alternative:nil fen:fen board:board choices:Choices{0}];
     return YES;
 }
@@ -452,6 +479,7 @@ NSString *durationText(double seconds) {
 - (void)menuClosed {
     if (!_menu) return;
     _menu = NO;
+    if (!_game.ourTurn()) [self preparePremoves];
     [self schedule];
 }
 

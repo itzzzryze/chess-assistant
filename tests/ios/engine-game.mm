@@ -120,24 +120,32 @@ bool validPolicy(NSString *fen, const MaiaResult& result) {
 // Use the real serialized Stockfish worker and a UIKit board. First verify
 // the miss path, then a confirmed capture and a forced mate on a long clock.
 - (void)checkPremove:(int)scenario {
-    [self configureSide:NO];
+    BOOL flipped = scenario == 4;
+    [self configureSide:flipped];
     _premoveCase = scenario;
     BOOL mate = scenario == 3;
-    _moveNumber = mate ? 41 : 15;
+    _moveNumber = flipped ? 9 : mate ? 41 : 15;
     auto options = _player.options;
     options.safePremoves = YES;
     options.alternateEnabled = YES;
     options.alternatePercent = 100;
     NSString *root = mate ? @"7k/8/5K2/6Q1/8/8/8/8 b - - 0 40" : @"4k3/8/8/3q4/3P4/2P5/8/4K3 b - - 0 14";
+    if (flipped) root = @"rnbq1rk1/pp3ppp/2pp1n2/8/2PPp3/2P1P1P1/P3NPBP/R1BQK2R w KQ - 0 9";
     [self observe:root];
-    [_player preparePremoves];
+    if (flipped) {
+        [_player menuOpened];
+        [_player menuClosed]; // repeated observation, re-arm after settings
+    } else [_player preparePremoves];
     // Queue behind preparation, so no sleeps or assumptions about NNUE speed.
     EngineGo(root.UTF8String, 1, 3500, 1, ^(const EngineLine *, int) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (self.selected >= 0 || self.releases) { [self finish:@"A premove touched the opponent turn"]; return; }
             if (!self.player.hasPreparedPremoves) { [self finish:@"Expected a prepared reply"]; return; }
-            NSString *next = apply(root, mate ? @"h8h7" : scenario == 1 ? @"d5d6" : @"d5d4");
-            self.expected = mate ? @"g5g7" : scenario == 1 ? @"e1f2" : @"c3d4";
+            if (flipped && ![self.player.preparedText isEqual:@"Nxe4"]) {
+                [self finish:@"Missing Black recapture caption"]; return;
+            }
+            NSString *next = apply(root, flipped ? @"g2e4" : mate ? @"h8h7" : scenario == 1 ? @"d5d6" : @"d5d4");
+            self.expected = flipped ? @"f6e4" : mate ? @"g5g7" : scenario == 1 ? @"e1f2" : @"c3d4";
             [self observe:next];
             EngineCancel();
             BOOL played = [self.player offerPremove:next board:self];
@@ -291,7 +299,7 @@ bool validPolicy(NSString *fen, const MaiaResult& result) {
             if ([self.player.lastMove containsString:@"Premove"] != (self.premoveCase != 1)) {
                 [self finish:@"Premove status did not match the delivered move"]; return;
             }
-            if (self.premoveCase < 3) [self checkPremove:self.premoveCase + 1];
+            if (self.premoveCase < 4) [self checkPremove:self.premoveCase + 1];
             else [self beginSide:NO];
         } else if (self.black) [self stockfish:NO];
         else [self maia:NO];

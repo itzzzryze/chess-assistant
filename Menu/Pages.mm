@@ -195,7 +195,7 @@ void Panel::play() {
     note(timing);
     if (!pace) {
         if (check(@"Safe premoves",o.safePremoves)) { o.safePremoves=!o.safePremoves; act(Action::Analysis); }
-        if (o.safePremoves) note(@"Skip the wait for verified retakes and forced lines. Other moves use normal timing.");
+        if (o.safePremoves) note(@"A reply under the menu button is ready. It plays only if the expected move happens.");
     }
     if (pace) {
         if (check(@"Jitter",o.jitterEnabled)) { o.jitterEnabled = !o.jitterEnabled; act(Action::Save); }
@@ -324,6 +324,15 @@ void Panel::stats() {
     if (button(@"Game review")) act(Action::Review);
     if (button(@"Copy FEN",true,0)) act(Action::CopyFEN);
     if (button(@"Copy PGN",true,1)) act(Action::CopyPGN);
+    if (s.grades) {
+        auto options = model.player.options;
+        int rating = int(options.reviewRating);
+        int index = rating ? (rating - 550) / 50 : 0;
+        NSString *value = rating ? @(rating).stringValue : [NSString stringWithFormat:@"Auto (%d)",s.elo];
+        int next = slider(@"Review rating", value, index, 0, 47);
+        if (next != index) { options.reviewRating = next ? 550 + next * 50 : 0; act(Action::Save); }
+        note(@"Applies to future grades for both sides. Auto uses the engine rating.");
+    }
     ksd::EndGroupBox();
     ksd::EndColumn();
     ksd::BeginColumn();

@@ -242,12 +242,19 @@ static void checkMotion(CHAutoPlayer *player, UILabel *clock) {
         tap(label);
         frame(14);
         screenshot(label);
+        if ([label isEqual:@"Analysis"]) {
+            tap(@"Review rating",.3f);
+            [restored load:defaults];
+            CHECK(restored.reviewRating>=600 && restored.reviewRating==o.reviewRating);
+        }
     }
     tap(@"Menu scale"); tap(@"75%");
     tap(@"Reduce motion");
     CHECK(scale==0 && reduced);
     [defaults setBool:YES forKey:@"ChessAssist_CreditShown"];
     tap(@"Save global config");
+    NSInteger savedRating=o.reviewRating;
+    o.reviewRating=0;
     o.safePremoves=NO;
     [defaults setBool:NO forKey:@"ChessAssist_CreditShown"];
     o.repertoire=@{};
@@ -255,6 +262,7 @@ static void checkMotion(CHAutoPlayer *player, UILabel *clock) {
     CHECK(scale==1 && !reduced);
     tap(@"Load global config");
     CHECK(scale==0 && reduced && o.repertoire.count==3 && o.safePremoves);
+    CHECK(o.reviewRating==savedRating);
     CHECK(![defaults boolForKey:@"ChessAssist_CreditShown"]);
     tap(@"Reset appearance");
     CHECK(scale==1 && !reduced);

@@ -68,7 +68,9 @@ The configured engine rating modestly adjusts familiar openings and the length o
 
 ### Safe premoves
 
-Turn on **Auto Play → Timing → Natural → Safe premoves** for bot practice. It starts off. While the opponent is thinking, the assistant can prepare a mate in one or an only legal reply after a forced move. It also checks ordinary recaptures with one legal attacker and one legal retaker. A retake must pass a material exchange check and be Stockfish’s first choice in a short search. This is a conservative filter, not a guarantee of perfect play.
+Turn on **Auto Play → Timing → Natural → Safe premoves** for bot practice. It starts off. While the opponent is thinking, the assistant can prepare a mate in one or an only legal reply after a forced move. For an ordinary recapture, the opponent must have just one legal capture on that square. You can have several defenders. The assistant considers the best retake in Stockfish’s top three that passes a material exchange check and stays within 0.35 pawns of the best move. It preserves forced mates. A short search can still overlook tactics.
+
+A green caption beside the floating menu button shows a prepared reply such as **↳ Qxf6**. A number like **+1** means another capture has a separate reply ready. The debug log records why a capture was skipped, matched or discarded.
 
 Replies are queued locally. When the exact expected position arrives, the assistant skips the thinking delay and rechecks the board, clock and legality before moving. Board updates and gestures still take time. If the opponent plays something else or preparation is incomplete, your usual engine and timing apply. Manual opening moves, your repertoire, **Forced moves only** and board touches take priority. Opponent predictions can stay off.
 
@@ -122,7 +124,7 @@ Stockfish 18 uses embedded NNUE networks and a configurable strength. Maia 3 run
 - ELO slider from 400 to 3500, mapped to search depth plus skill level and UCI_LimitStrength
 - Up to 3 candidate arrows, each labeled with its own eval
 - The evaluation strip and floating button both show the score or win percentage from White’s perspective. Positive favors White and negative favors Black. The strip sits above the board or below it if space is tight. The button shows **WIN**, **LOSS**, **DRAW** or **ABORT** on recognized English and German result screens.
-- Move Analysis marks the latest move by either side with the app’s own icons. Accuracy and the breakdown in settings count only your moves. Book moves, forced replies and moves with a cached score can show a badge as soon as the position changes. Other moves use a short Stockfish search. Grades are local estimates and can differ from Chess.com Game Review.
+- Move Analysis marks the latest move by either side with the app’s own icons. Accuracy and the breakdown in settings count only your moves. Book moves, forced replies and moves with a cached score can show a badge as soon as the position changes. Other moves use a short Stockfish search. Set **Analysis → Review rating** to your own playing strength to grade both sides independently of the engine strength. Auto follows the configured engine rating. See [how local grades work](docs/move-grades.md) for the expected points bands and differences from Chess.com Game Review.
 - Auto Play with clock-aware timing, a selectable opening repertoire, manual openings and per-turn overrides
 - Long-press the floating ♟ button to pause or resume the assistant right away
 - Live detection of about 40 openings, including the Ruy Lopez, Najdorf, Caro-Kann and Queen's Gambit, shown in the panel
