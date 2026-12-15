@@ -59,6 +59,8 @@ struct Decision {
     bool castle = false;
     bool promotion = false;
     bool mateInOne = false;
+    bool takesQueen = false;
+    bool queenTrade = false;
     bool riskyExchange = false;
     bool materialOffer = false;
     bool offeredToCapture = false; // a legal reply can take the moved piece
@@ -80,6 +82,10 @@ inline double maiaAmbiguity(double first, double second) {
 }
 
 inline bool simpleReply(const Decision& d) {
+    // Qxd8+ Kxd8 is often routine despite the check and a large gap
+    // to the next move. Keep unstable and ambiguous recaptures separate.
+    if (d.moveNumber <= 12 && !d.riskyExchange && !d.promotion && !d.choices.lateChange &&
+        (d.queenTrade || (d.takesQueen && d.recapture && !d.multipleCaptures))) return true;
     if (d.inCheck || d.givesCheck || d.promotion || d.riskyExchange || d.choices.onlyDefense ||
         d.choices.lateChange) return false;
     if (d.recapture) return !d.multipleCaptures && d.choices.changes < 3;

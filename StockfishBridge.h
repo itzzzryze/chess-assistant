@@ -92,6 +92,11 @@ struct Premove {
 };
 using Premoves = std::vector<Premove>;
 using PlanUpdate = std::function<void(const Premoves&, const std::string&)>;
+// Score one position from the opponent's perspective before considering retakes.
+int triggerRank(const Lines& forecast, std::string_view move, bool opening);
+// Independently verify the safety of a list of hypothetical opponent moves.
+Premoves verifiedReplies(Ticket ticket, const std::string& fen,
+                         const std::vector<std::string>& triggers, const PlanUpdate& update = {});
 Premoves preparePremoves(Ticket ticket, const std::string& fen, const PlanUpdate& update = {});
 
 } // namespace chess

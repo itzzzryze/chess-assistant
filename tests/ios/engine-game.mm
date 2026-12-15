@@ -133,9 +133,9 @@ bool validPolicy(NSString *fen, const MaiaResult& result) {
     options.input = flipped ? autoplay::Input::Automatic : autoplay::Input::Tap;
     options.alternateEnabled = YES;
     options.alternatePercent = 100;
-    NSString *root = mate ? @"7k/8/5K2/6Q1/8/8/8/8 b - - 0 40" : @"4k3/8/8/3q4/3P4/2P5/8/4K3 b - - 0 14";
-    if (flipped) root = @"rnbq1rk1/pp3ppp/2pp1n2/8/2PPp3/2P1P1P1/P3NPBP/R1BQK2R w KQ - 0 9";
-    if (scenario == 5) root = @"r1bqk2r/ppp2pp1/2np1n1p/2b1p3/2B1P3/3P1N1P/PPPN1PP1/R1BQK2R w KQkq - 2 7";
+    NSString *root = mate ? @"7k/8/5K2/6Q1/8/8/8/8 b - - 0 40" : @"4k3/8/8/4p3/3Q4/2P5/8/4K3 b - - 0 14";
+    if (flipped) root = @"4k3/8/2p5/3q4/4P3/8/8/4K3 w - - 0 9";
+    if (scenario == 5) root = @"4k3/8/5p2/4q3/3P4/8/8/4K3 w - - 0 7";
     [self observe:root];
     if (flipped) {
         [_player menuOpened];
@@ -152,8 +152,8 @@ bool validPolicy(NSString *fen, const MaiaResult& result) {
     if (!_player.hasPreparedPremoves || ![_player.preparedText hasPrefix:@"Sent "]) {
         [self finish:@"Gesture did not reach sent state"]; return;
     }
-    NSString *trigger = scenario == 5 ? @"f3e5" : scenario == 4 ? @"g2e4" : scenario == 3 ? @"h8h7" :
-                        scenario == 1 ? @"d5d6" : @"d5d4";
+    NSString *trigger = scenario == 5 ? @"d4e5" : scenario == 4 ? @"e4d5" : scenario == 3 ? @"h8h7" :
+                        scenario == 1 ? @"e8f7" : @"e5d4";
     NSString *next = apply(_position, trigger);
     NSString *final = apply(next, _queued);
     if (!next || (final != nil) != (scenario != 1)) { [self finish:@"Unsafe native reply"]; return; }
@@ -309,9 +309,9 @@ bool validPolicy(NSString *fen, const MaiaResult& result) {
     NSString *played = [NSString stringWithFormat:@"%c%c%c%c", 'a' + _selected % 8, '1' + _selected / 8,
                         'a' + to % 8, '1' + to / 8];
     if (_premoveCase && !_queued) {
-        NSString *wanted = _premoveCase == 5 ? @"c6e5" : _premoveCase == 4 ? @"f6e4" :
+        NSString *wanted = _premoveCase == 5 ? @"f6e5" : _premoveCase == 4 ? @"c6d5" :
                            _premoveCase == 3 ? @"g5g7" : @"c3d4";
-        if ((![played isEqual:wanted] && !(_premoveCase == 5 && [played isEqual:@"d6e5"])) ||
+        if (![played isEqual:wanted] ||
             _moved != (_black ? 8 : 0) || _player.canPlayOnce) {
             [self finish:@"Wrong opponent-turn gesture"]; return;
         }

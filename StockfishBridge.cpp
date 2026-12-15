@@ -204,6 +204,8 @@ bool inspectMove(const char *fen, const char *uci, autoplay::Decision& d, std::s
         d.pieces = pos.count<ALL_PIECES>();
         d.moveNumber = pos.game_ply() / 2 + 1;
         d.capture = pos.capture(move);
+        d.takesQueen = d.capture && type_of(pos.piece_on(move.to_sq())) == QUEEN;
+        const bool queenExchange = d.takesQueen && type_of(pos.piece_on(move.from_sq())) == QUEEN;
         d.castle = move.type_of() == CASTLING;
         d.promotion = move.type_of() == PROMOTION;
         // Static exchange evaluation is local to the destination square.
@@ -225,12 +227,13 @@ bool inspectMove(const char *fen, const char *uci, autoplay::Decision& d, std::s
         after = pos.fen();
         d.mateInOne = false;
         d.offeredToCapture = false;
-        if (d.givesCheck || d.riskyExchange) {
+        if (d.givesCheck || d.riskyExchange || queenExchange) {
             const MoveList<LEGAL> replies(pos);
             d.mateInOne = d.givesCheck && !replies.size();
             for (Move reply : replies)
                 if (pos.capture(reply) && reply.to_sq() == move.to_sq()) d.offeredToCapture = true;
         }
+        d.queenTrade = queenExchange && d.offeredToCapture;
         return true;
     }
     return false;
@@ -394,7 +397,52 @@ static std::string nativeResult(const std::string& fen, Move trigger, Move reply
     return result;
 }
 
+// Full-strength MultiPV is ordered from the opponent's perspective.
+// Penalize lower ranks even when shallow evaluation scores bunch up.
+int triggerRank(const Lines& forecast, std::string_view move, bool opening) {
+    if (!forecast.count) return -1;
+    const auto& best = forecast.lines[0];
+    if (!best.hasScore || best.depth < 7 || best.isMate) return -1;
+    for (int i = 0; i < std::min(forecast.count, opening ? 2 : 3); ++i) {
+        const auto& line = forecast.lines[i];
+        if (move != line.move || !line.hasScore || line.depth != best.depth || line.isMate) continue;
+        int cost = best.score - line.score + i * 12;
+        if (cost <= (opening ? 30 : 60)) return i;
+    }
+    return -1;
+}
+
 Premoves preparePremoves(Ticket ticket, const std::string& fen, const PlanUpdate& update) {
+    Position pos;
+    StateInfo root;
+    if (ticket != currentTicket() || !load(pos, root, fen.c_str())) return {};
+    const MoveList<LEGAL> moves(pos);
+    const bool forced = moves.size() == 1;
+    if (!forced && std::none_of(moves.begin(), moves.end(), [&](Move m) { return pos.capture(m); })) return {};
+    if (forced) return verifiedReplies(ticket, fen, {UCIEngine::move(*moves.begin(), false)}, update);
+
+    const bool opening = pos.game_ply() < 20;
+    const Lines forecast = review(ticket, fen, 11, 85);
+    if (ticket != currentTicket()) return {};
+    // The first verified callback owns the native queue slot. Rank triggers
+    // before publishing anything, independently of board orientation.
+    std::vector<std::string> candidates;
+    for (int i = 0; i < forecast.count; ++i) {
+        const auto& line = forecast.lines[i];
+        if (triggerRank(forecast, line.move, opening) != i) continue;
+        for (Move m : moves)
+            if (m.type_of() == NORMAL && pos.capture(m) && UCIEngine::move(m, false) == line.move &&
+                pos.see_ge(m, 0)) candidates.emplace_back(line.move);
+    }
+    if (candidates.empty()) {
+        if (update) update({}, "no likely capture");
+        return {};
+    }
+    return verifiedReplies(ticket, fen, candidates, update);
+}
+
+Premoves verifiedReplies(Ticket ticket, const std::string& fen,
+                         const std::vector<std::string>& triggers, const PlanUpdate& update) {
     Position pos;
     StateInfo root;
     if (ticket != currentTicket() || !load(pos, root, fen.c_str())) return {};
@@ -403,23 +451,17 @@ Premoves preparePremoves(Ticket ticket, const std::string& fen, const PlanUpdate
     int captures[64]{};
     for (Move m : moves)
         if (pos.capture(m)) ++captures[m.to_sq()];
-
     Premoves plans;
-    // Bound background work. Publish each hit immediately so the first
-    // reply needn't wait for analysis of unrelated captures.
-    int budget = 3;
-    for (Move m : moves) {
+    for (const auto& uci : triggers) {
+        auto it = std::find_if(moves.begin(), moves.end(), [&](Move m) { return UCIEngine::move(m, false) == uci; });
+        if (it == moves.end()) continue;
+        Move m = *it;
         if (ticket != currentTicket()) return {};
-        if (!forced && !pos.capture(m)) continue;
         const std::string trigger = notation(pos, m);
         auto report = [&](const std::string& reason) {
             if (update && ticket == currentTicket()) update(plans, trigger + " " + reason);
         };
         const bool take = m.type_of() == NORMAL && pos.capture(m) && captures[m.to_sq()] == 1;
-        if (!forced && !take) {
-            report(m.type_of() == NORMAL ? "multiple attackers" : "special capture");
-            continue;
-        }
         StateInfo next;
         pos.do_move(m, next);
         const MoveList<LEGAL> replies(pos);
@@ -443,9 +485,7 @@ Premoves preparePremoves(Ticket ticket, const std::string& fen, const PlanUpdate
                 if (reply.to_sq() == m.to_sq() && reply.type_of() == NORMAL &&
                     pos.capture(reply) && pos.see_ge(reply, 0)) candidates.push_back(reply);
             if (candidates.empty()) report("no safe exchange");
-            else if (!budget) report("analysis budget reached");
             else {
-                --budget;
                 auto result = review(ticket, pos.fen(), 11, 100);
                 if (ticket != currentTicket()) return {};
                 const auto& best = result.lines[0];

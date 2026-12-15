@@ -70,6 +70,10 @@ The configured engine rating modestly adjusts familiar openings and the length o
 
 Turn on **Auto Play → Timing → Natural → Safe premoves** for bot practice. It starts off. While the opponent is thinking, the assistant can prepare a mate in one or an only legal reply after a forced move. For an ordinary recapture, the opponent must have just one legal capture on that square. You can have several defenders. The assistant considers the best retake in Stockfish’s top three that passes a material exchange check and stays within 0.35 pawns of the best move. It preserves forced mates. A short search can still overlook tactics.
 
+Stockfish first predicts the opponent’s move independently of the visible arrows. During the first ten moves it considers only the top two choices, with a maximum gap of 0.18 pawns for the second choice. Later it considers up to three, allowing 0.48 and 0.36 pawns for the second and third choices. It skips losing material exchanges and checks the highest-ranked capture first. A forced opponent move bypasses this filter.
+
+Natural timing treats a stable queen-for-queen capture with a legal retake, or a clear queen recapture, as routine through move 12, even in check. Risky exchanges and late engine changes still receive the usual analysis. Fixed delays are unchanged.
+
 Enable premoves in the host app too. During the opponent’s turn, the assistant checks that the same gesture would be illegal after **every other legal opponent move**. It sends at most one qualifying reply per turn. Automatic and Drag use a continuous drag. Tap sends two taps. Other prepared responses stay local. Manual openings, repertoire choices, forced-only mode and touches take priority before submission.
 
 - **Plan** means a local reply is available.

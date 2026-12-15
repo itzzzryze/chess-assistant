@@ -245,9 +245,51 @@ static void checkPremoves() {
     };
     expect("7k/8/5K2/6Q1/8/8/8/8 b - - 0 40", "h8h7", "g5g7", true);
     expect("8/8/8/8/6q1/5k2/8/7K w - - 0 40", "h1h2", "g4g2", true);
-    expect("4k3/8/8/3q4/3P4/2P5/8/4K3 b - - 0 14", "d5d4", "c3d4", false);
-    expect("4k3/8/2p5/3p4/3Q4/8/8/4K3 w - - 0 14", "d4d5", "c6d5", false);
+    expect("4k3/8/8/4p3/3Q4/2P5/8/4K3 b - - 0 14", "e5d4", "c3d4", false);
+    expect("4k3/8/2p5/3q4/4P3/8/8/4K3 w - - 0 14", "e4d5", "c6d5", false);
     expect("4k3/8/8/4p3/3P4/2P5/8/4K3 b - - 0 14", "e5d4", "c3d4", false);
+    // Compare the same alternatives with different opening and middlegame limits.
+    Lines f;
+    f.count = 3;
+    f.lines[0] = {"c2c3",true,false,40};
+    f.lines[1] = {"c4d5",true,false,19};
+    f.lines[2] = {"g5f6",true,false,12};
+    for (auto& line : f.lines) line.depth = 9;
+    CHECK(triggerRank(f,"c2c3",true)==0 && triggerRank(f,"c4d5",true)<0);
+    CHECK(triggerRank(f,"c4d5",false)==1 && triggerRank(f,"g5f6",false)==2);
+    f.lines[1].score = -200;
+    CHECK(triggerRank(f,"c4d5",false)<0);
+    f.lines[0].depth = 4;
+    CHECK(triggerRank(f,"c2c3",false)<0);
+
+    // Check both sides of a standard early exchange, including a check.
+    autoplay::Decision q;
+    std::string after, final;
+    CHECK(inspectMove("rnbqkbnr/ppp2ppp/8/4p3/4P3/8/PPP2PPP/RNBQKBNR w KQkq - 0 4","d1d8",q,after));
+    q.choices.onlyDefense = true;
+    CHECK(q.queenTrade && q.givesCheck && autoplay::simpleReply(q));
+    autoplay::Deadline delay;
+    delay.plan(0,0,{autoplay::Pace::Natural,5,0},autoplay::difficulty(q),.5,.5,q,600,5,0);
+    CHECK(delay.due < 1.1 && !delay.extraFraction);
+    q.choices.lateChange = true;
+    CHECK(!autoplay::simpleReply(q));
+    q = {};
+    CHECK(inspectMove(after.c_str(),"e8d8",q,final));
+    q.recapture = true;
+    CHECK(q.inCheck && q.takesQueen && autoplay::simpleReply(q));
+    q.multipleCaptures = true;
+    CHECK(!autoplay::simpleReply(q));
+    // Both Italian screenshots, both colors of the bishop sacrifice, and
+    // hanging a queen for a pawn should now produce no speculative gesture.
+    for (const char *root : {
+        "r1bqk1nr/ppp2pp1/2np3p/2b1p3/2B1P3/3P1N1P/PPP2PP1/RNBQK2R w KQkq - 0 6",
+        "r1bqk2r/ppp2pp1/2np1n1p/2b1p3/2B1P3/3P1N1P/PPPN1PP1/R1BQK2R w KQkq - 2 7",
+        "rnbq1rk1/pp3ppp/2pp1n2/8/2PPp3/2P1P1P1/P3NPBP/R1BQK2R w KQ - 0 9",
+        "r1bqk2r/p3npbp/2p1p1p1/2ppP3/8/2PP1N2/PP3PPP/RNBQ1RK1 b kq - 0 9",
+        "4k3/8/8/3q4/3P4/2P5/8/4K3 b - - 0 14",
+        "4k3/8/2p5/3p4/3Q4/8/8/4K3 w - - 0 14"
+    }) CHECK(preparePremoves(ticket, root).empty());
+    // Keep safety coverage even for captures now excluded by prediction.
     // Reported Black positions and rank-reflected color swaps. Test the
     // actual successor's turn, rights, counters and legal recapture square.
     struct Example { const char *root, *capture, *allowed; };
@@ -266,7 +308,7 @@ static void checkPremoves() {
         autoplay::Decision move;
         CHECK(inspectMove(test.root, test.capture, move, after));
         int events = 0;
-        auto plans = preparePremoves(ticket, test.root, [&](const Premoves& batch, const std::string& reason) {
+        auto plans = verifiedReplies(ticket, test.root, {test.capture}, [&](const Premoves& batch, const std::string& reason) {
             if (!batch.empty()) ++events;
             std::printf("%s: %s\n", test.capture, reason.c_str());
         });
@@ -286,7 +328,7 @@ static void checkPremoves() {
     // After ...d5 a knight could take d5, but exd6 e.p. could also
     // remove d5, allowing an unintended quiet Rd5. Keep that plan local.
     const char *ep = "7k/8/8/r2pP3/5N2/8/8/7K w - d6 0 15";
-    auto unsafe = preparePremoves(ticket, ep);
+    auto unsafe = verifiedReplies(ticket, ep, {"f4d5"});
     CHECK(!unsafe.empty() && unsafe.front().move == "a5d5" && unsafe.front().nativeResult.empty());
     autoplay::NativePremove queue;
     CHECK(!queue.begin(unsafe.front()));
