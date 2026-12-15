@@ -3,6 +3,7 @@
 #include <array>
 #include <string>
 #include <cstdint>
+#include <vector>
 #include "AutoPlay/Tempo.h"
 
 struct EngineLine {
@@ -12,6 +13,7 @@ struct EngineLine {
     int score = 0;
     int changes = 0; // Different leading moves as the search deepened
     bool lateChange = false;
+    int depth = 0;
 };
 
 namespace chess {
@@ -64,5 +66,15 @@ Ticket currentTicket();
 bool finishPlayerSearch(Ticket ticket);
 Lines search(Ticket ticket, const std::string& fen, int depth, int elo, int multipv, int maxMillis,
              bool player = false);
+
+// Each reply belongs to exactly one legal successor of the opponent's FEN.
+// Uses the same serial worker and cancellation ticket as search().
+struct Premove {
+    std::string position;
+    std::string move;
+    bool onlyReply;
+};
+using Premoves = std::vector<Premove>;
+Premoves preparePremoves(Ticket ticket, const std::string& fen);
 
 } // namespace chess

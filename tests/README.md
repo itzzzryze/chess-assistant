@@ -13,6 +13,8 @@ node --test tests/lichess-review.test.cjs
 
 ## Stockfish on the host
 
+The engine suite checks conditional recaptures for both sides, forced mates, ambiguous captures, pins, poisoned exchanges, special captures and cancellation. The simulator also plays out a declined capture, a successful retake and a forced mate against the real worker. The launcher test moves the button across a pending gesture and checks that a stationary hold still toggles the assistant.
+
 Start with the same Stockfish 18 source and NNUE networks as the iPhone build. Skip the clone if you already have this checkout. The first run compiles a native test library under `.theos/host-sf`. Run `tests/autoplay/host-engine.sh` again if you change the compiler or Stockfish sources.
 
 ```bash

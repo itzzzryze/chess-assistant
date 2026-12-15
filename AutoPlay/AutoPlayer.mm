@@ -3,7 +3,7 @@
 #import "BoardInput.h"
 #import "PlayerClock.h"
 #include "Position.h"
-#include "../StockfishBridge.h"
+#import "../engine.h"
 
 using namespace autoplay;
 
@@ -50,6 +50,8 @@ NSString *durationText(double seconds) {
     BOOL _spentHeavily;
     ClockSide _lastSource;
     NSString *_primary, *_alternative;
+    chess::Premoves _premoves;
+    NSString *_premove;
     Choices _choices;
     BOOL _menu, _once, _early, _waiting, _noMove;
     BOOL _suspended, _needsFresh, _resumePlan, _resumeDrag, _ownsIdleTimer;
@@ -208,6 +210,7 @@ NSString *durationText(double seconds) {
 
 - (void)stopInput {
     ++_generation;
+    _premoves.clear();
     _waiting = NO;
     _resumePlan = _resumeDrag = NO;
     _once = NO;
@@ -219,6 +222,7 @@ NSString *durationText(double seconds) {
 
 - (void)invalidateSuggestion {
     [self stopInput];
+    _premove = nil;
     _bookMove = _bookStatus = nil;
     _primary = _alternative = _planned = nil;
     _noMove = NO;
@@ -324,17 +328,31 @@ NSString *durationText(double seconds) {
             if (_deadline.extraFraction > 0 && elapsed >= 2. * _options.typicalTime)
                 reason = [reason stringByAppendingString:@" · Long think"];
             if (_bookMove) reason = _bookStatus;
+            if (_premove) reason = _decision.mateInOne ? @"Premove · Mate" :
+                                    _decision.recapture ? @"Premove · Recapture" : @"Premove · Forced reply";
             _lastMove = [NSString stringWithFormat:@"%@ · %.1f s · %@%@%@", _planned, _input.deliveredAt - _turnStart,
                          reason, _deadline.limited ? @" · Clock limited" : @"",
                          _input.retried ? @" · Drag retry" : @""];
             if (_trace) _trace([@"confirmed " stringByAppendingString:_lastMove]);
         } else if (wasOurTurn) _gains = {}; // Manual move or unconfirmed transition.
+        // Consume one opponent turn. Never carry a plan across a rotation,
+        // correction, takeback or an unverified jump in the game history.
+        NSString *match = nil;
+        if (!wasOurTurn && _game.ourTurn() && fresh && !orientationChanged && !takeback &&
+            !_menu && [self premovesEnabled]) {
+            for (const auto& plan : _premoves)
+                if (plan.position == fen.UTF8String && (!_options.forcedOnly || plan.onlyReply)) {
+                    match = @(plan.move.c_str());
+                    break;
+                }
+        }
         [self invalidateSuggestion];
         _clock = {};
         _stopReason = nil;
         _turnStart = now();
         if (takeback) _lastMove = nil;
         [self startTurnAfterTakeback:takeback];
+        if (!_game.skipped) _premove = match;
     } else if (orientationChanged) {
         [self hold:@"Board rotated · your turn"];
     } else if (![_fen isEqualToString:fen]) {
@@ -359,6 +377,28 @@ NSString *durationText(double seconds) {
     }
 }
 
+- (BOOL)premovesEnabled {
+    return _options.enabled && _options.safePremoves && _options.pace == Pace::Natural &&
+           !_suspended && !_needsFresh && _board.window && !self.inOpening;
+}
+
+- (BOOL)hasPreparedPremoves { return !_premoves.empty() && !_menu && [self premovesEnabled]; }
+
+- (void)preparePremoves {
+    if (![self premovesEnabled] || _game.ourTurn() || !_fen.length || !_game.board.hasCounters) return;
+    NSUInteger generation = _generation;
+    EnginePreparePremoves(_fen.UTF8String, ^(const chess::Premoves& plans) {
+        if (generation == self->_generation && [self premovesEnabled]) self->_premoves = plans;
+    });
+}
+
+- (BOOL)offerPremove:(NSString *)fen board:(UIView *)board {
+    if (!_premove || _bookMove || ![self premovesEnabled] || _menu || _game.skipped ||
+        !_game.ourTurn() || _board != board || ![_fen isEqualToString:fen] || ![self eligible]) return NO;
+    [self offer:_premove alternative:nil fen:fen board:board choices:Choices{0}];
+    return YES;
+}
+
 - (BOOL)offerOpening:(NSString *)fen board:(UIView *)board {
     if (!_options.enabled || self.inOpening || !_game.ourTurn() || _input ||
         _board != board || ![_fen isEqualToString:fen] || _game.completed >= 10) return NO;
@@ -381,6 +421,8 @@ NSString *durationText(double seconds) {
         board:(UIView *)board choices:(Choices)choices {
     if (board != _board || ![_fen isEqualToString:fen] || !_game.ourTurn() || _input) return;
     if (_bookMove && ![_bookMove isEqualToString:move]) return;
+    if (_premove && _primary && ![_premove isEqualToString:move]) return;
+    if (![_premove isEqualToString:move] || ![self premovesEnabled]) _premove = nil;
     if (!move.length) { [self noSuggestion]; return; }
     _primary = [move copy];
     _alternative = _bookMove ? nil : [alt copy];
@@ -453,6 +495,9 @@ NSString *durationText(double seconds) {
     } else if (touch.phase == UITouchPhaseBegan) {
         if (_game.ourTurn()) [self manualTouch:touch.view];
         else if (_options.enabled && _board && [touch.view isDescendantOfView:_board]) {
+            // A real board touch disarms speculative replies, even if the
+            // finger lifts in time for normal play on the next turn.
+            [self stopInput];
             if (!_heldTouches) _heldTouches = [NSHashTable weakObjectsHashTable];
             [_heldTouches addObject:touch];
         }
@@ -505,7 +550,7 @@ NSString *durationText(double seconds) {
     if (!_once && (!_options.enabled || self.inOpening || _game.skipped)) return;
     BOOL resume = _resumePlan && !_once && _planned.length;
     NSString *chosen = resume ? _planned : _primary;
-    if (!resume && !_once && _options.alternateEnabled && _alternative.length &&
+    if (!resume && !_once && !_premove && _options.alternateEnabled && _alternative.length &&
         arc4random_uniform(100) < _options.alternatePercent) chosen = _alternative;
 
     Decision d = [self turnInfo];
@@ -526,7 +571,7 @@ NSString *durationText(double seconds) {
     _stopReason = nil;
     Timing t = [self timing];
     const double ready = now();
-    if (_once) _deadline.start(_turnStart, ready, t.pace, 0);
+    if (_once || _premove) _deadline.start(_turnStart, ready, t.pace, 0);
     else if (!resume) _deadline.plan(_turnStart, ready, t, _level, quantile(), quantile(),
                         d, [self remaining], int(_options.hurrySeconds), quantile());
     _countdownStart = ready;
@@ -584,7 +629,7 @@ NSString *durationText(double seconds) {
     CHBoardInput *input = [[CHBoardInput alloc] initWithBoard:_board move:_planned flipped:_flipped input:mode];
     if (!input) { [self hold:@"Board unavailable"]; return; }
     _beforeGesture = _clock.visible && now() - _clock.sampledAt < 1.5 ? _clock.sample : NoClock;
-    input.timing = gestureTiming(remaining);
+    input.timing = _premove ? QuickGesture : gestureTiming(remaining);
     __weak CHAutoPlayer *weakSelf = self;
     input.canContinue = ^BOOL{
         CHAutoPlayer *owner = weakSelf;

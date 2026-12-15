@@ -1,4 +1,6 @@
 #import "Menu/Motion.h"
+#import "Menu/Launcher.h"
+#import "engine.h"
 #import <UIKit/UIKit.h>
 #import "AutoPlay/NewGameQueue.h"
 #import "AutoPlay/BoardHUD.h"
@@ -46,6 +48,8 @@ static void later(int ms, dispatch_block_t block) {
 void RunEngineGame(UIView *container, UILabel *clock, void (^done)(NSString *));
 #else
 // Fast UI-only mode works without downloading the model or Stockfish.
+void EnginePreparePremoves(const char *, void (^done)(const chess::Premoves&)) { done({}); }
+
 bool chess::inspectMove(const char *fen, const char *move, Decision& d, std::string& after) {
     Board board;
     if (!readBoard(fen, board)) return false;
@@ -86,7 +90,7 @@ enum Scenario {
     HeldForTurn, ReleasedBeforeTurn, ExternalAtSelection, LateDuringRetry,
     DetachedSource, DetachedDestination, DetachedUnverified, LatePromotion,
     GridQueen, GridRook, GridBishop, GridKnight, GermanQueen, IncompleteGrid,
-    LondonBook, SicilianBook, PixelShift, TemporaryLayout, MovedBoard, ResumeDelay, ResumeGesture,
+    LondonBook, SicilianBook, LauncherDrag, PixelShift, TemporaryLayout, MovedBoard, ResumeDelay, ResumeGesture,
     ResumeAfterDelivery, ResumeChanged, ResumeManual, ResumeDisabled, ResumeStale, ResumeSearch, Total
 };
 
@@ -115,6 +119,18 @@ static bool gridTest(Scenario s) { return s >= GridQueen && s <= IncompleteGrid;
 - (CGPoint)locationInView:(UIView *)view { return _point; }
 - (UIView *)view { return _owner; }
 - (UITouchPhase)phase { return _current; }
+@end
+
+@interface TestHold : UILongPressGestureRecognizer
+@property(nonatomic) UIGestureRecognizerState phase;
+@property(nonatomic) CGPoint point;
+@end
+@implementation TestHold
+- (UIGestureRecognizerState)state { return _phase; }
+- (CGPoint)locationInView:(UIView *)view { return _point; }
+@end
+@interface CHLauncherWindow (Testing)
+- (void)press:(UILongPressGestureRecognizer *)press;
 @end
 
 @interface TestBoard : UIView
@@ -1039,6 +1055,37 @@ static bool gridTest(Scenario s) { return s >= GridQueen && s <= IncompleteGrid;
         });
     }
     if (test == Replaced) [board removeFromSuperview];
+    CHLauncherWindow *launcher = nil;
+    if (test == LauncherDrag) {
+        launcher = [[CHLauncherWindow alloc] initWithFrame:self.window.bounds];
+        launcher.rootViewController = [UIViewController new];
+        launcher.windowLevel = UIWindowLevelAlert + 2;
+        launcher.hidden = NO;
+        UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+        button.frame = CGRectMake(164, 354, 56, 32);
+        [launcher installButton:button];
+        CHECK(!launcher.canBecomeKeyWindow && !launcher.isKeyWindow);
+        CHECK([launcher hitTest:button.center withEvent:nil] == button);
+        CHECK(![launcher hitTest:CGPointMake(30, 120) withEvent:nil]);
+        __block int toggles = 0;
+        launcher.onHold = ^{ ++toggles; };
+        auto press = [TestHold new];
+        press.point = button.center;
+        press.phase = UIGestureRecognizerStateBegan;
+        [launcher press:press];
+        press.phase = UIGestureRecognizerStateChanged;
+        press.point = CGPointMake(192, 290);
+        [launcher press:press];
+        press.phase = UIGestureRecognizerStateEnded;
+        [launcher press:press];
+        CHECK(!toggles && CGPointEqualToPoint(button.center, press.point));
+        CHECK([self.window hitTest:button.center withEvent:nil] == board);
+        press.phase = UIGestureRecognizerStateBegan;
+        [launcher press:press];
+        press.phase = UIGestureRecognizerStateEnded;
+        [launcher press:press];
+        CHECK(toggles == 1);
+    }
     if (test == CoveredAfterSelection) later(80, ^{
         [self.window.rootViewController.view addSubview:cover];
     });
@@ -1154,6 +1201,7 @@ static bool gridTest(Scenario s) { return s >= GridQueen && s <= IncompleteGrid;
                 break;
         }
         if (previousFailures == failures.count) NSLog(@"Scenario %d PASS", test);
+        launcher.hidden = YES;
         [player reset];
         self.bottom.hidden = NO;
         [board removeFromSuperview];

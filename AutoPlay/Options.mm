@@ -12,6 +12,7 @@ using namespace autoplay;
     };
     _enabled = [d boolForKey:@"ChessAssist_AutoPlay"];
     _autoNewGame = [d boolForKey:@"ChessAssist_AutoNewGame"];
+    _safePremoves = [d boolForKey:@"ChessAssist_APSafePremoves"];
     // Keep an existing user's fixed-delay setup. New configurations start at
     // five seconds per typical decision, with manual openings opt-in.
     const bool legacy = [d objectForKey:@"ChessAssist_AutoPlayDelay"] != nil;
@@ -45,6 +46,7 @@ using namespace autoplay;
 - (void)save:(NSUserDefaults *)d {
     [d setBool:_enabled forKey:@"ChessAssist_AutoPlay"];
     [d setBool:_autoNewGame forKey:@"ChessAssist_AutoNewGame"];
+    [d setBool:_safePremoves forKey:@"ChessAssist_APSafePremoves"];
     [d setBool:_pace == Pace::Natural forKey:@"ChessAssist_APNatural"];
     [d setInteger:NSInteger(_input) forKey:@"ChessAssist_APInput"];
     [d setInteger:NSInteger(_clockSide) forKey:@"ChessAssist_APClock"];

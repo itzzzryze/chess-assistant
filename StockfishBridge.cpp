@@ -71,6 +71,7 @@ class Searcher {
             lastDepth = info.depth;
         }
         line.changes = changes;
+        line.depth = info.depth;
         line.lateChange = lastChangeDepth >= 8 && lastDepth - lastChangeDepth <= 2;
         line.hasScore = true;
         if (info.score.is<Score::Mate>()) {
@@ -325,5 +326,69 @@ Lines search(Ticket ticket, const std::string& fen, int depth, int elo, int mult
     // the small bitboard tables, even when the primary engine is Maia.
     static auto worker = std::make_unique<Searcher>();
     return worker->run(ticket, fen, depth, elo, multipv, maxMillis, player);
+}
+
+static Move mateInOne(Position& pos, const MoveList<LEGAL>& replies) {
+    for (Move reply : replies) {
+        if (!pos.gives_check(reply)) continue;
+        StateInfo next;
+        pos.do_move(reply, next);
+        bool mate = !MoveList<LEGAL>(pos).size();
+        pos.undo_move(reply);
+        if (mate) return reply;
+    }
+    return Move::none();
+}
+
+Premoves preparePremoves(Ticket ticket, const std::string& fen) {
+    Position pos;
+    StateInfo root;
+    if (ticket != currentTicket() || !load(pos, root, fen.c_str())) return {};
+    const MoveList<LEGAL> moves(pos);
+    const bool forced = moves.size() == 1;
+    int captures[64]{};
+    for (Move m : moves)
+        if (pos.capture(m)) ++captures[m.to_sq()];
+
+    Premoves plans;
+    // Keep speculative searches bounded even on very tactical boards.
+    int budget = 3;
+    for (Move m : moves) {
+        if (ticket != currentTicket()) return {};
+        const bool take = m.type_of() == NORMAL && pos.capture(m) && captures[m.to_sq()] == 1;
+        if (!forced && !take) continue;
+        StateInfo next;
+        pos.do_move(m, next);
+        const MoveList<LEGAL> replies(pos);
+        if (forced && replies.size()) {
+            Move reply = replies.size() == 1 ? *replies.begin() : mateInOne(pos, replies);
+            if (reply != Move::none())
+                return {{pos.fen(), UCIEngine::move(reply, false), replies.size() == 1}};
+        }
+        if (take) {
+            Move retake = Move::none();
+            for (Move reply : replies) {
+                if (reply.to_sq() != m.to_sq()) continue;
+                if (retake != Move::none() || reply.type_of() != NORMAL || !pos.capture(reply)) {
+                    retake = Move::none();
+                    break;
+                }
+                retake = reply;
+            }
+            if (retake != Move::none() && pos.see_ge(retake, 0) && budget > 0) {
+                // A unique recapture can still miss a tactic elsewhere. Only
+                // cache a confirmed first choice, never a partial cold start.
+                --budget;
+                const std::string after = pos.fen(), uci = UCIEngine::move(retake, false);
+                auto result = search(ticket, after, 10, 3500, 1, 65);
+                const auto& best = result.lines[0];
+                if (result.count && best.hasScore && best.depth >= 8 && uci == best.move &&
+                    (!best.isMate || best.score > 0))
+                    plans.push_back({after, uci, replies.size() == 1});
+            }
+        }
+        pos.undo_move(m);
+    }
+    return ticket == currentTicket() ? plans : Premoves{};
 }
 } // namespace chess

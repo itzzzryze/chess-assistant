@@ -66,6 +66,12 @@ On increment clocks, **Natural** can use a portion of the time gained after each
 
 The configured engine rating modestly adjusts familiar openings and the length of difficult decisions. The app does not fetch account ratings. For measurements across time controls, rating bands and titled games, see the [timing study and test plan](docs/practice-timing.md).
 
+### Safe premoves
+
+Turn on **Auto Play → Timing → Natural → Safe premoves** for bot practice. It starts off. While the opponent is thinking, the assistant can prepare a mate in one or an only legal reply after a forced move. It also checks ordinary recaptures with one legal attacker and one legal retaker. A retake must pass a material exchange check and be Stockfish’s first choice in a short search. This is a conservative filter, not a guarantee of perfect play.
+
+Replies are queued locally. When the exact expected position arrives, the assistant skips the thinking delay and rechecks the board, clock and legality before moving. Board updates and gestures still take time. If the opponent plays something else or preparation is incomplete, your usual engine and timing apply. Manual opening moves, your repertoire, **Forced moves only** and board touches take priority. Opponent predictions can stay off.
+
 ### Auto new game
 
 Open **♟** and enable **Auto new game** to queue another game at the time control shown on the result screen. It defaults to off and works with Auto Play off. For example, **Neue 3 + 2** queues another 3+2 game. Tap **Cancel** during the three-second countdown to stay on the result screen.
@@ -78,7 +84,7 @@ When a game result has no standard controls, the assistant checks accessibility 
 
 - Touch the board or tap **Skip this turn** to play the current move yourself. If your finger is already down when your turn starts, the move stays yours. **Resume turn** re-enables it. **Play once** uses the current suggestion without changing your opening or enabling continuous play.
 - Auto Play keeps the display awake while the assistant is enabled and the app is in the foreground. Pausing the assistant, disabling Auto Play or leaving the app releases its hold on auto-lock.
-- After switching apps or unlocking the phone, Auto Play waits for a fresh position and checks whose turn it is. Time already spent counts toward the original delay. A manual skip stays in effect. Opening settings pauses pending input. Long-press the floating button to pause the assistant.
+- After switching apps or unlocking the phone, Auto Play waits for a fresh position and checks whose turn it is. Time already spent counts toward the original delay. A manual skip stays in effect. Opening settings pauses pending input. Dragging the floating button keeps board focus. Hold it still and release to pause the assistant.
 - **Move gesture** includes a countdown ring, **Forced moves only** and **Second choice**. The last confirmed move shows its elapsed time and difficulty.
 - **Move gesture → Auto** tries two taps. If the same position is observed again after delivery, it can retry once with a drag. A confirmed retry makes drag the preference for that game. Choose **Drag** directly if your board only selects the piece. **Tap** disables retries.
 - If the board opens midgame without move history, the assistant may need one legal move to confirm the turn. For promotion, Auto Play follows the engine's choice, including underpromotions. It recognizes labeled buttons and the centered four-piece picker. If the picker is incomplete or covered, the assistant leaves the choice to you.

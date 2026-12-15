@@ -29,10 +29,12 @@ struct GestureTiming {
     }
 };
 
+inline constexpr GestureTiming QuickGesture{30, 60, 25, 12};
+
 inline GestureTiming gestureTiming(double remaining) {
     if (remaining < 0 || remaining > 20) return {};
     if (remaining > 7) return {40, 90, 30, 15};
-    return {30, 60, 25, 12};
+    return QuickGesture;
 }
 
 struct Choices {

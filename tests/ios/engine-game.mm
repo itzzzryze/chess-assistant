@@ -18,6 +18,7 @@
 @property(nonatomic) int releases;
 @property(nonatomic) int moved;
 @property(nonatomic) int moveNumber;
+@property(nonatomic) int premoveCase;
 - (void)start;
 @end
 
@@ -74,7 +75,7 @@ bool validPolicy(NSString *fen, const MaiaResult& result) {
                             NSLog(@"Two-position grading preview %.1f ms", (NSProcessInfo.processInfo.systemUptime - began) * 1000.);
                             dispatch_async(dispatch_get_main_queue(), ^{
                                 if (!scored) { [self finish:@"Missing move grade scores"]; return; }
-                                [self beginSide:NO];
+                                [self checkPremove:1];
                             });
                         });
                     });
@@ -89,7 +90,7 @@ bool validPolicy(NSString *fen, const MaiaResult& result) {
     [_player observe:position board:self player:_black flipped:_black fresh:YES];
 }
 
-- (void)beginSide:(BOOL)black {
+- (void)configureSide:(BOOL)black {
     [_player reset];
     _black = black;
     _moveNumber = 6;
@@ -114,6 +115,46 @@ bool validPolicy(NSString *fen, const MaiaResult& result) {
         return b && board == b && player == b.black && flip == b.black && [fen isEqualToString:b.position];
     };
     _player.notice = ^(NSString *message) { [weakSelf finish:message]; };
+}
+
+// Use the real serialized Stockfish worker and a UIKit board. First verify
+// the miss path, then a confirmed capture and a forced mate on a long clock.
+- (void)checkPremove:(int)scenario {
+    [self configureSide:NO];
+    _premoveCase = scenario;
+    BOOL mate = scenario == 3;
+    _moveNumber = mate ? 41 : 15;
+    auto options = _player.options;
+    options.safePremoves = YES;
+    options.alternateEnabled = YES;
+    options.alternatePercent = 100;
+    NSString *root = mate ? @"7k/8/5K2/6Q1/8/8/8/8 b - - 0 40" : @"4k3/8/8/3q4/3P4/2P5/8/4K3 b - - 0 14";
+    [self observe:root];
+    [_player preparePremoves];
+    // Queue behind preparation, so no sleeps or assumptions about NNUE speed.
+    EngineGo(root.UTF8String, 1, 3500, 1, ^(const EngineLine *, int) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (self.selected >= 0 || self.releases) { [self finish:@"A premove touched the opponent turn"]; return; }
+            if (!self.player.hasPreparedPremoves) { [self finish:@"Expected a prepared reply"]; return; }
+            NSString *next = apply(root, mate ? @"h8h7" : scenario == 1 ? @"d5d6" : @"d5d4");
+            self.expected = mate ? @"g5g7" : scenario == 1 ? @"e1f2" : @"c3d4";
+            [self observe:next];
+            EngineCancel();
+            BOOL played = [self.player offerPremove:next board:self];
+            if (self.player.hasPreparedPremoves || played != (scenario != 1) || (played && self.selected < 0)) {
+                [self finish:@"Conditional move did not match the confirmed turn"]; return;
+            }
+            if (!played) {
+                options.typicalTime = 0;
+                [self.player offer:self.expected alternative:nil fen:next board:self choices:autoplay::Choices{}];
+            }
+        });
+    });
+}
+
+- (void)beginSide:(BOOL)black {
+    [self configureSide:black];
+    _premoveCase = 0;
     [self observe:firstPosition];
     NSArray<NSString *> *opening = @[@"e2e4", @"e7e5", @"g1f3", @"b8c6", @"f1c4", @"f8c5",
                                      @"e1g1", @"g8f6", @"d2d3", @"d7d6", @"b1c3"];
@@ -246,7 +287,13 @@ bool validPolicy(NSString *fen, const MaiaResult& result) {
         return;
     }
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (self.black) [self stockfish:NO];
+        if (self.premoveCase) {
+            if ([self.player.lastMove containsString:@"Premove"] != (self.premoveCase != 1)) {
+                [self finish:@"Premove status did not match the delivered move"]; return;
+            }
+            if (self.premoveCase < 3) [self checkPremove:self.premoveCase + 1];
+            else [self beginSide:NO];
+        } else if (self.black) [self stockfish:NO];
         else [self maia:NO];
     });
 }

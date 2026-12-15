@@ -139,6 +139,38 @@ static void checkRepertoire() {
     std::printf("Verified %zu openings and %d legal book replies\n", ids.size(), count);
 }
 
+static void checkPremoves() {
+    const auto ticket = currentTicket();
+    const auto expect = [&](const char *fen, const char *opponent, const char *reply, bool mate) {
+        std::string after, final;
+        autoplay::Decision move;
+        CHECK(inspectMove(fen, opponent, move, after));
+        auto plans = preparePremoves(ticket, fen);
+        CHECK(plans.size() == 1 && plans[0].position == after && plans[0].move == reply);
+        CHECK(inspectMove(after.c_str(), reply, move, final));
+        CHECK(move.mateInOne == mate && plans[0].onlyReply == (move.legal == 1));
+    };
+    expect("7k/8/5K2/6Q1/8/8/8/8 b - - 0 40", "h8h7", "g5g7", true);
+    expect("8/8/8/8/6q1/5k2/8/7K w - - 0 40", "h1h2", "g4g2", true);
+    expect("4k3/8/8/3q4/3P4/2P5/8/4K3 b - - 0 14", "d5d4", "c3d4", false);
+    expect("4k3/8/2p5/3p4/3Q4/8/8/4K3 w - - 0 14", "d4d5", "c6d5", false);
+    expect("4k3/8/8/4p3/3P4/2P5/8/4K3 b - - 0 14", "e5d4", "c3d4", false);
+    for (const char *fen : {
+        "invalid", "7k/8/5K2/6Q1/8/8/p7/8 b - - 0 40", // Kh7 isn't forced
+        "7k/6Q1/5K2/8/8/8/8/8 b - - 1 41", // game over
+        "4k3/8/8/2p1p3/3P4/2P5/8/4K3 b - - 0 14", // two attackers
+        "4k3/8/8/4p3/3P4/2P1P3/8/4K3 b - - 0 14", // two defenders
+        "2r1k3/8/8/4p3/3P4/2P5/8/2K5 b - - 0 14", // pinned defender
+        "4k3/6b1/8/4p3/3P4/8/8/3QK3 b - - 0 14", // discovered bishop wins queen
+        "7k/8/5K2/4p1Q1/3P4/2P5/8/8 b - - 0 14", // retaking misses mate
+        "4k3/8/8/8/3pP3/8/5P2/4K3 b - e3 0 14", // en passant
+        "4k3/8/8/8/8/8/4p3/2KR4 b - - 0 14" // promotion capture
+    }) CHECK(preparePremoves(ticket, fen).empty());
+    interrupt();
+    CHECK(preparePremoves(ticket, "7k/8/5K2/6Q1/8/8/8/8 b - - 0 40").empty());
+    std::puts("Conditional premoves, tactical exclusions and stale-ticket cancellation passed");
+}
+
 int main() {
     CHECK(currentTicket() != 0); // zero is reserved for an idle player search
     const std::string start(autoplay::Initial);
@@ -149,6 +181,7 @@ int main() {
     checkRepertoire();
     checkSnapshots();
     checkGrades();
+    checkPremoves();
     {
         const char *position = "4k3/5p2/8/8/2B5/8/8/4K3 w - - 0 16";
         autoplay::Decision move;

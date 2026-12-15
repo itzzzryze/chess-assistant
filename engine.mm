@@ -66,6 +66,18 @@ void EngineGoPlayer(const char *fen, int depth, int elo, int multipv, EngineTime
 
 void EngineCancel(void) { chess::interrupt(); }
 
+void EnginePreparePremoves(const char *fen, void (^done)(const chess::Premoves&)) {
+    auto ticket = chess::currentTicket();
+    std::string position = fen;
+    dispatch_async(engineQueue(), ^{
+        auto plans = chess::preparePremoves(ticket, position);
+        if (ticket != chess::currentTicket()) return;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (ticket == chess::currentTicket()) done(plans);
+        });
+    });
+}
+
 bool StockfishFenLegal(const char *fen) {
     return chess::validPosition(fen);
 }

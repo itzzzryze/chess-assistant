@@ -193,6 +193,10 @@ void Panel::play() {
         act(Action::Save);
     }
     note(timing);
+    if (!pace) {
+        if (check(@"Safe premoves",o.safePremoves)) { o.safePremoves=!o.safePremoves; act(Action::Analysis); }
+        if (o.safePremoves) note(@"Skip the wait for verified retakes and forced lines. Other moves use normal timing.");
+    }
     if (pace) {
         if (check(@"Jitter",o.jitterEnabled)) { o.jitterEnabled = !o.jitterEnabled; act(Action::Save); }
         if (o.jitterEnabled) {

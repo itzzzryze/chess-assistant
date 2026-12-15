@@ -7,6 +7,7 @@
 #import <malloc/malloc.h>
 #import "engine.h"
 #import "Menu/Preferences.h"
+#import "Menu/Launcher.h"
 #import "AutoPlay/NewGameQueue.h"
 #import "AutoPlay/ResultReader.h"
 #import "AutoPlay/BoardHUD.h"
@@ -114,7 +115,6 @@ static BOOL gBarHave = NO;
 static double gBarWhiteEval = 0;
 static BOOL gBarIsMate = NO;
 static int gBarMateWhite = 0;
-static BOOL gSkipNextTap = NO;
 
 static NSMutableArray *gLog;
 static NSString *gLogPath = nil;
@@ -643,39 +643,15 @@ static void showSettingsMenu(void);
 
 @interface CHAssistBtnHandler : NSObject
 + (void)floatBtnTapped;
-+ (void)handlePan:(UIPanGestureRecognizer *)pan;
-+ (void)handleLongPress:(UILongPressGestureRecognizer *)lp;
 @end
 
 @implementation CHAssistBtnHandler
 + (void)floatBtnTapped {
-    if (gSkipNextTap) { gSkipNextTap = NO; return; }
     showSettingsMenu();
-}
-+ (void)handlePan:(UIPanGestureRecognizer *)pan {
-    UIView *btn = pan.view;
-    UIView *container = btn.superview;
-    CGPoint translation = [pan translationInView:container];
-    btn.center = CGPointMake(btn.center.x + translation.x, btn.center.y + translation.y);
-    [pan setTranslation:CGPointZero inView:container];
-}
-+ (void)handleLongPress:(UILongPressGestureRecognizer *)lp {
-    if (lp.state == UIGestureRecognizerStateEnded || lp.state == UIGestureRecognizerStateCancelled) {
-        // A recognizer can consume the button's touchUpInside entirely.
-        // Suppress only this press, never the next independent tap.
-        dispatch_async(dispatch_get_main_queue(), ^{ gSkipNextTap = NO; });
-        return;
-    }
-    if (lp.state != UIGestureRecognizerStateBegan) return;
-    gSkipNextTap = YES;
-    toggleAssistant();
-    dbg([NSString stringWithFormat:@"quick toggle: %@", gEnabled ? @"ON" : @"OFF"]);
-    showQualityToast(gEnabled ? @"▶ Assistant On" : @"⏸ Assistant Paused",
-                     gEnabled ? CH_ACCENT : [UIColor systemRedColor]);
 }
 @end
 
-static UIWindow *gBtnWin = nil;
+static CHLauncherWindow *gBtnWin = nil;
 static UIButton *gFloatBtn = nil;
 static UILabel *gFloatFace = nil;
 static CAShapeLayer *gCountdownRing;
@@ -721,9 +697,9 @@ static void setupFloatingButton(void) {
     }
 
     if (@available(iOS 13, *)) {
-        if (activeScene) gBtnWin = [[UIWindow alloc] initWithWindowScene:activeScene];
+        if (activeScene) gBtnWin = [[CHLauncherWindow alloc] initWithWindowScene:activeScene];
     }
-    if (!gBtnWin) gBtnWin = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
+    if (!gBtnWin) gBtnWin = [[CHLauncherWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
 
     gBtnWin.windowLevel = UIWindowLevelAlert + 2;
     gBtnWin.backgroundColor = [UIColor clearColor];
@@ -759,15 +735,13 @@ static void setupFloatingButton(void) {
     [gFloatBtn addSubview:gFloatFace];
     [gFloatBtn addTarget:[CHAssistBtnHandler class] action:@selector(floatBtnTapped) forControlEvents:UIControlEventTouchUpInside];
 
-    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:[CHAssistBtnHandler class] action:@selector(handlePan:)];
-    [gFloatBtn addGestureRecognizer:pan];
-
-    UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc]
-        initWithTarget:[CHAssistBtnHandler class] action:@selector(handleLongPress:)];
-    lp.minimumPressDuration = 0.45;
-    [gFloatBtn addGestureRecognizer:lp];
-
-    [gBtnWin.rootViewController.view addSubview:gFloatBtn];
+    gBtnWin.onHold = ^{
+        toggleAssistant();
+        dbg([NSString stringWithFormat:@"quick toggle: %@", gEnabled ? @"ON" : @"OFF"]);
+        showQualityToast(gEnabled ? @"▶ Assistant On" : @"⏸ Assistant Paused",
+                         gEnabled ? CH_ACCENT : [UIColor systemRedColor]);
+    };
+    [gBtnWin installButton:gFloatBtn];
     updateFloatBtn();
 }
 
@@ -776,7 +750,8 @@ static void setupFloatingButton(void) {
     // Real board input always takes precedence. Our gestures are sent to the
     // target view directly and never enter UIWindow's event stream.
     if (event.type == UIEventTypeTouches && gEnabled && self != gBtnWin) {
-        for (UITouch *touch in event.allTouches) {
+        for (UITouch *touch in [event touchesForWindow:self]) {
+            if (touch.window == gBtnWin) continue;
             if (touch.phase == UITouchPhaseBegan) [gNewGameQueue cancel];
             [gAutoPlayer trackContact:touch];
         }
@@ -784,17 +759,6 @@ static void setupFloatingButton(void) {
     %orig;
 }
 
-- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
-    if (self == gBtnWin) {
-
-        CGPoint btnPoint = [gFloatBtn convertPoint:point fromView:self.rootViewController.view];
-        if ([gFloatBtn pointInside:btnPoint withEvent:event]) {
-            return gFloatBtn;
-        }
-        return nil;
-    }
-    return %orig;
-}
 %end
 
 static UIWindow *gMenuWin = nil;
@@ -1000,6 +964,7 @@ static NSString *menuAction(motion::Action action, motion::Settings& s) {
             s.maia=true;
             s.elo=std::clamp(s.elo,600,2900);
             gAutoPlayer.options.enabled=NO;
+            gAutoPlayer.options.safePremoves=NO;
             gAutoPlayer.options.jitterEnabled=NO;
             gAutoPlayer.options.jitter=1;
             gAutoPlayer.options.alternateEnabled=NO;
@@ -1596,6 +1561,7 @@ static void predictOpponent(NSString *fen) {
     gLastFen = nil;
     clearArrow();
     gradePosition(fen, board);
+    if (!gPuzzleCtx && gMyColor >= 0) [gAutoPlayer preparePremoves];
     if (!gOpponentEnabled || gPuzzleCtx || gMyColor < 0 || gAutoPlayer.hidingHints ||
         !fenHasBothKings(fen) || !StockfishFenLegal(fen.UTF8String)) return;
     int count = (int)gOpponentCount;
@@ -1669,6 +1635,9 @@ static void fetchMove(NSString *fen) {
         if (!gAutoPlayer.bookMove) return;
         drawArrowsOnBoard(@[@{@"move":gAutoPlayer.bookMove, @"rank":@0, @"eval":@0, @"label":@"Book"}],
                           drawBoard, detectBoardFlipped(drawBoard));
+    } else if (!gPuzzleCtx && [gAutoPlayer offerPremove:fen board:drawBoard]) {
+        if (generation != gSearchGeneration) return;
+        readyMove = true;
     } else if (gAutoPlayer.options.enabled && gAutoPlayer.options.pace == autoplay::Pace::Natural &&
         !gPuzzleCtx && !gAutoPlayer.inOpening && !gAutoPlayer.skipped && myColor == (stmWhite ? 0 : 1)) {
         char choices[2 * 6]{};
@@ -3183,9 +3152,17 @@ static void installBoardHooks(void) {
         // Check just the move record here, leaving hierarchy scans and
         // unchanged-position processing on the slower maintenance timer.
         [NSTimer scheduledTimerWithTimeInterval:.06 repeats:YES block:^(NSTimer *t) {
-            if (!gEnabled || !gTrackQuality || gShowingResult || gPuzzleCtx ||
+            if (!gEnabled || gShowingResult || gPuzzleCtx ||
                 UIApplication.sharedApplication.applicationState != UIApplicationStateActive ||
                 !activeBoard().window) return;
+            // Only poll a practice board at this rate while a conditional
+            // reply is ready. Avoid waiting for the half-second maintenance pass.
+            BOOL prepared = gAutoPlayer.hasPreparedPremoves;
+            if (prepared && gBotBoard == activeBoard()) {
+                processBotBoard(gBotBoard);
+                return;
+            }
+            if (!gTrackQuality && !prepared) return;
             static __weak id previousGame;
             static NSString *previousMoves;
             id game = gOnlineGame;

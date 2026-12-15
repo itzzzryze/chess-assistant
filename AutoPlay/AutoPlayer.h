@@ -5,6 +5,7 @@
 @interface CHAutoOptions : NSObject
 @property(nonatomic) BOOL enabled;
 @property(nonatomic) BOOL autoNewGame;
+@property(nonatomic) BOOL safePremoves;
 @property(nonatomic) autoplay::Pace pace;
 @property(nonatomic) autoplay::Input input;
 @property(nonatomic) autoplay::ClockSide clockSide;
@@ -57,6 +58,9 @@
         flipped:(BOOL)flipped fresh:(BOOL)fresh;
 @property(nonatomic, readonly) BOOL playingBlack;
 @property(nonatomic, readonly) NSString *bookMove;
+@property(nonatomic, readonly) BOOL hasPreparedPremoves;
+- (void)preparePremoves;
+- (BOOL)offerPremove:(NSString *)fen board:(UIView *)board;
 - (BOOL)offerOpening:(NSString *)fen board:(UIView *)board;
 - (void)offer:(NSString *)move alternative:(NSString *)alt fen:(NSString *)fen
         board:(UIView *)board choices:(autoplay::Choices)choices;
