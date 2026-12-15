@@ -1,0 +1,43 @@
+name: Attach verified v2.11.0 IPA
+on:
+  push:
+    branches: [release/premove-c482cf6]
+    paths: ['.github/workflows/attach-2110.yml']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: python3 release/rebuild.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ipa
+          path: ChessAssistant_v2.11.0_Chess4.10.22_arm64.ipa
+          compression-level: 0
+          retention-days: 1
+  upload:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ipa
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          file=ChessAssistant_v2.11.0_Chess4.10.22_arm64.ipa
+          echo "82b4b8a90101b67343a0972d9737652ae078fabe54f0d41309418573ffcd5271  $file" > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          test "$(gh api repos/itzzzryze/chess-assistant/git/ref/tags/v2.11.0 --jq .object.sha)" = c482cf6b82289c35be1d927f5116f0111f9e1a09
+          gh release upload v2.11.0 "$file" SHA256SUMS.txt
+          gh release edit v2.11.0 --notes-file release/notes.md
