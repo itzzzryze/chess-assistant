@@ -366,6 +366,27 @@ static Move mateInOne(Position& pos, const MoveList<LEGAL>& replies) {
     return Move::none();
 }
 
+PositionScore evaluatePosition(Ticket ticket, const std::string& fen, bool refine) {
+    Position pos;
+    StateInfo root;
+    if (ticket != currentTicket() || !load(pos, root, fen.c_str())) return {};
+    MoveList<LEGAL> moves(pos);
+    if (!moves.size()) return {}; // No score to carry over into a result dialog.
+    const int sign = pos.side_to_move() == WHITE ? 1 : -1;
+    // Confirm immediate mates with Stockfish's legal generator, even before
+    // NNUE finishes its first load. This also covers underpromotions.
+    if (mateInOne(pos, moves) != Move::none())
+        return ticket == currentTicket() ? PositionScore{true, 0, sign, 1} : PositionScore{};
+    // Full skill, one principal variation and no UCI rating limit. Exclude
+    // partial/bounded iterations when the time budget expires.
+    auto result = search(ticket, fen, refine ? 18 : 11, 3500, 1, refine ? 230 : 25, false, true);
+    if (!result.count || !result.lines[0].hasScore || ticket != currentTicket()) return {};
+    const auto& line = result.lines[0];
+    const int score = sign * line.score;
+    if (line.isMate) return {true, 0, score, line.depth};
+    return {true, score / 100., 0, line.depth};
+}
+
 static std::string notation(const Position& pos, Move m) {
     std::string uci = UCIEngine::move(m, false);
     if (!pos.capture(m) || m.type_of() != NORMAL) return uci;

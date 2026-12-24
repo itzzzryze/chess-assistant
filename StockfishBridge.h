@@ -72,6 +72,16 @@ Lines search(Ticket ticket, const std::string& fen, int depth, int elo, int mult
 // Full-strength analysis with all reported candidates from one depth.
 Lines review(Ticket ticket, const std::string& fen, int depth, int maxMillis);
 
+// A score belongs to the current position, never a chosen move. Positive
+// values favor White even when Black is the player or the side to move.
+struct PositionScore {
+    bool available = false;
+    double whitePawns = 0;
+    int whiteMate = 0;
+    int depth = 0;
+};
+PositionScore evaluatePosition(Ticket ticket, const std::string& fen, bool refine);
+
 // Each reply belongs to exactly one legal successor of the opponent's FEN.
 // Uses the same serial worker and cancellation ticket as search().
 struct Premove {

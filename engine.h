@@ -10,6 +10,8 @@ void EngineGo(const char *fen, int depth, int elo, int multipv, EngineResultBloc
 void EngineGradePreview(const char *fen, const char *missingPrevious,
                         void (^done)(chess::Lines previous, chess::Lines current));
 void EngineGoPlayer(const char *fen, int depth, int elo, int multipv, EngineTimeLimit limit, EngineResultBlock done);
+// Returns an early score and, when available, a deeper one on the main queue.
+void EnginePositionScore(const char *fen, void (^done)(chess::PositionScore));
 void EngineCancel(void);
 // Called on the main queue if the opponent position is still current.
 typedef void (^PlanProgress)(const chess::Premoves&, NSString *reason);

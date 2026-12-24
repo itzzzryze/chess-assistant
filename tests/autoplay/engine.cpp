@@ -347,6 +347,36 @@ static void checkPremoves() {
     std::puts("Conditional premoves, tactical exclusions and stale-ticket cancellation passed");
 }
 
+static void checkPositionScore() {
+    // The material badge is +1 for Black. White has 26.Qf8+ Rxf8 27.Rxf8#.
+    const std::string position = "r6k/1p3Qpp/pqp5/8/3Pp3/8/PP4PP/5RK1 w - - 6 26";
+    std::string check, recapture, mate;
+    autoplay::Decision facts;
+    CHECK(inspectMove(position.c_str(), "f7f8", facts, check));
+    CHECK(inspectMove(check.c_str(), "a8f8", facts, recapture));
+    CHECK(inspectMove(recapture.c_str(), "f1f8", facts, mate) && facts.mateInOne);
+    const auto t = currentTicket();
+    CHECK(evaluatePosition(t, recapture, false).whiteMate == 1);
+    CHECK(evaluatePosition(t, "6k1/5rpp/8/8/8/8/6PP/7K b - - 0 1", false).whiteMate == -1);
+    CHECK(!evaluatePosition(t, mate, false).available);
+    CHECK(!evaluatePosition(t, "7k/5Q2/6K1/8/8/8/8/8 b - - 0 5", true).available);
+    CHECK(!evaluatePosition(t, "invalid", false).available);
+    // A previous low-skill search must not constrain the score.
+    CHECK(search(t, position, 4, 600, 4, 0).count);
+    for (bool refine : {false,true}) {
+        auto score = evaluatePosition(t, position, refine);
+        CHECK(score.available && score.whiteMate == 2 && score.whitePawns == 0);
+        auto forced = evaluatePosition(t, check, refine);
+        CHECK(forced.available && forced.whiteMate == 1);
+        auto quiet = evaluatePosition(t, "4k3/8/8/8/8/8/4Q3/6K1 b - - 0 1", refine);
+        CHECK(quiet.available && (quiet.whitePawns > 0 || quiet.whiteMate > 0));
+    }
+    interrupt();
+    CHECK(!evaluatePosition(t, recapture, false).available);
+    CHECK(!evaluatePosition(t, position, true).available);
+    std::puts("Stockfish bar: M2 to M1, Black mate, orientation, terminal and stale positions passed");
+}
+
 int main() {
     CHECK(currentTicket() != 0); // zero is reserved for an idle player search
     const std::string start(autoplay::Initial);
@@ -354,6 +384,7 @@ int main() {
     CHECK(!validPosition("8/8/8/8/8/8/8/k6K b q - 0 1"));
     CHECK(!validPosition("8/8/8/8/8/8/8/kK6 w - - 0 1"));
     CHECK(validPosition(start.c_str()));
+    checkPositionScore();
     checkRepertoire();
     checkSnapshots();
     checkGrades();

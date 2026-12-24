@@ -59,6 +59,22 @@ bool validPolicy(NSString *fen, const MaiaResult& result) {
 }
 
 - (void)start {
+    // Invalidate a queued score before UIKit has a chance to receive it.
+    EnginePositionScore(firstPosition.UTF8String, ^(chess::PositionScore) {
+        [self finish:@"A cancelled evaluation reached the board"];
+    });
+    EngineCancel();
+    EnginePositionScore("r6k/1p3Qpp/pqp5/8/3Pp3/8/PP4PP/5RK1 w - - 6 26", ^(chess::PositionScore score) {
+        if (!NSThread.isMainThread || score.whiteMate != 2) {
+            [self finish:@"Expected Stockfish M2 on the main queue"];
+            return;
+        }
+        EngineCancel();
+        [self startGame];
+    });
+}
+
+- (void)startGame {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         @autoreleasepool {
             bool loaded = MaiaLoadEmbedded() && MaiaAvailable();

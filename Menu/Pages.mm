@@ -309,6 +309,7 @@ void Panel::board() {
     bool percentMode = combo(@"Evaluation",@[@"Pawns",@"Win %"],s.percent);
     if (percentMode!=s.percent) { s.percent=percentMode; act(Action::Display); }
     if (check(@"Eval bar",s.bar)) { s.bar=!s.bar; act(Action::Display); }
+    if (s.bar) note(@"Stockfish 18 · Both turns · White perspective");
     opacity(@"Eval bar opacity",o.bar);
     opacity(@"Move grades",o.grade);
     if (check(@"Eval labels",s.labels)) { s.labels=!s.labels; act(Action::Display); }

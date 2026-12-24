@@ -21,6 +21,28 @@ static dispatch_queue_t engineQueue() {
     return queue;
 }
 
+void EnginePositionScore(const char *fen, void (^done)(chess::PositionScore)) {
+    const auto ticket = chess::currentTicket();
+    std::string position = fen ?: "";
+    dispatch_async(engineQueue(), ^{
+        const auto first = chess::evaluatePosition(ticket, position, false);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (ticket != chess::currentTicket()) return;
+            if (first.available) done(first);
+            if (first.whiteMate || ticket != chess::currentTicket()) return;
+            // Rejoin the queue behind this turn's move and grading requests.
+            // Reuse the same NNUE instance without holding up a timed move.
+            dispatch_async(engineQueue(), ^{
+                const auto deeper = chess::evaluatePosition(ticket, position, true);
+                if (!deeper.available || (deeper.depth <= first.depth && !deeper.whiteMate)) return;
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (ticket == chess::currentTicket()) done(deeper);
+                });
+            });
+        });
+    });
+}
+
 void EngineGradePreview(const char *fen, const char *missingPrevious,
                         void (^done)(chess::Lines, chess::Lines)) {
     auto ticket = chess::currentTicket();

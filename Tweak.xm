@@ -47,8 +47,6 @@ static __weak UIView *gSearchBoard;
 static __weak id gOnlineGame = nil;
 static NSDate   *gLoadTime = nil;
 static NSInteger gMyColor = -1;
-static double    gLastEval = 0;
-static BOOL      gHasEval  = NO;
 static int       gForcedFlip = -1;
 static BOOL      gShowWinPct = NO;
 static NSInteger gArrowCount = 1;
@@ -108,10 +106,9 @@ static BoardSnapshot takeSnapshot() {
 static NSMutableString *gUciSeq = nil;
 static NSString *gPgnStartFen = nil;
 static BOOL gShowEvalBar = YES;
-static BOOL gBarHave = NO;
-static double gBarWhiteEval = 0;
-static BOOL gBarIsMate = NO;
-static int gBarMateWhite = 0;
+static chess::PositionScore gBarScore;
+static __weak UIView *gScoreBoard;
+static NSString *gScoreFen;
 
 static NSMutableArray *gLog;
 static NSString *gLogPath = nil;
@@ -415,14 +412,20 @@ static NSString *generateFEN(void) {
 
 static void clearArrow(void);
 
+static void clearPositionScore(void) {
+    gBarScore = {};
+    gScoreBoard = nil;
+    gScoreFen = nil;
+    removeEvalBar();
+    updateFloatBtn();
+}
+
 static void discardPosition(void) {
     // A partial update is not a license to finish a move on the old board.
     [gAutoPlayer invalidateSuggestion];
     discardQualitySample();
     clearGrade();
-    removeEvalBar();
-    gBarHave = NO;
-    updateFloatBtn();
+    clearPositionScore();
     if (gLastFen || gOpponentFen) {
         ++gSearchGeneration;
         ++gOpponentRequest;
@@ -1054,9 +1057,17 @@ static void showSettingsMenu(void) {
     dispatch_async(dispatch_get_main_queue(), ^{ showMotion(motion::Tab::Play); });
 }
 
+static BOOL hasCurrentScore(void) {
+    return gBarScore.available && gScoreBoard.window && gScoreBoard == activeBoard() &&
+           [gScoreFen isEqualToString:(gOpponentFen ?: gLastFen)];
+}
+
+static double currentWhiteFraction(void) {
+    return evalToWinPct(gBarScore.whitePawns, gBarScore.whiteMate != 0, gBarScore.whiteMate) / 100.;
+}
+
 static NSString *currentEvalText(void) {
-    double fraction = evalToWinPct(gBarWhiteEval, gBarIsMate, gBarMateWhite) / 100.;
-    return CHScoreText(gBarWhiteEval, gBarIsMate ? gBarMateWhite : 0, gShowWinPct, fraction);
+    return CHScoreText(gBarScore.whitePawns, gBarScore.whiteMate, gShowWinPct, currentWhiteFraction());
 }
 
 static void updateFloatBtn(void) {
@@ -1065,7 +1076,7 @@ static void updateFloatBtn(void) {
         UIView *result = gNewGameQueue.resultView;
         NSString *face = @"♟";
         if (result.window) face = gNewGameQueue.screenResult.outcome ?: CHResultText(result, gResultPlayer) ?: @"♟";
-        else if (gEnabled && gBarHave && !gAutoPlayer.hidingHints) face = currentEvalText();
+        else if (gEnabled && hasCurrentScore() && !gAutoPlayer.hidingHints) face = currentEvalText();
         gFloatFace.alpha = gOpacity.effective(result.window ? gOpacity.result : gOpacity.button);
         if (gCountdownRing && gCountdownRing.opacity != gOpacity.effective(gOpacity.ring)) {
             [CATransaction begin];
@@ -1156,12 +1167,30 @@ static void updateEvalBar(void) {
         gGradeBadge.alpha = gOpacity.effective(gOpacity.grade);
         CHPlaceBadge(gGradeBadge, board, gGradeSquare, detectBoardFlipped(board));
     }
-    if (!gShowEvalBar || !gBarHave) { removeEvalBar(); return; }
-    double fraction = evalToWinPct(gBarWhiteEval, gBarIsMate, gBarMateWhite) / 100.;
+    if (!gShowEvalBar || !hasCurrentScore()) { removeEvalBar(); return; }
+    double fraction = currentWhiteFraction();
     NSString *score = currentEvalText();
     if (!gScoreStrip) gScoreStrip = [CHScoreStrip new];
     gScoreStrip.alpha = gOpacity.effective(gOpacity.bar);
     [gScoreStrip placeAbove:board fraction:fraction text:score];
+}
+
+// Start immediately on both turns, independently of the suggestion engine,
+// strength, move grades, opening book and opponent prediction settings.
+static void evaluateCurrentBoard(NSString *fen, UIView *board) {
+    clearPositionScore();
+    if (!board.window || gAutoPlayer.hidingHints || !fen.length) return;
+    NSString *snapshot = [fen copy];
+    EnginePositionScore(snapshot.UTF8String, ^(chess::PositionScore score) {
+        if (!score.available || !gEnabled || !board.window || board != activeBoard() ||
+            gNewGameQueue.resultView.window || gAutoPlayer.hidingHints ||
+            ![snapshot isEqualToString:(gOpponentFen ?: gLastFen)]) return;
+        gScoreBoard = board;
+        gScoreFen = snapshot;
+        gBarScore = score;
+        updateEvalBar();
+        updateFloatBtn();
+    });
 }
 
 static BOOL detectBoardFlipped(UIView *board) {
@@ -1195,6 +1224,7 @@ static void setMyColor(NSInteger c, NSString *src) {
         ++gSearchGeneration;
         ++gOpponentRequest;
         EngineCancel();
+        clearPositionScore();
         gLastFen = gLastEngineFEN = gLastEncoded = gOpponentFen = nil;
         discardQualitySample();
         clearArrow();
@@ -1257,9 +1287,7 @@ static UIView *activeBoard(void) { return gDrawBoard ?: gBoardView ?: gBotBoard;
 
 static void clearOpeningHints(void) {
     clearArrow();
-    removeEvalBar();
-    gBarHave = NO;
-    updateFloatBtn();
+    clearPositionScore();
 }
 
 static NSUInteger gPositionReads;
@@ -1334,17 +1362,7 @@ static void applyEngineResult(NSString *bestmove, NSArray *extraMoves, BOOL isMa
     if (gMyColor == 1) evalForUs = -rawEval;
     if (isMate && gMyColor == 1) mateIn = -mateIn;
 
-    gLastEval = isMate ? (mateIn > 0 ? 999 : -999) : evalForUs;
-    gHasEval = YES;
-
-    // eval bar data (white perspective)
-    gBarWhiteEval = rawEval;
-    gBarIsMate = isMate;
-    gBarMateWhite = isMate ? ((gMyColor == 1) ? -mateIn : mateIn) : 0;
-    gBarHave = YES;
-
-    dbg([NSString stringWithFormat:@"suggest: %@ %@", bestmove, currentEvalText()]);
-    updateFloatBtn();
+    dbg([NSString stringWithFormat:@"suggest: %@", bestmove]);
 
     // A book move or confirmed premove already owns this turn. Keep the position evaluation and
     // grading search, without replacing the arrow or scheduling an alternate.
@@ -1599,6 +1617,7 @@ static void predictOpponent(NSString *fen) {
     EngineCancel();
     gLastFen = nil;
     clearArrow();
+    evaluateCurrentBoard(fen, board);
     gradePosition(fen, board);
     if (!gPuzzleCtx && gMyColor >= 0) [gAutoPlayer preparePremoves];
     if (!gOpponentEnabled || gPuzzleCtx || gMyColor < 0 || gAutoPlayer.hidingHints ||
@@ -1658,9 +1677,10 @@ static void fetchMove(NSString *fen) {
     observeAutoPlay(fen, YES);
     if ([fen isEqualToString:gLastFen] && drawBoard == gSearchBoard) return;
     EngineCancel();
-    gradePosition(fen, drawBoard);
     gLastFen = [fen copy];
     gSearchBoard = drawBoard;
+    evaluateCurrentBoard(gLastFen, drawBoard);
+    gradePosition(gLastFen, drawBoard);
     NSUInteger generation = ++gSearchGeneration;
     NSString *snap = [fen copy];
     BOOL stmWhite = [fen containsString:@" w "];
@@ -1938,18 +1958,9 @@ static void consumeBoardPosition(NSString *fen, BOOL fresh) {
 static void enginePollTick(void) {
     if (!gEnabled || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
 
-    if (gHasEval &&
-        !(gBotBoard  && isBoardOnScreen(gBotBoard)) &&
-        !(gDrawBoard && isBoardOnScreen(gDrawBoard))) {
-        clearArrow();
-        removeEvalBar();
-        updateFloatBtn();
-        gHasEval = NO;
-        gBarHave = NO;
+    if ((gLastFen || gOpponentFen || gBarScore.available) && !isBoardOnScreen(activeBoard())) {
+        discardPosition();
         [gAutoPlayer reset];
-        ++gSearchGeneration;
-        EngineCancel();
-        gLastFen = nil;
         resetAccuracy();
     }
 
@@ -2130,7 +2141,7 @@ static void toggleAssistant(void) {
     gLastFen = nil;
     discardQualitySample();
     if (gEnabled) refreshCurrentBoard();
-    else { clearArrow(); clearGrade(); removeEvalBar(); gBarHave = NO; updateFloatBtn(); }
+    else { clearArrow(); clearGrade(); clearPositionScore(); }
 }
 
 
@@ -2525,7 +2536,7 @@ static void hook_layoutSubviews(id self, SEL _cmd) {
     updateEvalBar();
 
     NSDate *now = [NSDate date];
-    if (gLastLayoutCheck && [now timeIntervalSinceDate:gLastLayoutCheck] < (gTrackQuality ? .08 : .5)) return;
+    if (gLastLayoutCheck && [now timeIntervalSinceDate:gLastLayoutCheck] < .08) return;
     gLastLayoutCheck = now;
 
     BOOL handledBotBoard = processBotBoard(boardSelf);
@@ -2815,15 +2826,13 @@ static void hook_layoutSubviews(id self, SEL _cmd) {
             if (!handledBotBoard && ![game respondsToSelector:NSSelectorFromString(@"encodedMoves")] && !gPuzzleCtx &&
                 ![chainLog containsString:@"Puzzle"] && ![chainLog containsString:@"Tactics"])
                 ReviewRecordPosition(currentFEN, gMyColor, boardSelf);
+            gDrawBoard = gOnlineDrawBoard ?: resolveDrawBoard(boardSelf);
             if (gMyColor >= 0 && gMyColor != gSide) {
-
                 predictOpponent(currentFEN);
                 return;
             }
             dbg([NSString stringWithFormat:@"FEN: %@", [currentFEN substringToIndex:MIN(currentFEN.length, 55)]]);
             gForcedFlip = -1;
-
-            gDrawBoard = gOnlineDrawBoard ?: resolveDrawBoard(boardSelf);
             fetchMove(currentFEN);
         }
     } @catch (NSException *ex) {
@@ -2908,8 +2917,7 @@ static void setResultDialog(UIView *dialog) {
         [gAutoPlayer reset];
     } else {
         gResultPlayer = -1;
-        gBarHave = NO;
-        updateFloatBtn();
+        clearPositionScore();
     }
 }
 
@@ -2950,7 +2958,7 @@ static void refreshResultDialog(void) {
     // A rendered sheet may expose no UIKit labels. Only read the host
     // window when it covers a game. No regular board frames go to Vision.
     if (gNewGameQueue.screenResult.host.window) candidate = gNewGameQueue.screenResult.host.window;
-    if (!candidate || !gEnabled || (!board.window && !gShowingResult && !gBarHave)) {
+    if (!candidate || !gEnabled || (!board.window && !gShowingResult && !gBarScore.available)) {
         ++revision;
         setResultDialog(nil);
         return;
@@ -3196,7 +3204,7 @@ static void installBoardHooks(void) {
                 processBotBoard(gBotBoard);
                 return;
             }
-            if (!gTrackQuality && !prepared) return;
+            // The score also needs fresh moves with grading and predictions disabled.
             static __weak id previousGame;
             static NSString *previousMoves;
             id game = gOnlineGame;
