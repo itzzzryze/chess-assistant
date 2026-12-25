@@ -19,7 +19,9 @@ The first question is whether thinking longer could change the decision. An imme
 
 [Russek et al. (2025)](https://doi.org/10.1111/cogs.70119) studied more than 12 million games and found that players spent more time where additional computation was more beneficial. Changes in the leading move are an available proxy for that benefit. Search depth and evaluation gaps are imperfect proxies for human perception.
 
-## Clock data
+## Original clock data
+
+The original study below measured positions with substantial time remaining. The [blitz and bullet follow-up](blitz-practice.md) covers 18 seconds left, time pressure across controls and a separate GM sample.
 
 I measured 36,343,029 move times from 1,062,749 online games and 205,040 GM move times from 9,404 broadcast games. The GM figures include only moves by the side tagged GM. The online rating bands include players without a title tag. Ratings cannot determine who plays casually. Lichess ratings, engine settings and FIDE titles measure different things.
 
@@ -100,14 +102,15 @@ These are planned seconds at the default five-second Natural setting, reference 
 |---|---:|---:|---:|---:|---:|---:|---:|
 | 1+0 | 45 | 0.37 | 0.53 | 0.88 | 2.15 | 2.72 | 3.00 |
 | 3+2 | 120 | 1.01 | 0.90 | 3.75 | 10.23 | 15.76 | 17.40 |
-| 3+2 | 12 | 0.18 | 0.19 | 0.32 | 0.34 | 0.42 | 0.44 |
+| 3+2 | 18 | 0.41 | 0.45 | 0.74 | 0.90 | 1.10 | 1.15 |
+| 3+2 | 12 | 0.05 | 0.21 | 0.34 | 0.38 | 0.47 | 0.49 |
 | 10+0 | 120 | 1.01 | 0.90 | 2.68 | 5.74 | 7.05 | 7.38 |
 | 10+0 | 500 | 1.01 | 0.90 | 7.83 | 18.31 | 59.32 | 74.12 |
 | 15+10 | 700 | 1.01 | 0.90 | 10.82 | 25.23 | 68.54 | 96.61 |
 
 The longer-pause draw and a minute-long deadline are different events. In the 10+0 example with 500 seconds remaining, 4.86% of the material-offer targets reached a minute. With 120 seconds left, none did. Shorter waits become zero when search has already used the target time. The calculation excludes time spent physically delivering a move.
 
-The Stockfish 18 depth-seven tournament run at seed 1729 completed 360 simulated games and 20,946 automated moves with no clock expirations. Six starting clocks, five rating settings, several think-time settings, handoffs, increments and clock pressure were exercised. This is a regression check using simulated clocks. It cannot establish the timeout rate on a device.
+The Stockfish 18 depth-seven tournament run at seed 1729 completed 1,200 simulated games and 67,981 automated moves with no clock expirations. Six starting clocks, five rating settings, several think-time settings, handoffs, increments and clock pressure were exercised. This is a regression check using simulated clocks. It cannot establish the timeout rate on a device.
 
 ## Reproduction and data notes
 
@@ -123,7 +126,7 @@ python3 scripts/study-clocks.py --gm "$study"/gm-*.pgn > "$study/gm.txt"
 c++ -O2 -std=c++17 scripts/measure-practice-time.cpp -o "$study/measure"
 "$study/measure"
 tests/autoplay/run.sh --engine
-tests/autoplay/run.sh --engine 360 7 1729 tournament
+tests/autoplay/run.sh --engine 1200 7 1729 tournament
 ```
 
 - **Online.** [Monthly Lichess standard game exports](https://database.lichess.org/) (CC0). Each month from January 2022 to December 2024 contributes a 12 MiB byte range. The offsets cycle through 36 fractions of the file using a step of 17. Start decoding at the first full Zstandard frame in each slice. The [manifest](timing/slices.txt) lists the month, byte offset, frame offset and SHA-256. Select complete rated games with standard starts and a normal or time-forfeit result. Exclude marked bots. Report a player's own rating for that side only. Title-tagged online moves contribute to the overall group separately from the five untitled rating bands.

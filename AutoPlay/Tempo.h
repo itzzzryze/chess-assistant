@@ -149,6 +149,20 @@ inline double thinkTime(const Timing& t, Difficulty level, double u, double v) {
     return std::min(level == Difficulty::Routine ? 2.5 : MaxThink, seconds * factor * spread);
 }
 
+// Shorten even a custom pace that already fits the safety budget. In the
+// study the bend is earlier in a five-minute game than in bullet. At 18s
+// in 3+0 the target is about half its full-clock value. The separate hard
+// budget below can be tighter, especially without a verified increment.
+inline double pressureScale(double remaining, const Decision& d, int hurry) {
+    if (remaining < 0 || !std::isfinite(remaining)) return 1;
+    if (remaining <= hurry) return 0;
+    const double base = d.startingClock > 0 ? d.startingClock : 180.;
+    const double horizon = std::clamp(.25 * base, 15., 90.);
+    const double usable = remaining - hurry;
+    const double credit = std::clamp(d.observedGain, 0., 3.) * std::min(1., usable / 5.);
+    return std::sqrt(std::min(1., (usable + credit) / horizon));
+}
+
 // Allocate more of the remaining clock to a difficult endgame decision than
 // to an ordinary opening move. Leave time to deliver the gesture and to reply
 // again, even if the user's chosen delay is longer than the entire clock.
@@ -173,22 +187,12 @@ inline double clockBudget(double remaining, const Decision& d, Difficulty level,
         const double credit = std::clamp((remaining - reserve) / 5., 0., 1.);
         available += .70 * credit * std::clamp(d.observedGain, 0., 10.) * std::min(1., weight);
     }
-    if (remaining < hurry + 25) available *= (remaining - hurry) / 25;
+    // Natural timing has a first clock reading. Let the same 18 seconds
+    // fund more play in bullet than in a five-minute game. Keep the
+    // fixed-delay and unknown-start fallback independent of game length.
+    available *= d.startingClock > 0 ? pressureScale(remaining, d, hurry)
+                                     : std::min(1., (remaining - hurry) / 25.);
     return std::min({MaxThink, available, remaining * 0.10});
-}
-
-// Shorten even a custom pace that already fits the safety budget. In the
-// study the bend is earlier in a five-minute game than in bullet. At 18s
-// in 3+0 the target is about half its full-clock value. The separate hard
-// budget below can be tighter, especially without a verified increment.
-inline double pressureScale(double remaining, const Decision& d, int hurry) {
-    if (remaining < 0 || !std::isfinite(remaining)) return 1;
-    if (remaining <= hurry) return 0;
-    const double base = d.startingClock > 0 ? d.startingClock : 180.;
-    const double horizon = std::clamp(.25 * base, 15., 90.);
-    const double usable = remaining - hurry;
-    const double credit = std::clamp(d.observedGain, 0., 3.) * std::min(1., usable / 5.);
-    return std::sqrt(std::min(1., (usable + credit) / horizon));
 }
 
 // Compare the spendable clock to the first reading in this game. The same
