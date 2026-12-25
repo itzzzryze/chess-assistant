@@ -263,7 +263,10 @@ static void checkMotion(CHAutoPlayer *player, UILabel *clock) {
     tap(@"Grünfeld Defense");
     tap(@"Save");
     [restored load:defaults];
-    CHECK(!restored.openingMoves && restored.repertoire.count==3);
+    CHECK(!restored.openingMoves && restored.repertoire.count==3 && restored.adaptOpenings);
+    tap(@"Adapt to sidelines");
+    [restored load:defaults];
+    CHECK(!restored.adaptOpenings);
     CHECK([restored.repertoire[@"White"] isEqual:@"london"] && [restored.repertoire[@"e4"] isEqual:@"sicilian"]
         && [restored.repertoire[@"d4"] isEqual:@"grunfeld"]);
     CHECK(!player.hidingHints);
@@ -302,12 +305,13 @@ static void checkMotion(CHAutoPlayer *player, UILabel *clock) {
     NSInteger savedRating=o.reviewRating;
     o.reviewRating=0;
     o.safePremoves=NO;
+    o.adaptOpenings=YES;
     [defaults setBool:NO forKey:@"ChessAssist_CreditShown"];
     o.repertoire=@{};
     tap(@"Reset appearance");
     CHECK(scale==1 && !reduced);
     tap(@"Load global config");
-    CHECK(scale==0 && reduced && o.repertoire.count==3 && o.safePremoves);
+    CHECK(scale==0 && reduced && o.repertoire.count==3 && o.safePremoves && !o.adaptOpenings);
     CHECK(o.reviewRating==savedRating);
     CHECK(![defaults boolForKey:@"ChessAssist_CreditShown"]);
     tap(@"Reset appearance");

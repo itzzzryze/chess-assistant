@@ -10,6 +10,8 @@ void EngineGo(const char *fen, int depth, int elo, int multipv, EngineResultBloc
 void EngineGradePreview(const char *fen, const char *missingPrevious,
                         void (^done)(chess::Lines previous, chess::Lines current));
 void EngineGoPlayer(const char *fen, int depth, int elo, int multipv, EngineTimeLimit limit, EngineResultBlock done);
+void EngineCheckOpening(const char *fen, const std::vector<std::string>& candidates, int millis,
+                        void (^done)(NSString *move));
 // Returns an early score and, when available, a deeper one on the main queue.
 void EnginePositionScore(const char *fen, void (^done)(chess::PositionScore));
 void EngineCancel(void);

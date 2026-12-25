@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <string>
 #include <string_view>
 
 namespace autoplay {
@@ -46,6 +47,16 @@ struct Board {
         return sameTurn(update) && castling == update.castling && enPassant == update.enPassant &&
             (!update.hasCounters || (hasCounters && halfmoves == update.halfmoves &&
                                       moveNumber == update.moveNumber));
+    }
+
+    // A renderer can supply counters for the first time between the two
+    // taps. Refresh analysis but let the verified gesture finish only if
+    // the same ply and move rights are still present. Near a possible
+    // fifty-move draw a change in the halfmove count matters too.
+    bool sameInputPosition(const Board& update, int expectedMove) const {
+        return sameTurn(update) && castling == update.castling && enPassant == update.enPassant &&
+               update.hasCounters && update.moveNumber == (hasCounters ? moveNumber : expectedMove) &&
+               halfmoves < 99 && update.halfmoves < 99;
     }
 
     bool initial() const {
@@ -145,24 +156,27 @@ inline bool coversRecord(std::string_view before, std::string_view update) {
     return readBoard(before, a) && readBoard(update, b) && a.covers(b);
 }
 
-// A history model can briefly clear its move list while publishing a new
-// snapshot. Require a second, explicit empty list on the same model before
-// accepting a reset. A missing list cannot rewind an established game.
+// The game model may briefly publish an empty list or a shorter prefix
+// during a redraw. Don't authorize input from the old board in that gap.
+// A real reset or takeback needs a second matching, explicit reading.
 struct MoveRecordGuard {
-    bool played = false;
-    double emptySince = -1;
+    size_t acceptedSize = 0;
+    double pendingSince = -1;
+    std::string pending;
 
-    bool accept(bool present, bool empty, double now) {
-        if (!empty) {
-            played = true;
-            emptySince = -1;
-            return true;
+    bool accept(bool present, std::string_view moves, double now) {
+        if (moves.size() < acceptedSize) {
+            if (!present) { pendingSince = -1; return false; }
+            if (pendingSince < 0 || moves != pending) {
+                pending = moves;
+                pendingSince = now;
+                return false;
+            }
+            if (now - pendingSince < .18) return false;
         }
-        if (!played) return true;
-        if (!present) { emptySince = -1; return false; }
-        if (emptySince < 0) emptySince = now;
-        if (now - emptySince < .18) return false;
-        *this = {};
+        acceptedSize = moves.size();
+        pendingSince = -1;
+        pending.clear();
         return true;
     }
 };

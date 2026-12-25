@@ -43,6 +43,32 @@ london|London System|Accelerated London|d4 d5 Bf4 Nf6 e3 e6 Nf3 Bd6 Bg3 O-O Bd3 
   d4 d6 Bf4 Nf6 Nf3
   d4 f5 Bf4 Nf6 e3
   d4 b6 Bf4 Bb7 e3
+  d4 a6 Bf4
+  d4 h6 Bf4
+  d4 d5 Bf4 a6 e3
+  d4 d5 Bf4 h6 e3
+  d4 d5 Bf4 Nf6 e3 a6 Nf3
+  d4 d5 Bf4 Nf6 e3 h6 Nf3
+  d4 d5 Bf4 Nc6 e3 a6 Nf3
+  d4 d5 Bf4 Nc6 e3 h6 Nf3
+  d4 d5 Bf4 Nf6 e3 Nc6 Nf3 e6 c3
+  d4 d5 Bf4 Nf6 e3 Nc6 Nf3 Bf5 Bb5
+  d4 d5 Bf4 Nf6 e3 g6 Nf3 Bg7 Be2 O-O O-O
+  d4 d5 Bf4 Nf6 e3 Bg4 Be2
+  d4 d5 Bf4 e6 e3 Nc6 Nf3 Nf6 c3
+  d4 d5 Bf4 e6 e3 c5 c3 Nc6 Nd2
+  d4 d5 Bf4 e6 e3 Bd6 Bg3 Bxg3 hxg3
+  d4 d5 Bf4 e6 e3 Nf6 Nf3 Bd6 Bg3 Bxg3 hxg3
+  d4 d5 Bf4 e6 e3 Nf6 Nf3 c5 c3 Nc6 Nbd2
+  d4 d5 Bf4 e6 e3 Nf6 Nf3 Be7 Bd3 O-O O-O
+  d4 d5 Bf4 c6 e3 Nf6 Nf3 Bf5 Bd3
+  d4 d5 Bf4 c6 e3 e6 Nf3
+  d4 d5 Bf4 c5 e3 cxd4 exd4
+  d4 d5 Bf4 c5 e3 Nc6 c3 Qb6 Qb3
+  d4 d5 Bf4 Bf5 e3 e6 Nf3 Bd6 Bg3
+  d4 d5 Bf4 Bf5 e3 e6 Nf3 Nf6 Bd3 Bxd3 Qxd3
+  d4 d5 Bf4 Nc6 e3 Bf5 Nf3 e6 Bd3
+  d4 d5 Bf4 Nc6 e3 Bf5 Nf3 Nb4 Na3
 jobava|Jobava London|Rapport Veresov|d4 d5 Nc3 Nf6 Bf4 e6 e3 Bd6 Bxd6 Qxd6 Nf3
   d4 Nf6 Nc3 d5 Bf4 c5 e3 Nc6 Nb5
   d4 Nf6 Nc3 g6 Bf4 Bg7 e4

@@ -3,6 +3,7 @@
 #import "BoardInput.h"
 #import "PlayerClock.h"
 #include "Position.h"
+#include "OpeningPlan.h"
 #include "NativePremove.h"
 #import "../engine.h"
 
@@ -318,6 +319,8 @@ NSString *durationText(double seconds) {
         fen = _fen;
     }
     const BOOL orientationChanged = _board && _flipped != flipped;
+    const BOOL counterUpdate = (_input || _waiting) && _game.ourTurn() &&
+        _game.board.sameInputPosition(b, _game.completed + 1);
     const BOOL takeback = _game.board.hasCounters && b.hasCounters && b.ply() < _game.board.ply() && !b.initial();
     _board = board;
     _flipped = flipped;
@@ -388,7 +391,7 @@ NSString *durationText(double seconds) {
         if (!_game.skipped) _premove = match;
     } else if (orientationChanged) {
         [self hold:@"Board rotated · your turn"];
-    } else if (![_fen isEqualToString:fen]) {
+    } else if (![_fen isEqualToString:fen] && !counterUpdate) {
         // A FEN correction can change en passant, castling rights or the
         // opening count while all pieces stay put. Preserve a manual skip.
         if (_input) [self hold:@"Position updated · your turn"];
@@ -531,6 +534,35 @@ NSString *durationText(double seconds) {
     return YES;
 }
 
+- (BOOL)tryOpeningPlan:(NSString *)fen board:(UIView *)board completion:(void (^)(BOOL))completion {
+    if (!_options.enabled || !_options.adaptOpenings || _options.forcedOnly || self.inOpening || _game.skipped ||
+        !_game.ourTurn() || _game.completed >= 10 || _input || _premove || _bookMove ||
+        _board != board || ![_fen isEqualToString:fen]) return NO;
+    auto opening = CHOpening(_options.repertoire, _slot);
+    if (!opening) return NO;
+    const double left = [self remaining];
+    if (left >= 0 && left <= _options.hurrySeconds + 2) return NO;
+    const auto goals = book::candidates(*opening, _game.board);
+    if (goals.empty()) return NO;
+    const int millis = left >= 0 && left < 25 ? 45 : 90;
+    EngineCheckOpening(fen.UTF8String, goals, millis, ^(NSString *move) {
+        // The user can change the repertoire, skip a move, or move manually
+        // while the worker is comparing candidates.
+        if (self->_board != board || ![self->_fen isEqualToString:fen] || !self->_game.ourTurn()) return;
+        if (!move || !self.options.enabled || !self.options.adaptOpenings || self.options.forcedOnly || self.inOpening ||
+            self->_game.skipped || self->_input || self->_premove || self->_bookMove ||
+            CHOpening(self.options.repertoire, self->_slot) != opening) {
+            completion(NO);
+            return;
+        }
+        self->_bookMove = move;
+        self->_bookStatus = [NSString stringWithFormat:@"%@ · Setup", @(opening->name)];
+        [self offer:move alternative:nil fen:fen board:board choices:Choices{0}];
+        completion(YES);
+    });
+    return YES;
+}
+
 - (void)offer:(NSString *)move alternative:(NSString *)alt fen:(NSString *)fen
         board:(UIView *)board choices:(Choices)choices {
     if (board != _board || ![_fen isEqualToString:fen] || !_game.ourTurn() || _input) return;
@@ -663,9 +695,14 @@ NSString *durationText(double seconds) {
 }
 
 - (void)schedule {
-    if (_needsFresh || _menu || _waiting || _input || !_primary || _suspended ||
-        !_game.ourTurn() || !_board.window) return;
+    if (_needsFresh || _menu || _waiting || _input || !_primary || _suspended || !_game.ourTurn()) return;
     if (!_once && (!_options.enabled || self.inOpening || _game.skipped)) return;
+    if (!_board.window) {
+        // A suggestion can finish in the middle of a UIKit reparent. A
+        // repeated observation used to return without scheduling it again.
+        if (!_once) _needsFresh = YES;
+        return;
+    }
     BOOL resume = _resumePlan && !_once && _planned.length;
     NSString *chosen = resume ? _planned : _primary;
     if (!resume && !_once && !_premove && _options.alternateEnabled && _alternative.length &&
@@ -680,6 +717,8 @@ NSString *durationText(double seconds) {
     }
     d.moveNumber = _game.completed + 1;
     d.choices = _choices;
+    if (_bookMove && !d.inCheck && !d.givesCheck && !d.capture && !d.promotion && !d.riskyExchange)
+        d.familiar = true;
     d.recapture = d.capture && _game.lastCapture == square([chosen characterAtIndex:2], [chosen characterAtIndex:3]);
     _decision = d;
     if (!_once && _options.forcedOnly && d.legal != 1) return;
@@ -736,6 +775,8 @@ NSString *durationText(double seconds) {
         [self tickAfter:time - _countdownStart < 3 ? 0.4 : 1.0];
         return;
     }
+    if (_options.pace == Pace::Natural && _decision.startingClock <= 0 && _startingClock > 0)
+        _decision.startingClock = _startingClock;
     _deadline.constrain(_turnStart, time, remaining, _decision, _level, int(_options.hurrySeconds));
     const double wait = _deadline.wait(time);
     // Give the host time to consume a sent gesture. beginInput polls the
@@ -755,7 +796,7 @@ NSString *durationText(double seconds) {
     NSUInteger generation = _generation;
     BOOL stable = !_refreshPosition || _refreshPosition();
     if (!_waiting || generation != _generation) return;
-    if (_menu || _turnWindow != _board.window) { [self stopInput]; return; }
+    if (_menu || (_board.window && _turnWindow != _board.window)) { [self stopInput]; return; }
     double remaining = [self remaining];
     if (remaining == 0) { [self hold:@"Clock expired"]; return; }
     if (!stable || ![self eligible] || !CHBoardWindowReady(_turnWindow) ||

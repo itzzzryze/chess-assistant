@@ -89,6 +89,21 @@ void EngineGoPlayer(const char *fen, int depth, int elo, int multipv, EngineTime
 
 void EngineCancel(void) { chess::interrupt(); }
 
+void EngineCheckOpening(const char *fen, const std::vector<std::string>& candidates, int millis,
+                        void (^done)(NSString *move)) {
+    const auto ticket = chess::currentTicket();
+    const std::string position = fen;
+    const auto goals = candidates;
+    dispatch_async(engineQueue(), ^{
+        if (ticket != chess::currentTicket()) return;
+        const auto move = chess::checkedOpening(ticket, position, goals, millis);
+        NSString *choice = move.empty() ? nil : @(move.c_str());
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (ticket == chess::currentTicket()) done(choice);
+        });
+    });
+}
+
 void EnginePreparePremoves(const char *fen, PlanProgress progress) {
     auto ticket = chess::currentTicket();
     std::string position = fen;

@@ -1,11 +1,29 @@
 #pragma once
 #import <UIKit/UIKit.h>
+#import <QuartzCore/QuartzCore.h>
 #include "Tempo.h"
 #include "BoardGeometry.h"
 
-static inline autoplay::BoardFrame CHBoardFrame(UIView *board) {
-    CGRect r = [board convertRect:board.bounds toView:board.window];
+static inline autoplay::BoardFrame CHRectFrame(CGRect r) {
     return {r.origin.x, r.origin.y, r.size.width, r.size.height};
+}
+
+static inline BOOL CHRenderedInPlace(UIView *view, BOOL piece) {
+    CALayer *layer = view.layer;
+    if (!layer.animationKeys.count) return YES;
+    CALayer *visible = layer.presentationLayer;
+    if (!visible || visible.hidden || visible.opacity < .5) return NO;
+    if (!piece && (fabs(visible.bounds.origin.x - layer.bounds.origin.x) > 1.5 ||
+                   fabs(visible.bounds.origin.y - layer.bounds.origin.y) > 1.5)) return NO;
+    return CHRectFrame(layer.frame).renderedAt(CHRectFrame(visible.frame), piece);
+}
+
+static inline autoplay::BoardFrame CHBoardFrame(UIView *board) {
+    // UIKit commits the final coordinates before the board actually arrives
+    // there. A parent can still be sliding in at the start of a game.
+    for (UIView *v = board; v && v != board.window; v = v.superview)
+        if (!CHRenderedInPlace(v, NO)) return {};
+    return CHRectFrame([board convertRect:board.bounds toView:board.window]);
 }
 
 static inline BOOL CHBoardWindowReady(UIWindow *window) {

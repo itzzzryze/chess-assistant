@@ -12,6 +12,7 @@
 #import "AutoPlay/NewGameQueue.h"
 #import "AutoPlay/ResultReader.h"
 #import "AutoPlay/BoardHUD.h"
+#import "AutoPlay/BoardInput.h"
 #include "AutoPlay/BoardHistory.h"
 #include <mutex>
 #import "GameReview.h"
@@ -463,7 +464,7 @@ static NSString *positionFromRecord(id game, NSString *start, NSString *encoded)
         guard = {};
     }
     if (encoded && ![encoded isKindOfClass:NSString.class]) return nil;
-    if (!guard.accept(encoded != nil, !encoded.length, NSProcessInfo.processInfo.systemUptime)) return nil;
+    if (!guard.accept(encoded != nil, encoded.UTF8String ?: "", NSProcessInfo.processInfo.systemUptime)) return nil;
     return decodeTCNToFEN(start, encoded);
 }
 
@@ -1684,6 +1685,8 @@ static void predictOpponent(NSString *fen) {
     }
 }
 
+static void choosePlayerMove(NSString *fen, UIView *board, NSUInteger generation, bool readyMove, bool setup);
+
 static void fetchMove(NSString *fen) {
     if (gNewGameQueue.resultView.window) return;
     if (gOpponentFen) {
@@ -1703,29 +1706,44 @@ static void fetchMove(NSString *fen) {
     EngineCancel();
     gLastFen = [fen copy];
     gSearchBoard = drawBoard;
-    evaluateCurrentBoard(gLastFen, drawBoard);
     NSUInteger generation = ++gSearchGeneration;
     NSString *snap = [fen copy];
-    // On a very short clock let the timed player search enter the serial
-    // worker before grading. The independent current score still goes first.
-    int budget = gUseMaia ? 0 : gAutoPlayer.searchLimitMs;
-    if (budget > 0 && budget <= 300) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (generation == gSearchGeneration && drawBoard == activeBoard() && [snap isEqual:gLastFen])
-                gradePosition(snap, drawBoard);
-        });
-    } else gradePosition(gLastFen, drawBoard);
+    const int budget = gUseMaia ? 0 : gAutoPlayer.searchLimitMs;
+    const bool urgent = budget > 0 && budget <= 300;
+    void (^grade)(void) = ^{
+        if (generation == gSearchGeneration && drawBoard == activeBoard() && [snap isEqual:gLastFen])
+            gradePosition(snap, drawBoard);
+    };
+    bool exact = !gPuzzleCtx && [gAutoPlayer offerOpening:fen board:drawBoard];
+    if (generation != gSearchGeneration) return;
+    // Queue a possible plan first. Its completion enqueues a fallback move
+    // before the score's second pass can claim the serial engine again.
+    bool checking = !exact && !gPuzzleCtx && [gAutoPlayer tryOpeningPlan:snap board:drawBoard completion:^(BOOL accepted) {
+        choosePlayerMove(snap, drawBoard, generation, accepted, accepted);
+        if (urgent) grade();
+    }];
+    evaluateCurrentBoard(snap, drawBoard);
+    if (!urgent) grade();
+    if (checking) return;
+    choosePlayerMove(snap, drawBoard, generation, exact, false);
+    if (urgent) grade();
+}
+
+static void choosePlayerMove(NSString *fen, UIView *drawBoard, NSUInteger generation, bool readyMove, bool setup) {
+    if (generation != gSearchGeneration || !gEnabled || gOpponentFen || gNewGameQueue.resultView.window ||
+        drawBoard != activeBoard() || ![fen isEqualToString:gLastFen]) return;
+    NSString *snap = [fen copy];
     BOOL stmWhite = [fen containsString:@" w "];
     int rating = (int)gElo;
     int myColor = (int)gMyColor;
     // The opening and forced replies are available before a cold engine
     // finishes loading. A later evaluation must not cancel an offered move.
-    bool readyMove = !gPuzzleCtx && [gAutoPlayer offerOpening:fen board:drawBoard];
-    if (generation != gSearchGeneration) return;
     if (readyMove) {
         if (!gAutoPlayer.bookMove) return;
-        drawArrowsOnBoard(@[@{@"move":gAutoPlayer.bookMove, @"rank":@0, @"eval":@0, @"label":@"Book"}],
+        drawArrowsOnBoard(@[@{@"move":gAutoPlayer.bookMove, @"rank":@0, @"eval":@0, @"label":setup ? @"Setup" : @"Book"}],
                           drawBoard, detectBoardFlipped(drawBoard));
+        if (gUseMaia) ensureMaiaLoaded();
+        return; // the independent position score and grade are already queued
     } else if (!gPuzzleCtx && [gAutoPlayer offerPremove:fen board:drawBoard]) {
         if (generation != gSearchGeneration) return;
         readyMove = true;
@@ -2232,7 +2250,7 @@ static NSString *buildBotFEN(UIView *board, int *outUserColor) {
 
         const void *pvp = (__bridge const void *)pv;
         if (malloc_size(pvp) == 0) return nil;
-        if (pv.layer.animationKeys.count > 0) return nil;
+        if (!CHRenderedInPlace(pv, YES)) return nil;
         if (pv.hidden || pv.alpha < 0.5) return nil;
 
         const uint8_t *pb = (const uint8_t *)pvp;

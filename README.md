@@ -35,7 +35,8 @@ Tap **♟ → Openings**. Choose **White**, search for a name or moves, and tap 
 For example, set **London System** as White, **Sicilian · Najdorf** against 1.e4 and **Slav Defense** against 1.d4. White opens with 1.d4 and usually follows with Bf4. As Black the assistant answers 1.e4 with c5 and 1.d4 with d5. The Najdorf needs White to play into the Open Sicilian. Other replies may lead to a different line.
 
 - Choices persist between games and work with both Maia and Stockfish. Auto Play stays off until you enable it.
-- The book matches the current position for up to ten moves per side. It can recognize a position reached in a different move order. With no match, an unassigned defense or an unknown first move as Black, the configured engine chooses the move.
+- The book recognizes exact positions and transpositions for up to ten moves per side. **Book** marks a stored reply.
+- **Auto Play → Opening repertoire → Adapt to sidelines** is on by default when you select an opening. After an unfamiliar reply, Stockfish 18 checks whether a development move from your chosen setup still works. **Setup** marks these moves. With the switch off, an unknown position goes straight to the configured engine. Unassigned defenses and unknown first moves as Black also use that engine.
 - **Second choice** applies only to engine moves. **Forced moves only**, clock requirements, manual skips and pauses still apply.
 - Saving a repertoire turns off **Play my opening** so the assistant can move immediately. You can turn it back on for manual moves first. The book can resume if the resulting position matches.
 
@@ -56,7 +57,9 @@ Enable **Play my opening** in Auto Play. The first setting is five moves. As Whi
 
 **My clock → Auto** looks for a visible clock on your side of the board. The settings show the reading and which side it came from. Check it against your timer. Pick **Below** or **Above** if needed, or **Off** to ignore clocks. The app can read supported labels, text layers and accessibility values. An image-only timer may be unavailable.
 
-Both modes shorten waits as time runs down. Stockfish can finish a search early when the clock drops. **My clock → Skip delays at or below** lets you choose 5, 10, 15 or 30 seconds. A zero reading stops the move. If the timer disappears, the last reading counts down for that turn only. Without a reading, Auto Play uses the chosen pace. Enable **Require a clock** to wait for a reading each turn instead.
+Both modes shorten waits as time runs down. Stockfish can finish a search early when the clock drops. **My clock → Skip delays at or below** lets you choose 5, 10, 15 or 30 seconds. A zero reading stops the move. If the timer disappears mid-turn, the last reading counts down. If a new turn starts without a reading, a confirmed move with 60 seconds or less left can still limit that next turn’s wait. This fallback cannot establish that time ran out or satisfy **Require a clock**, which waits for a new reading each turn.
+
+**Natural** reduces even short custom waits under pressure. A normal example in 3+2 with a recognized increment and the default settings has a median target of 5.20 seconds at 3:00, 2.30 at 1:00 and 0.74 at 0:18. This includes search time. Device latency and the gesture can take extra time. See the [blitz and bullet measurements](docs/blitz-practice.md).
 
 On increment clocks, **Natural** can use a portion of the time gained after each move. Look for **Increment** beside the clock after three consistent gains on confirmed moves. If the gains stop, Auto Play goes back to budgeting from the remaining time alone. A clock correction can shorten a pending wait but never extend it.
 
@@ -95,6 +98,7 @@ When a game result has no standard controls, the assistant checks accessibility 
 - Touch the board or tap **Skip this turn** to play the current move yourself. If your finger is already down when your turn starts, the move stays yours. **Resume turn** re-enables it. **Play once** uses the current suggestion without changing your opening or enabling continuous play.
 - Auto Play keeps the display awake while the assistant is enabled and the app is in the foreground. Pausing the assistant, disabling Auto Play or leaving the app releases its hold on auto-lock.
 - After switching apps or unlocking the phone, Auto Play waits for a fresh position and checks whose turn it is. Time already spent counts toward the original delay. A manual skip stays in effect. Opening settings pauses pending input. Dragging the floating button keeps board focus. Hold it still and release to pause the assistant.
+- At game start the assistant waits for the board to settle and checks again between selection and placement. If the layout shifts before the destination is reached, **Automatic** can try one drag after verifying the same position again. A genuine change of turn, a covered square or a manual touch blocks that retry.
 - **Move gesture** includes a countdown ring, **Forced moves only** and **Second choice**. The last confirmed move shows its elapsed time and difficulty.
 - **Move gesture → Auto** tries two taps. If the same position is observed again after delivery, it can retry once with a drag. A confirmed retry makes drag the preference for that game. Choose **Drag** directly if your board only selects the piece. **Tap** disables retries.
 - If the board opens midgame without move history, the assistant may need one legal move to confirm the turn. For promotion, Auto Play follows the engine's choice, including underpromotions. It recognizes labeled buttons and the centered four-piece picker. If the picker is incomplete or covered, the assistant leaves the choice to you.
@@ -154,9 +158,9 @@ Puzzles support analysis. Auto Play stays off in puzzles.
 
 ### iPhone IPA
 
-The Auto Play changes on this branch are available as test builds. Sign in to GitHub, choose a successful [Auto Play iPhone test build](https://github.com/itzzzryze/chess-assistant/actions/workflows/autoplay-test-build.yml), and download and unzip the `ChessAssistant-AutoPlay` artifact. Earlier releases such as v2.5.5 predate these controls.
+Open the [latest release](https://github.com/itzzzryze/chess-assistant/releases/latest) and check the iPhone build notes for the matching IPA. Sign the file with your developer certificate and install it using your usual sideloading tool. It includes Chess.com 4.10.22 and the assistant.
 
-For a published version, download the `.ipa` asset from this fork’s release. Sign it with your developer certificate and install it using your usual sideloading tool. The IPA includes Chess.com 4.10.22 and the assistant. [Download v2.5.5](https://github.com/itzzzryze/chess-assistant/releases/tag/v2.5.5)
+Developers can also use a successful [Auto Play iPhone test build](https://github.com/itzzzryze/chess-assistant/actions/workflows/autoplay-test-build.yml). Check the commit before downloading the artifact. The [v2.5.5 IPA](https://github.com/itzzzryze/chess-assistant/releases/tag/v2.5.5) is the packaging base and predates these practice controls.
 
 ### Jailbroken (rootless)
 

@@ -159,10 +159,13 @@ static void testPressure() {
     }
     d.observedGain = 0;
     const double blitz = pressureScale(18, d, 5);
+    const double blitzCap = pause(5, 18);
     d.startingClock = 60;
     assert(pressureScale(18, d, 5) > blitz);
+    assert(pause(5, 18) > blitzCap);
     d.startingClock = 300;
     assert(pressureScale(18, d, 5) < blitz);
+    assert(pause(5, 18) < blitzCap);
     Deadline late;
     late.plan(0, 0, {}, Difficulty::Critical, .5, .5, d, 180, 5, 0);
     assert(late.wait(0) > 5);
@@ -453,16 +456,31 @@ static void testBoardStability() {
     assert(!frames.observe(original, 2));
     assert(frames.observe(original, 2.06));
     assert(!frames.observe({13.5, 110, 321, 320}, 2.12));
+    const BoardFrame piece{12, 100, 40, 40};
+    assert(piece.renderedAt({10, 98, 44, 44}, true));
+    assert(!piece.renderedAt({10, 98, 44, 44}, false));
+    assert(!piece.renderedAt({12, 110, 40, 40}, true));
+    assert(!piece.renderedAt({12, 110, NAN, 40}, true));
+    assert(!original.renderedAt({12, 140, 320, 320}, false));
+    assert(original.renderedAt({12, 111, 320, 320}, false));
 
     MoveRecordGuard timeline;
-    assert(timeline.accept(true, true, 0));
-    assert(timeline.accept(true, false, 1));
-    assert(!timeline.accept(false, true, 2));
-    assert(!timeline.accept(true, true, 2.5));
-    assert(timeline.accept(true, false, 2.6));
-    assert(!timeline.accept(true, true, 2.7));
-    assert(!timeline.accept(true, true, 2.8));
-    assert(timeline.accept(true, true, 2.95));
+    assert(timeline.accept(true, "", 0));
+    assert(timeline.accept(true, "abcd", 1));
+    assert(!timeline.accept(false, "", 2));
+    assert(!timeline.accept(true, "", 2.5));
+    assert(timeline.accept(true, "abcd", 2.6));
+    assert(!timeline.accept(true, "", 2.7));
+    assert(!timeline.accept(true, "", 2.8));
+    assert(timeline.accept(true, "", 2.95));
+    assert(timeline.accept(true, "abcdef", 3));
+    assert(!timeline.accept(true, "abcd", 3.1));
+    assert(!timeline.accept(true, "ab", 3.4));
+    assert(!timeline.accept(true, "cd", 3.6));
+    assert(!timeline.accept(false, "", 3.8));
+    assert(!timeline.accept(true, "ab", 4));
+    assert(timeline.accept(true, "ab", 4.25));
+    assert(timeline.accept(true, "abcd", 4.3));
 }
 
 static void testOpening() {
@@ -472,6 +490,22 @@ static void testOpening() {
     assert(!e4.initial());
     const auto compact = board("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b qKkQ -");
     assert(e4.covers(compact) && !compact.covers(e4));
+    assert(compact.sameInputPosition(e4, 1));
+    assert(!compact.sameInputPosition(e4, 4));
+    auto corrected = e4;
+    corrected.halfmoves = 1;
+    assert(e4.sameInputPosition(corrected, 1) && !e4.covers(corrected));
+    corrected.halfmoves = 99;
+    assert(!e4.sameInputPosition(corrected, 1));
+    corrected = e4;
+    corrected.moveNumber += 2;
+    assert(!e4.sameInputPosition(corrected, 1));
+    corrected = e4;
+    corrected.castling = 0;
+    assert(!e4.sameInputPosition(corrected, 1));
+    corrected = e4;
+    corrected.enPassant = 20;
+    assert(!e4.sameInputPosition(corrected, 1));
     assert(e4.covers(board("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1")));
     assert(!e4.covers(board("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b Qkq - 0 1")));
     assert(!e4.covers(board("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 4 3")));

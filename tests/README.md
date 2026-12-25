@@ -8,6 +8,7 @@ Use a C++17 compiler and Node 20 or newer. These checks cover settings ranges, t
 
 ```bash
 tests/autoplay/run.sh
+python3 tests/study-pressure.py
 node --test tests/lichess-review.test.cjs
 ```
 
@@ -24,6 +25,8 @@ tests/autoplay/run.sh --engine
 tests/autoplay/run.sh --engine 24 6 738217 tournament
 tests/autoplay/run.sh --engine --compare 48 28198
 ```
+
+For the [London sideline check](../docs/repertoire.md#london-replay), pass weighted FEN records on standard input to `tests/autoplay/run.sh --engine --sidelines`. Use `--deep` for the slower search comparison. The input generator uses public game files. The engine check itself runs offline.
 
 The optional arguments are game count, search depth, random seed and mode. The default opponent mixes engine choices with random moves. `match` uses stronger replies. `tournament` also decodes the complete move record after each ply, periodically skips an observation to simulate a fast bot reply and varies timing settings.
 

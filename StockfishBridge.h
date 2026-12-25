@@ -72,6 +72,11 @@ Lines search(Ticket ticket, const std::string& fen, int depth, int elo, int mult
 // Full-strength analysis with all reported candidates from one depth.
 Lines review(Ticket ticket, const std::string& fen, int depth, int maxMillis);
 
+// Evaluate development goals against an unrestricted Stockfish move.
+// Empty means the selected engine should handle this position.
+std::string checkedOpening(Ticket ticket, const std::string& fen,
+                           const std::vector<std::string>& candidates, int maxMillis);
+
 // A score belongs to the current position, never a chosen move. Positive
 // values favor White even when Black is the player or the side to move.
 struct PositionScore {

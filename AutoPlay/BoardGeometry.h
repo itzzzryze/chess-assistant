@@ -12,6 +12,19 @@ struct BoardFrame {
                std::abs(width - height) <= .08 * width;
     }
 
+    // A selected piece may pulse or change opacity. Only its center matters
+    // for the square. A moving or resizing board must agree at all four edges.
+    bool renderedAt(const BoardFrame& visible, bool piece) const {
+        if (!(width > 0 && height > 0 && visible.width > 0 && visible.height > 0)) return false;
+        if (piece) {
+            return std::abs((x + width * .5) - (visible.x + visible.width * .5)) <= 1.5 &&
+                   std::abs((y + height * .5) - (visible.y + visible.height * .5)) <= 1.5;
+        }
+        return std::abs(x - visible.x) <= 1.5 && std::abs(y - visible.y) <= 1.5 &&
+               std::abs(x + width - visible.x - visible.width) <= 1.5 &&
+               std::abs(y + height - visible.y - visible.height) <= 1.5;
+    }
+
     bool aligned(const BoardFrame& other) const {
         const double tolerance = std::min(2., width / 160.);
         return usable() && other.usable() &&

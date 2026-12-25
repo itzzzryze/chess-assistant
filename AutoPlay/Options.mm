@@ -36,6 +36,8 @@ using namespace autoplay;
         if (const auto *opening = CHOpening(saved, slot)) valid[CHOpeningKey(slot)] = @(opening->id);
     }
     self.repertoire = valid;
+    _adaptOpenings = ![d objectForKey:@"ChessAssist_APAdaptOpenings"] ||
+                     [d boolForKey:@"ChessAssist_APAdaptOpenings"];
     _hideOpeningHints = [d boolForKey:@"ChessAssist_APHideOpeningHints"];
     _forcedOnly = [d boolForKey:@"ChessAssist_APForced"];
     _showCountdown = number(@"ChessAssist_APCountdown", 1, 1) != 0;
@@ -60,6 +62,7 @@ using namespace autoplay;
     [d setInteger:_openingMoves forKey:@"ChessAssist_APOpening"];
     [d setInteger:_preferredOpening forKey:@"ChessAssist_APPreferredOpening"];
     [d setObject:_repertoire forKey:@"ChessAssist_APRepertoire"];
+    [d setBool:_adaptOpenings forKey:@"ChessAssist_APAdaptOpenings"];
     [d setBool:_hideOpeningHints forKey:@"ChessAssist_APHideOpeningHints"];
     [d setBool:_forcedOnly forKey:@"ChessAssist_APForced"];
     [d setBool:_showCountdown forKey:@"ChessAssist_APCountdown"];

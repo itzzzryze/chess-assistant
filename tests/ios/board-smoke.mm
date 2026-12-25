@@ -50,6 +50,7 @@ void RunEngineGame(UIView *container, UILabel *clock, void (^done)(NSString *));
 #else
 // Fast UI-only mode works without downloading the model or Stockfish.
 void EnginePreparePremoves(const char *, PlanProgress) {}
+void EngineCheckOpening(const char *, const std::vector<std::string>&, int, void (^done)(NSString *)) { done(nil); }
 
 bool chess::inspectMove(const char *fen, const char *move, Decision& d, std::string& after) {
     Board board;
@@ -92,7 +93,8 @@ enum Scenario {
     DetachedSource, DetachedDestination, DetachedUnverified, LatePromotion,
     GridQueen, GridRook, GridBishop, GridKnight, GermanQueen, IncompleteGrid,
     LondonBook, SicilianBook, LauncherDrag, PixelShift, TemporaryLayout, MovedBoard,
-    VerifiedShift, ShiftThenChange, EquivalentEP, LateReady, ResumeDelay, ResumeGesture,
+    VerifiedShift, ShiftThenChange, EquivalentEP, CountersAtSelection, LateReady, SlidingBoard,
+    ReattachBeforeOffer, ReattachNoPoll, ReattachChanged, ReattachAtPoll, ResumeDelay, ResumeGesture,
     ResumeAfterDelivery, ResumeChanged, ResumeManual, ResumeDisabled, ResumeStale, ResumeSearch, Total
 };
 
@@ -140,6 +142,7 @@ static bool gridTest(Scenario s) { return s >= GridQueen && s <= IncompleteGrid;
 @property(nonatomic, strong) NSMutableArray<UITouch *> *contacts;
 @property(nonatomic, strong) UIView *highlight;
 @property(nonatomic, strong) UIView *cover;
+@property(nonatomic, weak) UILabel *clockLabel;
 @property(nonatomic, strong) NSString *position;
 @property(nonatomic) NSInteger releases;
 @property(nonatomic) NSInteger moves;
@@ -197,6 +200,7 @@ static bool gridTest(Scenario s) { return s >= GridQueen && s <= IncompleteGrid;
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     UITouch *touch = touches.anyObject;
     CHECK(touch.phase == UITouchPhaseBegan && touch.view == self);
+    if (_test == SlidingBoard) CHECK(NSProcessInfo.processInfo.systemUptime - _turnStarted >= .18);
     CHECK([[event touchesForWindow:self.window] containsObject:touch]);
     CHECK([[event touchesForView:self] containsObject:touch]);
     CHECK(![_contacts containsObject:touch]);
@@ -232,6 +236,10 @@ static bool gridTest(Scenario s) { return s >= GridQueen && s <= IncompleteGrid;
     ++_releases;
     _lastRelease = NSProcessInfo.processInfo.systemUptime;
     if (_releases == 1 && !_moves) {
+        // Tie these changes to the first real release, including a cold
+        // layout pass that can delay the start of the first touch.
+        if (_test == CoveredAfterSelection) [self.superview addSubview:_cover];
+        if (_test == ClockDuringTouch) _clockLabel.text = @"0:00";
         if (_test == PixelShift) self.frame = CGRectOffset(self.frame, 0, 1);
         if (_test == TemporaryLayout || _test == MovedBoard || _test == VerifiedShift || _test == ShiftThenChange) {
             CGRect original = self.frame;
@@ -243,6 +251,7 @@ static bool gridTest(Scenario s) { return s >= GridQueen && s <= IncompleteGrid;
         if (_test == Rotate) { self.flipped = !self.flipped; [self observe:self.position]; }
         if (_test == CorrectedDuringTouch) [self observe:[self.position stringByReplacingOccurrencesOfString:@"KQkq" withString:@"-"]];
         if (_test == EquivalentEP) [self observe:[self.position stringByReplacingOccurrencesOfString:@" e3 " withString:@" - "]];
+        if (_test == CountersAtSelection) [self observe:start];
         return;
     }
     CHECK(CGPointEqualToPoint([touch locationInView:self], [self expected:YES]));
@@ -836,6 +845,11 @@ static bool gridTest(Scenario s) { return s >= GridQueen && s <= IncompleteGrid;
     for (UIView *part in timer.subviews.copy) [part removeFromSuperview];
     timer.accessibilityValue = @"2 minutes, 5 seconds";
     CHECK([reader readBoard:board player:0 flipped:NO side:ClockSide::Auto] == 125);
+    timer.accessibilityIdentifier = @"Schachuhr";
+    timer.accessibilityValue = @"0\u202fMin. 18,5\u00a0Sek.";
+    CHECK([reader readBoard:board player:1 flipped:YES side:ClockSide::Auto] == 18.5);
+    timer.accessibilityValue = @"1 Minute und 18 Sekunden";
+    CHECK([reader readBoard:board player:0 flipped:NO side:ClockSide::Auto] == 78);
     timer.accessibilityValue = nil;
     CATextLayer *layer = [CATextLayer layer];
     layer.frame = timer.bounds;
@@ -955,6 +969,7 @@ static bool gridTest(Scenario s) { return s >= GridQueen && s <= IncompleteGrid;
     self.bottom.hidden = o.requireClock && test != EstimatedClock;
     auto board = [[TestBoard alloc] initWithFrame:CGRectMake(12, 110, 320, 320)];
     board.contacts = [NSMutableArray array];
+    board.clockLabel = self.bottom;
     board.test = test;
     board.player = player;
     board.playerColor = board.flipped = gridTest(test) || test == Stuck || test == BlackOpening || test == SicilianBook ||
@@ -974,6 +989,15 @@ static bool gridTest(Scenario s) { return s >= GridQueen && s <= IncompleteGrid;
     }
     player.refreshPosition = ^BOOL{
         ++polls;
+        if (test == ReattachAtPoll && polls == 1) {
+            UIView *container = weakBoard.superview;
+            [weakBoard removeFromSuperview];
+            later(145, ^{
+                [container addSubview:weakBoard];
+                [weakBoard observe:weakBoard.position];
+            });
+            return NO;
+        }
         if (square.cancelled && test != DetachedUnverified) [weakBoard observe:weakBoard.position];
         if (test == Preflight || (test == ConfirmBeforeRetry && weakBoard.releases == 2)) [weakBoard observe:e4];
         if (weakBoard.releases == 1 && (test == VerifiedShift || test == ShiftThenChange))
@@ -983,6 +1007,7 @@ static bool gridTest(Scenario s) { return s >= GridQueen && s <= IncompleteGrid;
         return YES;
     };
     NSString *position = board.playerColor || test == WrongTurn ? e4 : start;
+    if (test == CountersAtSelection) position = [start substringToIndex:start.length - 4];
     if (test == Promote || test == UnclearPromotion || test == LatePromotion) position = promotion;
     if (gridTest(test)) position = blackPawn;
     if (test == Forced) position = forced;
@@ -1006,6 +1031,13 @@ static bool gridTest(Scenario s) { return s >= GridQueen && s <= IncompleteGrid;
     }
     board.position = position;
     board.turnStarted = NSProcessInfo.processInfo.systemUptime;
+    if (test == SlidingBoard) {
+        CABasicAnimation *slide = [CABasicAnimation animationWithKeyPath:@"position.y"];
+        slide.fromValue = @(board.center.y + 75);
+        slide.toValue = @(board.center.y);
+        slide.duration = .25;
+        [board.layer addAnimation:slide forKey:@"openingSlide"];
+    }
     [board observe:position];
     if (test == Syncing) [player waitForBoardSync:board];
     if (test == Normal) [self controls:board];
@@ -1025,6 +1057,15 @@ static bool gridTest(Scenario s) { return s >= GridQueen && s <= IncompleteGrid;
     board.cover = cover;
     if (test == Covered || test == CoveredDestination) [self.window.rootViewController.view addSubview:cover];
     if (test == ResumeSearch) [player resignActive];
+    if (test == ReattachBeforeOffer || test == ReattachNoPoll || test == ReattachChanged) {
+        [board removeFromSuperview];
+        later(145, ^{
+            CHECK(!board.contacts.count);
+            [self.window.rootViewController.view addSubview:board];
+            [player observe:test == ReattachChanged ? e4 : position board:board player:0 flipped:NO
+                      fresh:test != ReattachNoPoll];
+        });
+    }
     if (test == LondonBook || test == SicilianBook) {
         [player menuOpened];
         o.repertoire = @{@"White":@"london", @"e4":@"sicilian", @"d4":@"slav"};
@@ -1106,7 +1147,6 @@ static bool gridTest(Scenario s) { return s >= GridQueen && s <= IncompleteGrid;
         [board observe:[position stringByReplacingOccurrencesOfString:@"KQkq" withString:@"-"]];
         [player offer:candidate alternative:nil fen:position board:board choices:Choices{}];
     }
-    if (test == ClockDuringTouch) later(100, ^{ self.bottom.text = @"0:00"; });
     if (test == ClockDrop) {
         later(130, ^{
             CHECK(!board.contacts.count);
@@ -1152,9 +1192,6 @@ static bool gridTest(Scenario s) { return s >= GridQueen && s <= IncompleteGrid;
         [launcher press:press];
         CHECK(toggles == 1);
     }
-    if (test == CoveredAfterSelection) later(80, ^{
-        [self.window.rootViewController.view addSubview:cover];
-    });
     if (test == BlackOpening || test == WhiteOpening) {
         CHECK(!board.contacts.count && player.completed == 0 && player.hidingHints);
         board.position = [position stringByReplacingOccurrencesOfString:@"0 1" withString:@"0 6"];
@@ -1166,6 +1203,7 @@ static bool gridTest(Scenario s) { return s >= GridQueen && s <= IncompleteGrid;
     if (test >= ResumeDelay) delay = 2200;
     if (square || test == LatePromotion || test == UnclearPromotion || test == IncompleteGrid) delay = 2400;
     if (test == TemporaryLayout || test == VerifiedShift || test == ShiftThenChange) delay = 1500;
+    if (test >= SlidingBoard && test <= ReattachAtPoll) delay = 1200;
     if (test == MovedBoard) delay = 2400;
     if (test == Delayed || test == ConfirmBeforeRetry || test == TapOnly || test == NoEvidence ||
         test == BusyRetry || test == LateDuringRetry) delay = 2200;
@@ -1260,7 +1298,7 @@ static bool gridTest(Scenario s) { return s >= GridQueen && s <= IncompleteGrid;
                 CHECK(!board.contacts.count && player.skipped);
                 break;
             case Menu: case NotForced: case Replaced: case WrongTurn: case Preflight: case CorrectedFEN: case MissedTurn:
-            case MissingClock:
+            case MissingClock: case ReattachNoPoll: case ReattachChanged:
                 CHECK(!board.contacts.count);
                 break;
             default:

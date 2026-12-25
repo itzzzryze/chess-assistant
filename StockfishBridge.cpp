@@ -110,7 +110,8 @@ public:
         });
     }
 
-    Lines run(Ticket ticket, const std::string& fen, int depth, int elo, int multipv, int maxMillis, bool player, bool completedOnly) {
+    Lines run(Ticket ticket, const std::string& fen, int depth, int elo, int multipv, int maxMillis,
+              bool player, bool completedOnly, const std::vector<std::string>& roots = {}) {
         if (ticket != generation.load()) return {};
         result = completed = {};
         exactCount = 0;
@@ -124,6 +125,7 @@ public:
         option("MultiPV", std::to_string(wanted));
         engine.set_position(fen, {});
         Search::LimitsType limits;
+        limits.searchmoves = roots;
         limits.depth = std::clamp(depth, 1, 32);
         limits.movetime = std::max(0, maxMillis);
         limits.startTime = Stockfish::now();
@@ -340,12 +342,16 @@ bool finishPlayerSearch(Ticket ticket) {
     return true;
 }
 
-Lines search(Ticket ticket, const std::string& fen, int depth, int elo, int multipv, int maxMillis, bool player, bool completedOnly) {
-    if (ticket != currentTicket() || !validPosition(fen.c_str())) return {};
+static Searcher& worker() {
     // NNUE loading only happens on the search queue. UI validation only needs
     // the small bitboard tables, even when the primary engine is Maia.
-    static auto worker = std::make_unique<Searcher>();
-    return worker->run(ticket, fen, depth, elo, multipv, maxMillis, player, completedOnly);
+    static auto instance = std::make_unique<Searcher>();
+    return *instance;
+}
+
+Lines search(Ticket ticket, const std::string& fen, int depth, int elo, int multipv, int maxMillis, bool player, bool completedOnly) {
+    if (ticket != currentTicket() || !validPosition(fen.c_str())) return {};
+    return worker().run(ticket, fen, depth, elo, multipv, maxMillis, player, completedOnly);
 }
 
 Lines review(Ticket ticket, const std::string& fen, int depth, int maxMillis) {
@@ -364,6 +370,78 @@ static Move mateInOne(Position& pos, const MoveList<LEGAL>& replies) {
         if (mate) return reply;
     }
     return Move::none();
+}
+
+// A safe destination alone does not make a quiet move safe. For instance a
+// bishop can develop to d3 while a queen on b6 is attacking an undefended b2.
+static bool concedesMaterial(Position& pos, Move goal) {
+    StateInfo child;
+    pos.do_move(goal, child);
+    bool loose = false;
+    for (Move reply : MoveList<LEGAL>(pos)) {
+        if (pos.capture(reply) && pos.see_ge(reply, PawnValue)) {
+            loose = true;
+            break;
+        }
+    }
+    pos.undo_move(goal);
+    return loose;
+}
+
+std::string checkedOpening(Ticket ticket, const std::string& fen,
+                           const std::vector<std::string>& candidates, int maxMillis) {
+    Position pos;
+    StateInfo state;
+    if (ticket != currentTicket() || candidates.empty() || maxMillis < 30 ||
+        !load(pos, state, fen.c_str()) || pos.checkers() || pos.game_ply() >= 20 ||
+        pos.count<ALL_PIECES>() < 26) return {};
+    const MoveList<LEGAL> moves(pos);
+    if (moves.size() < 2 || mateInOne(pos, moves) != Move::none()) return {};
+    std::vector<std::string> roots;
+    for (const auto& candidate : candidates) {
+        Move m = UCIEngine::to_move(pos, candidate);
+        if (m == Move::none() || !moves.contains(m) || m.type_of() == PROMOTION ||
+            !pos.see_ge(m, 0) || std::find(roots.begin(), roots.end(), candidate) != roots.end() ||
+            (!pos.capture(m) && concedesMaterial(pos, m))) continue;
+        roots.emplace_back(candidate);
+        if (roots.size() == 4) break;
+    }
+    if (roots.empty()) return {};
+    // Include a genuinely unrestricted alternative, even when none of the
+    // development moves would have made it into an ordinary top-three list.
+    const auto started = Stockfish::now();
+    const auto best = search(ticket, fen, 12, 3500, 1, maxMillis * 2 / 5, false, true);
+    const auto& first = best.lines[0];
+    if (ticket != currentTicket() || !best.count || !first.hasScore || first.depth < 7 ||
+        first.isMate) return {};
+    if (roots.front() == first.move) return roots.front();
+    const auto wanted = roots.size();
+    const bool bestInPlan = std::find(roots.begin(), roots.end(), first.move) != roots.end();
+    const Move leader = UCIEngine::to_move(pos, first.move);
+    if (leader == Move::none()) return {};
+    // A clear material win, an exposed king or a seriously inferior position
+    // needs the normal engine decision. Don't trade it for a familiar shape.
+    const auto left = maxMillis - (Stockfish::now() - started);
+    if (left < 10 || first.score < -120 || pos.gives_check(leader) ||
+        (pos.capture(leader) && pos.see_ge(leader, PawnValue)))
+        return bestInPlan ? first.move : std::string{};
+    if (!bestInPlan) roots.emplace_back(first.move);
+    // Only compare exact scores from one completed MultiPV depth. Avoid
+    // subtracting child evaluations taken at different depths or perspectives.
+    const auto lines = worker().run(ticket, fen, 11, 3500, int(roots.size()), int(left),
+                                    false, true, roots);
+    if (ticket != currentTicket()) return {};
+    if (lines.count != int(roots.size()) || lines.lines[0].depth < 7)
+        return bestInPlan ? first.move : std::string{};
+    if (lines.lines[0].isMate) return {};
+    for (size_t i = 0; i < wanted; ++i) {
+        for (int j = 0; j < lines.count; ++j) {
+            const auto& line = lines.lines[j];
+            if (roots[i] != line.move || line.isMate || !line.hasScore) continue;
+            if (lines.lines[0].score - line.score <= 35) return roots[i];
+        }
+    }
+    return {};
 }
 
 PositionScore evaluatePosition(Ticket ticket, const std::string& fen, bool refine) {

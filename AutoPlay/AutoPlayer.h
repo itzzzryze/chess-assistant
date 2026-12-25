@@ -17,6 +17,7 @@
 @property(nonatomic) NSInteger openingMoves;
 @property(nonatomic) NSInteger preferredOpening;
 @property(nonatomic, copy) NSDictionary<NSString *, NSString *> *repertoire;
+@property(nonatomic) BOOL adaptOpenings;
 @property(nonatomic) BOOL hideOpeningHints;
 @property(nonatomic) BOOL forcedOnly;
 @property(nonatomic) BOOL showCountdown;
@@ -68,6 +69,7 @@
 - (void)preparePremoves;
 - (BOOL)offerPremove:(NSString *)fen board:(UIView *)board;
 - (BOOL)offerOpening:(NSString *)fen board:(UIView *)board;
+- (BOOL)tryOpeningPlan:(NSString *)fen board:(UIView *)board completion:(void (^)(BOOL accepted))completion;
 - (void)offer:(NSString *)move alternative:(NSString *)alt fen:(NSString *)fen
         board:(UIView *)board choices:(autoplay::Choices)choices;
 - (void)noSuggestion;

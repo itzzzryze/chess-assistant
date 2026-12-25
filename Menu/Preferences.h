@@ -82,6 +82,7 @@ inline bool restoreGlobal(NSUserDefaults *d) {
     if (!snapshot[captureKey]) [d removeObjectForKey:captureKey];
     for (auto& f : opacityFields) if (!snapshot[f.key]) [d removeObjectForKey:f.key];
     if (!snapshot[@"ChessAssist_HideOverlays"]) [d removeObjectForKey:@"ChessAssist_HideOverlays"];
+    if (!snapshot[@"ChessAssist_APAdaptOpenings"]) [d removeObjectForKey:@"ChessAssist_APAdaptOpenings"];
     for (NSString *key in snapshot) if (menuPreference(key)) [d setObject:snapshot[key] forKey:key];
     return true;
 }

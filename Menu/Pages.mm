@@ -159,7 +159,14 @@ void Panel::play() {
 
     ksd::BeginColumnBox("Opening repertoire");
     if (button(@"Pick opening")) gui::GoTo(gui::Openings);
-    if (o.repertoire.count) note([NSString stringWithFormat:@"%lu lines selected",(unsigned long)o.repertoire.count]);
+    if (o.repertoire.count) {
+        note(o.repertoire.count == 1 ? @"1 line selected" :
+             [NSString stringWithFormat:@"%lu lines selected",(unsigned long)o.repertoire.count]);
+        if (check(@"Adapt to sidelines",o.adaptOpenings)) {
+            o.adaptOpenings = !o.adaptOpenings;
+            act(Action::Analysis);
+        }
+    }
     if (check(@"Play my opening",o.openingMoves>0)) {
         o.openingMoves = o.openingMoves ? 0 : o.preferredOpening;
         [p openingChanged];
@@ -543,7 +550,8 @@ void Panel::book() {
         note([NSString stringWithFormat:@"%@   %@",label,opening ? @(opening->name) : @"Engine choice"],i==slot);
     }
     Spacing();
-    note(o.openingMoves && draft.count ? @"Saving turns off Play my opening." : @"The engine takes over when a line ends.");
+    note(o.openingMoves && draft.count ? @"Saving turns off Play my opening." :
+         o.adaptOpenings ? @"Stockfish checks off-book setups locally." : @"The engine takes over when a line ends.");
     if (button(@"Save",true,0)) {
         o.repertoire=[draft copy];
         if (draft.count) o.openingMoves=0;
