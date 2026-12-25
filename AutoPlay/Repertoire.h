@@ -40,14 +40,15 @@ inline Slot firstMove(const Board& b) {
 // Some host FENs always include it. Preserve actionable targets and all
 // castling rights. Ignore the two counters when matching transpositions.
 inline std::string position(std::string_view fen, const Board& b) {
-    auto ep = fen.find(' ', fen.find(' ') + 3) + 1;
-    auto key = std::string(fen.substr(0, fen.find(' ', ep)));
-    if (key[ep] != '-') {
-        int file = key[ep] - 'a';
-        int pawn = (b.turn ? 24 : 32) + file;
-        char ours = b.turn ? 'p' : 'P';
-        if ((!file || b.squares[pawn-1] != ours) && (file == 7 || b.squares[pawn+1] != ours))
-            key.replace(ep, 2, "-");
+    auto key = std::string(fen.substr(0, fen.find(' ') + 3));
+    for (int i = 0; i < 4; ++i)
+        if (b.castling & (1 << i)) key += "KQkq"[i];
+    if (!b.castling) key += '-';
+    key += ' ';
+    if (b.enPassant < 0) key += '-';
+    else {
+        key += char('a' + b.enPassant % 8);
+        key += char('1' + b.enPassant / 8);
     }
     return key;
 }

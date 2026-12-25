@@ -61,6 +61,7 @@
 @property(nonatomic, readonly) BOOL playingBlack;
 @property(nonatomic, readonly) NSString *bookMove;
 @property(nonatomic, readonly) BOOL hasPreparedPremoves;
+@property(nonatomic, readonly) BOOL draggingPiece;
 @property(nonatomic, readonly) NSString *preparedText;
 @property(nonatomic, readonly) NSString *premove;
 @property(nonatomic, copy) void (^preparedChanged)(void);

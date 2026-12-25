@@ -91,7 +91,8 @@ enum Scenario {
     HeldForTurn, ReleasedBeforeTurn, ExternalAtSelection, LateDuringRetry,
     DetachedSource, DetachedDestination, DetachedUnverified, LatePromotion,
     GridQueen, GridRook, GridBishop, GridKnight, GermanQueen, IncompleteGrid,
-    LondonBook, SicilianBook, LauncherDrag, PixelShift, TemporaryLayout, MovedBoard, ResumeDelay, ResumeGesture,
+    LondonBook, SicilianBook, LauncherDrag, PixelShift, TemporaryLayout, MovedBoard,
+    VerifiedShift, ShiftThenChange, EquivalentEP, LateReady, ResumeDelay, ResumeGesture,
     ResumeAfterDelivery, ResumeChanged, ResumeManual, ResumeDisabled, ResumeStale, ResumeSearch, Total
 };
 
@@ -201,7 +202,7 @@ static bool gridTest(Scenario s) { return s >= GridQueen && s <= IncompleteGrid;
     CHECK(![_contacts containsObject:touch]);
     _previous = [touch locationInView:self];
     CHECK(CGPointEqualToPoint([self expected:_contacts.count == 1 && _test != DetachedDestination &&
-                                              _test != ResumeGesture], _previous));
+                                              _test != ResumeGesture && _test != VerifiedShift], _previous));
     [_contacts addObject:touch];
     // Selection redraws the square before the tap ends.
     _highlight = [[UIView alloc] initWithFrame:CGRectMake(_previous.x - 8, _previous.y - 8, 16, 16)];
@@ -210,6 +211,7 @@ static bool gridTest(Scenario s) { return s >= GridQueen && s <= IncompleteGrid;
     if (_test == CancelTouch) later(1, ^{ [self.player manualTouch:self]; });
 }
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    CHECK(self.player.draggingPiece);
     UITouch *touch = touches.anyObject;
     CHECK(touch == _contacts.lastObject && touch.phase == UITouchPhaseMoved);
     CHECK(CGPointEqualToPoint(_previous, [touch previousLocationInView:self]));
@@ -223,6 +225,7 @@ static bool gridTest(Scenario s) { return s >= GridQueen && s <= IncompleteGrid;
     ++_cancelled;
 }
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    CHECK(!self.player.draggingPiece);
     UITouch *touch = touches.anyObject;
     CHECK(touch.phase == UITouchPhaseEnded && touch == _contacts.lastObject);
     [_highlight removeFromSuperview];
@@ -230,7 +233,7 @@ static bool gridTest(Scenario s) { return s >= GridQueen && s <= IncompleteGrid;
     _lastRelease = NSProcessInfo.processInfo.systemUptime;
     if (_releases == 1 && !_moves) {
         if (_test == PixelShift) self.frame = CGRectOffset(self.frame, 0, 1);
-        if (_test == TemporaryLayout || _test == MovedBoard) {
+        if (_test == TemporaryLayout || _test == MovedBoard || _test == VerifiedShift || _test == ShiftThenChange) {
             CGRect original = self.frame;
             self.frame = CGRectOffset(original, 0, 15);
             if (_test == TemporaryLayout) later(270, ^{ self.frame = original; });
@@ -239,6 +242,7 @@ static bool gridTest(Scenario s) { return s >= GridQueen && s <= IncompleteGrid;
         if (_test == Pause || _test == ResumeGesture) [_player resignActive];
         if (_test == Rotate) { self.flipped = !self.flipped; [self observe:self.position]; }
         if (_test == CorrectedDuringTouch) [self observe:[self.position stringByReplacingOccurrencesOfString:@"KQkq" withString:@"-"]];
+        if (_test == EquivalentEP) [self observe:[self.position stringByReplacingOccurrencesOfString:@" e3 " withString:@" - "]];
         return;
     }
     CHECK(CGPointEqualToPoint([touch locationInView:self], [self expected:YES]));
@@ -954,10 +958,11 @@ static bool gridTest(Scenario s) { return s >= GridQueen && s <= IncompleteGrid;
     board.test = test;
     board.player = player;
     board.playerColor = board.flipped = gridTest(test) || test == Stuck || test == BlackOpening || test == SicilianBook ||
-        test == HeldForTurn || test == ReleasedBeforeTurn;
+        test == HeldForTurn || test == ReleasedBeforeTurn || test == EquivalentEP;
     [self.window.rootViewController.view addSubview:board];
     __weak TestBoard *weakBoard = board;
     player.validBoard = ^BOOL(UIView *candidate, NSInteger color, BOOL flipped, NSString *fen) {
+        if (test == LateReady && NSProcessInfo.processInfo.systemUptime - weakBoard.turnStarted < .18) return NO;
         return candidate == weakBoard && weakBoard.flipped == flipped && color == weakBoard.playerColor && fen.length > 10;
     };
     player.trace = ^(NSString *text) { NSLog(@"%d game %@", test, text); };
@@ -971,6 +976,8 @@ static bool gridTest(Scenario s) { return s >= GridQueen && s <= IncompleteGrid;
         ++polls;
         if (square.cancelled && test != DetachedUnverified) [weakBoard observe:weakBoard.position];
         if (test == Preflight || (test == ConfirmBeforeRetry && weakBoard.releases == 2)) [weakBoard observe:e4];
+        if (weakBoard.releases == 1 && (test == VerifiedShift || test == ShiftThenChange))
+            [weakBoard observe:test == VerifiedShift ? weakBoard.position : e4];
         if (test == Transient) return polls > 2;
         if (test == Unsettled || (test == BusyRetry && weakBoard.releases == 2)) return NO;
         return YES;
@@ -1158,7 +1165,8 @@ static bool gridTest(Scenario s) { return s >= GridQueen && s <= IncompleteGrid;
     int delay = 800;
     if (test >= ResumeDelay) delay = 2200;
     if (square || test == LatePromotion || test == UnclearPromotion || test == IncompleteGrid) delay = 2400;
-    if (test == MovedBoard || test == TemporaryLayout) delay = 1200;
+    if (test == TemporaryLayout || test == VerifiedShift || test == ShiftThenChange) delay = 1500;
+    if (test == MovedBoard) delay = 2400;
     if (test == Delayed || test == ConfirmBeforeRetry || test == TapOnly || test == NoEvidence ||
         test == BusyRetry || test == LateDuringRetry) delay = 2200;
     if (test == Unsettled) delay = 1600;
@@ -1184,6 +1192,12 @@ static bool gridTest(Scenario s) { return s >= GridQueen && s <= IncompleteGrid;
                 break;
             case DirectDrag:
                 CHECK(board.releases == 1 && board.moves == 8 && player.lastMove.length);
+                break;
+            case VerifiedShift:
+                CHECK(board.contacts.count == 2 && board.releases == 2 && board.moves == 8 && player.lastMove.length);
+                break;
+            case ShiftThenChange:
+                CHECK(board.contacts.count == 1 && board.releases == 1 && !board.moves && !player.lastMove);
                 break;
             case DetachedSource: case DetachedDestination:
                 CHECK(square.began == 1 && square.cancelled == 1);

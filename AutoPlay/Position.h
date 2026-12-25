@@ -29,12 +29,23 @@ struct Board {
     int pieces = 0;
     int moveNumber = 1;
     int halfmoves = 0;
+    int castling = 0;
+    int enPassant = -1;
     bool hasCounters = false;
 
     int ply() const { return (moveNumber - 1) * 2 + turn; }
 
     bool sameTurn(const Board& other) const {
         return turn == other.turn && squares == other.squares;
+    }
+
+    // Keep an existing six-field record when the renderer briefly reports
+    // just the first four fields. Accept newly supplied counters and never
+    // collapse a repetition, a takeback or a change to legal move rights.
+    bool covers(const Board& update) const {
+        return sameTurn(update) && castling == update.castling && enPassant == update.enPassant &&
+            (!update.hasCounters || (hasCounters && halfmoves == update.halfmoves &&
+                                      moveNumber == update.moveNumber));
     }
 
     bool initial() const {
@@ -89,11 +100,10 @@ inline bool readBoard(std::string_view fen, Board& result) {
     if (f[1] != "w" && f[1] != "b") return false;
     b.turn = f[1] == "b";
     if (f[2] != "-") {
-        int flags = 0;
         for (char c : f[2]) {
             auto k = std::string_view("KQkq").find(c);
-            if (k == fen.npos || (flags & (1 << k))) return false;
-            flags |= 1 << k;
+            if (k == fen.npos || (b.castling & (1 << k))) return false;
+            b.castling |= 1 << k;
             const int home = k > 1 ? 56 : 0;
             if (b.squares[home + 4] != (home ? 'k' : 'K') ||
                 b.squares[home + (k % 2 ? 0 : 7)] != (home ? 'r' : 'R')) return false;
@@ -101,6 +111,15 @@ inline bool readBoard(std::string_view fen, Board& result) {
     }
     if (f[3] != "-" && (f[3].size() != 2 || square(f[3][0], f[3][1]) < 0 ||
                        f[3][1] != (b.turn ? '3' : '6'))) return false;
+    if (f[3] != "-") {
+        // Stockfish omits uncapturable double pushes. Other views include
+        // the target. Preserve it if even a pseudo-legal capture is possible.
+        int file = f[3][0] - 'a';
+        int pawn = (b.turn ? 24 : 32) + file;
+        char ours = b.turn ? 'p' : 'P';
+        if ((file && b.squares[pawn - 1] == ours) || (file < 7 && b.squares[pawn + 1] == ours))
+            b.enPassant = square(f[3][0], f[3][1]);
+    }
     if (count == 6) {
         b.hasCounters = true;
         auto counter = [](std::string_view s) {
@@ -120,6 +139,33 @@ inline bool readBoard(std::string_view fen, Board& result) {
     result = b;
     return true;
 }
+
+inline bool coversRecord(std::string_view before, std::string_view update) {
+    Board a, b;
+    return readBoard(before, a) && readBoard(update, b) && a.covers(b);
+}
+
+// A history model can briefly clear its move list while publishing a new
+// snapshot. Require a second, explicit empty list on the same model before
+// accepting a reset. A missing list cannot rewind an established game.
+struct MoveRecordGuard {
+    bool played = false;
+    double emptySince = -1;
+
+    bool accept(bool present, bool empty, double now) {
+        if (!empty) {
+            played = true;
+            emptySince = -1;
+            return true;
+        }
+        if (!played) return true;
+        if (!present) { emptySince = -1; return false; }
+        if (emptySince < 0) emptySince = now;
+        if (now - emptySince < .18) return false;
+        *this = {};
+        return true;
+    }
+};
 
 // Count the player's completed moves, never screen redraws or opponent moves.
 // A full FEN also makes joining a game on move 12 work. Some board snapshots

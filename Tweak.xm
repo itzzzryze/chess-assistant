@@ -455,6 +455,18 @@ static NSString *decodeTCNToFEN(NSString *initialFEN, NSString *encoded) {
     return cachedFEN;
 }
 
+static NSString *positionFromRecord(id game, NSString *start, NSString *encoded) {
+    static __weak id previousGame;
+    static autoplay::MoveRecordGuard guard;
+    if (previousGame != game) {
+        previousGame = game;
+        guard = {};
+    }
+    if (encoded && ![encoded isKindOfClass:NSString.class]) return nil;
+    if (!guard.accept(encoded != nil, !encoded.length, NSProcessInfo.processInfo.systemUptime)) return nil;
+    return decodeTCNToFEN(start, encoded);
+}
+
 static NSMutableArray<CALayer *> *gArrowLayers = nil;
 static __weak UIView *gBoardView = nil;
 static __weak UIView *gBotBoard  = nil;
@@ -1315,7 +1327,7 @@ static void configureAutoPlay(void) {
     gNewGameQueue.trace = ^(NSString *text) { dbg([@"Auto new game · " stringByAppendingString:text]); };
     gNewGameQueue.notice = ^(NSString *text) { showQualityToast(text, UIColor.systemOrangeColor); };
     gAutoPlayer.validBoard = ^BOOL(UIView *board, NSInteger player, BOOL flipped, NSString *fen) {
-        return gEnabled && !gNewGameQueue.resultView.window && !gPuzzleCtx && !gOpponentFen && gMyColor == player && board == activeBoard() &&
+        return gEnabled && !gShowingResult && !gNewGameQueue.resultView.window && !gPuzzleCtx && !gOpponentFen && gMyColor == player && board == activeBoard() &&
                board != gPuzzleBoard && board == gSearchBoard && [fen isEqualToString:gLastFen] &&
                isBoardOnScreen(board) && detectBoardFlipped(board) == flipped;
     };
@@ -1603,11 +1615,23 @@ static int humanizedPickIndex(const EngineLine *lines, int count, int elo) {
     return 0;
 }
 
+static NSString *stableRecord(NSString *fen, NSString *prior, BOOL sameBoard) {
+    if (sameBoard && prior.length && fen.length &&
+        ([prior isEqualToString:fen] || autoplay::coversRecord(prior.UTF8String, fen.UTF8String)))
+        return prior;
+    return fen;
+}
+
 static void predictOpponent(NSString *fen) {
     if (gNewGameQueue.resultView.window) return;
-    observeAutoPlay(fen, YES);
     UIView *board = activeBoard();
     if (!gEnabled || !board.window || !fen.length) return;
+    fen = stableRecord(fen, gOpponentFen, board == gOpponentBoard);
+    if (fen != gOpponentFen && (!fenHasBothKings(fen) || !StockfishFenLegal(fen.UTF8String))) {
+        discardPosition();
+        return;
+    }
+    observeAutoPlay(fen, YES);
     if ([fen isEqual:gOpponentFen] && board == gOpponentBoard) return;
     gOpponentFen = [fen copy];
     gOpponentBoard = board;
@@ -1620,8 +1644,7 @@ static void predictOpponent(NSString *fen) {
     evaluateCurrentBoard(fen, board);
     gradePosition(fen, board);
     if (!gPuzzleCtx && gMyColor >= 0) [gAutoPlayer preparePremoves];
-    if (!gOpponentEnabled || gPuzzleCtx || gMyColor < 0 || gAutoPlayer.hidingHints ||
-        !fenHasBothKings(fen) || !StockfishFenLegal(fen.UTF8String)) return;
+    if (!gOpponentEnabled || gPuzzleCtx || gMyColor < 0 || gAutoPlayer.hidingHints) return;
     int count = (int)gOpponentCount;
     void (^display)(NSArray *) = ^(NSArray *arrows) {
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -1670,6 +1693,7 @@ static void fetchMove(NSString *fen) {
     }
     if (!gEnabled || !fen.length) return;
     UIView *drawBoard = activeBoard();
+    fen = stableRecord(fen, gLastFen, drawBoard == gSearchBoard);
     if (!fenHasBothKings(fen) || !StockfishFenLegal(fen.UTF8String)) {
         discardPosition();
         return;
@@ -1680,9 +1704,17 @@ static void fetchMove(NSString *fen) {
     gLastFen = [fen copy];
     gSearchBoard = drawBoard;
     evaluateCurrentBoard(gLastFen, drawBoard);
-    gradePosition(gLastFen, drawBoard);
     NSUInteger generation = ++gSearchGeneration;
     NSString *snap = [fen copy];
+    // On a very short clock let the timed player search enter the serial
+    // worker before grading. The independent current score still goes first.
+    int budget = gUseMaia ? 0 : gAutoPlayer.searchLimitMs;
+    if (budget > 0 && budget <= 300) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (generation == gSearchGeneration && drawBoard == activeBoard() && [snap isEqual:gLastFen])
+                gradePosition(snap, drawBoard);
+        });
+    } else gradePosition(gLastFen, drawBoard);
     BOOL stmWhite = [fen containsString:@" w "];
     int rating = (int)gElo;
     int myColor = (int)gMyColor;
@@ -1942,6 +1974,7 @@ static void consumeBoardPosition(NSString *fen, BOOL fresh) {
     // Never replay an old snapshot onto a newly opened board. A cached value
     // can still report a change delivered synchronously by the last contact.
     if (!fresh && !currentBoard) return;
+    fen = stableRecord(fen, gOpponentFen ?: gLastFen, currentBoard);
     if (currentBoard && [fen isEqualToString:gLastEngineFEN] &&
         ([fen isEqualToString:gLastFen] || [fen isEqualToString:gOpponentFen])) {
         if (fresh) observeAutoPlay(fen, YES);
@@ -1993,7 +2026,7 @@ static void enginePollTick(void) {
                 NSString *iFen = [gOnlineGame respondsToSelector:iSel]
                                   ? ((SG)objc_msgSend)(gOnlineGame, iSel) : nil;
                 if (!iFen.length) iFen = @"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
-                NSString *fen = decodeTCNToFEN(iFen, encoded ?: @"");
+                NSString *fen = positionFromRecord(gOnlineGame, iFen, encoded);
                 if (fen.length) {
                     parseFEN(fen);
                     if (!(gMyColor >= 0 && gMyColor != gSide)) {
@@ -2345,6 +2378,11 @@ static BOOL processBotBoard(UIView *board) {
     }
     if (!inBotGame) return NO;
 
+    // A rendered pawn in transit from e2 to e4 can look like a perfectly
+    // legal e3. Wait for release before inferring a move from piece frames.
+    // Independent game-model updates and manual cancellation remain active.
+    if (board == gBotBoard && gAutoPlayer.draggingPiece) return YES;
+
     gOnlineGame = nil;
     gOnlineDrawBoard = nil;
     gBotBoard = board;
@@ -2639,15 +2677,15 @@ static void hook_layoutSubviews(id self, SEL _cmd) {
                 gOnlineSeen = [NSDate date];
                 gBotBoard = nil;
                 NSString *encoded = strGet(game, encSel);
-                NSString *encKey = encoded.length ? encoded : @"__EMPTY__";
-                if ([encKey isEqualToString:gLastEncoded]) return;
-                gLastEncoded = [encKey copy];
-
                 SEL iFenSel = NSSelectorFromString(@"initialFEN");
                 NSString *initialFEN = nil;
                 if ([game respondsToSelector:iFenSel]) initialFEN = strGet(game, iFenSel);
                 if (!initialFEN.length) initialFEN = @"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
-                currentFEN = decodeTCNToFEN(initialFEN, encoded);
+                currentFEN = positionFromRecord(game, initialFEN, encoded);
+                if (!currentFEN) return;
+                if ([currentFEN isEqualToString:gLastEncoded] &&
+                    ([currentFEN isEqualToString:gLastFen] || [currentFEN isEqualToString:gOpponentFen])) return;
+                gLastEncoded = [currentFEN copy];
             }
         }
 
@@ -2855,7 +2893,7 @@ static void consumeEncodedMoves(id self, NSString *encoded) {
         SEL getter = NSSelectorFromString(@"encodedMoves");
         if ([self respondsToSelector:getter]) {
             NSString *latest = ((NSString *(*)(id, SEL))objc_msgSend)(self, getter);
-            if (latest) encoded = latest;
+            encoded = latest;
         }
         gOnlineGame = self;
         gOnlineSeen = [NSDate date];
@@ -2866,7 +2904,7 @@ static void consumeEncodedMoves(id self, NSString *encoded) {
         NSString *initialFEN = nil;
         if ([self respondsToSelector:iFenSel]) initialFEN = strGet(self, iFenSel);
         if (!initialFEN.length) initialFEN = @"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
-        NSString *currentFEN = decodeTCNToFEN(initialFEN, encoded);
+        NSString *currentFEN = positionFromRecord(self, initialFEN, encoded);
         if (currentFEN.length) {
             parseFEN(currentFEN);
             if (gMyColor >= 0 && gMyColor != gSide) {
@@ -2884,7 +2922,7 @@ static void consumeEncodedMoves(id self, NSString *encoded) {
 
 static void hook_setEncodedMoves(id self, SEL _cmd, NSString *encoded) {
     if (gOrigSetEncoded) gOrigSetEncoded(self, _cmd, encoded);
-    NSString *snapshot = [encoded copy] ?: @"";
+    NSString *snapshot = [encoded copy];
     if (NSThread.isMainThread) consumeEncodedMoves(self, snapshot);
     else {
         __weak id game = self;
@@ -3197,10 +3235,14 @@ static void installBoardHooks(void) {
             if (!gEnabled || gShowingResult || gPuzzleCtx ||
                 UIApplication.sharedApplication.applicationState != UIApplicationStateActive ||
                 !activeBoard().window) return;
-            // Only poll a practice board at this rate while a conditional
-            // reply is ready. Avoid waiting for the half-second maintenance pass.
+            // Practice boards can advance twice between layout events. Read
+            // them while playing, even with no conditional reply prepared.
             BOOL prepared = gAutoPlayer.hasPreparedPremoves;
-            if (prepared && gBotBoard == activeBoard()) {
+            if (gBotBoard == activeBoard() && (prepared || gAutoPlayer.options.enabled)) {
+                static NSTimeInterval lastBotRead;
+                const double time = NSProcessInfo.processInfo.systemUptime;
+                if (!prepared && time - lastBotRead < .10) return;
+                lastBotRead = time;
                 processBotBoard(gBotBoard);
                 return;
             }

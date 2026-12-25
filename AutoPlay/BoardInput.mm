@@ -86,7 +86,8 @@ using AutoStep = AutoPlaySequence::Step;
     AutoPlaySequence _sequence;
     __weak UIView *_board;
     __weak UIWindow *_window;
-    CGRect _frame;
+    autoplay::BoardFrame _frame;
+    BOOL _layoutChanged;
     int _from, _to;
     BOOL _flipped;
     CHPromotionPicker *_promotion;
@@ -107,9 +108,11 @@ using AutoStep = AutoPlaySequence::Step;
         _sequence = AutoPlaySequence(input);
         _board = board;
         _window = board.window;
-        _frame = [board convertRect:board.bounds toView:_window];
+        _frame = CHBoardFrame(board);
+        if (!_frame.usable()) return nil;
         if (move.length == 5) {
-            _promotion = [[CHPromotionPicker alloc] initWithWindow:_window boardFrame:_frame
+            CGRect rect = [board convertRect:board.bounds toView:_window];
+            _promotion = [[CHPromotionPicker alloc] initWithWindow:_window boardFrame:rect
                                                              piece:[move characterAtIndex:4]];
             if (!_promotion) return nil;
         }
@@ -122,6 +125,10 @@ using AutoStep = AutoPlaySequence::Step;
         _sequence.observePosition(true);
 }
 
+- (BOOL)draggingPiece {
+    return !_ended && _contact && _sequence.step == AutoStep::Drag;
+}
+
 - (void)cancel {
     _ended = YES;
     CHBoardEvent *event = _contact;
@@ -131,24 +138,18 @@ using AutoStep = AutoPlaySequence::Step;
 
 - (void)stop:(CHGestureResult)reason {
     if (_ended) return;
+    if (reason == CHGestureStopped && _layoutChanged) reason = CHGestureLayout;
     [self cancel];
     if (_finished) _finished(reason);
 }
 
 - (BOOL)ready {
     UIView *board = _board;
+    _layoutChanged = NO;
     if (_ended || !board.window || board.window != _window || !_canContinue || !_canContinue()) return NO;
-    UIWindowScene *scene = _window.windowScene;
-    if (scene && (scene.activationState != UISceneActivationStateForegroundActive ||
-                  (scene.keyWindow && scene.keyWindow != _window))) return NO;
-    CGRect now = [board convertRect:board.bounds toView:_window];
-    // UIKit can round the board edges differently during the selection
-    // animation. Allow at most a small fraction of a square on every edge.
-    const CGFloat tolerance = MIN(2.0, CGRectGetWidth(_frame) / 160);
-    return fabs(CGRectGetMinX(now) - CGRectGetMinX(_frame)) <= tolerance &&
-           fabs(CGRectGetMaxX(now) - CGRectGetMaxX(_frame)) <= tolerance &&
-           fabs(CGRectGetMinY(now) - CGRectGetMinY(_frame)) <= tolerance &&
-           fabs(CGRectGetMaxY(now) - CGRectGetMaxY(_frame)) <= tolerance;
+    if (!CHBoardWindowReady(_window)) return NO;
+    _layoutChanged = !_frame.aligned(CHBoardFrame(board));
+    return !_layoutChanged;
 }
 
 - (CGPoint)point:(int)square {
@@ -224,11 +225,18 @@ using AutoStep = AutoPlaySequence::Step;
         else [self stop:CHGestureStopped];
         return;
     }
-    if (_settleUntil && _refreshPosition && !_refreshPosition()) {
-        [self stop:CHGestureStopped];
+    // Recheck the position between selection and placement as well as
+    // after a relayout. Never wait here with an active touch.
+    if ((_settleUntil || _sequence.step == AutoStep::Place) && _refreshPosition &&
+        !_refreshPosition()) {
+        if (_ended) return;
+        const double time = NSProcessInfo.processInfo.systemUptime;
+        if (!_settleUntil) _settleUntil = time + .35;
+        if (!_premoveSent && !_contact && time < _settleUntil) [self queueStepAfter:50];
+        else [self stop:CHGestureStopped];
         return;
     }
-    if (_settleUntil && ![self ready]) { [self stop:CHGestureStopped]; return; }
+    if ((_settleUntil || _sequence.step == AutoStep::Place) && ![self ready]) { [self stop:CHGestureStopped]; return; }
     _settleUntil = 0;
     if (_sequence.step == AutoStep::Verify) {
         // Ask for one last reading before a retry. The callback may confirm a
@@ -253,7 +261,6 @@ using AutoStep = AutoPlaySequence::Step;
     }
 
     // Avoid selecting a piece when a partial overlay already blocks the drop.
-    if (_premoveSent && _sequence.step == AutoStep::Place && ![self refreshPremove]) return;
     if (_sequence.step != AutoStep::Place && ![self destinationOpen]) { [self stop:CHGestureCovered]; return; }
     CGPoint point = [self point:_sequence.step == AutoStep::Place ? _to : _from];
     UIView *target = [_window hitTest:point withEvent:nil];

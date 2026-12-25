@@ -59,6 +59,10 @@ NSString *durationText(double seconds) {
     BOOL _suspended, _needsFresh, _resumePlan, _resumeDrag, _ownsIdleTimer;
     double _resumeAfter;
     double _turnStart, _countdownStart, _waitForStableBoard;
+    StableFrame _frameCheck;
+    __weak UIWindow *_turnWindow;
+    BOOL _retryLayout;
+    NSUInteger _readings, _retryAtReading;
     Deadline _deadline;
     Decision _decision;
     Difficulty _level;
@@ -180,6 +184,7 @@ NSString *durationText(double seconds) {
 }
 
 - (BOOL)playingBlack { return _game.player == 1; }
+- (BOOL)draggingPiece { return _input.draggingPiece; }
 - (BOOL)canPlayOnce { return _primary.length && !_input && [self eligible]; }
 - (BOOL)canSkip { return _options.enabled && !_input && !self.inOpening && [self eligible]; }
 - (BOOL)canTakeOver { return _options.enabled && self.inOpening && _board.window && _game.player >= 0; }
@@ -307,6 +312,11 @@ NSString *durationText(double seconds) {
     Board b;
     if (!readBoard(fen.UTF8String, b)) { [self invalidateSuggestion]; _fen = nil; return; }
     if (_board != board || player != _game.player) [self reset];
+    if (fresh) ++_readings;
+    if (_fen && ![_fen isEqualToString:fen] && _game.board.covers(b)) {
+        b = _game.board;
+        fen = _fen;
+    }
     const BOOL orientationChanged = _board && _flipped != flipped;
     const BOOL takeback = _game.board.hasCounters && b.hasCounters && b.ply() < _game.board.ply() && !b.initial();
     _board = board;
@@ -653,7 +663,8 @@ NSString *durationText(double seconds) {
 }
 
 - (void)schedule {
-    if (_needsFresh || _menu || _waiting || _input || !_primary || ![self eligible]) return;
+    if (_needsFresh || _menu || _waiting || _input || !_primary || _suspended ||
+        !_game.ourTurn() || !_board.window) return;
     if (!_once && (!_options.enabled || self.inOpening || _game.skipped)) return;
     BOOL resume = _resumePlan && !_once && _planned.length;
     NSString *chosen = resume ? _planned : _primary;
@@ -683,6 +694,10 @@ NSString *durationText(double seconds) {
                         d, [self remaining], int(_options.hurrySeconds), quantile());
     _countdownStart = ready;
     _waitForStableBoard = 0;
+    _retryLayout = NO;
+    _turnWindow = _board.window;
+    _frameCheck = {};
+    if (CHBoardWindowReady(_turnWindow)) _frameCheck.observe(CHBoardFrame(_board), ready);
     _waiting = YES;
     ++_generation;
     [self tick];
@@ -695,13 +710,29 @@ NSString *durationText(double seconds) {
     });
 }
 
+- (void)waitForLayout {
+    if (!_waitForStableBoard) _waitForStableBoard = now() + 1.25;
+    if (now() >= _waitForStableBoard) {
+        [self hold:@"Board not ready · your turn"];
+        return;
+    }
+    [self tickAfter:.055];
+}
+
 - (void)tick {
     if (!_waiting) return;
-    if (_menu || !(_options.enabled || _once) || ![self eligible]) { [self stopInput]; return; }
+    if (_menu || _suspended || !(_options.enabled || _once) || !_turnWindow ||
+        (_board.window && _turnWindow != _board.window)) { [self stopInput]; return; }
+    if (![self eligible] || !CHBoardWindowReady(_turnWindow)) {
+        _frameCheck = {};
+        [self waitForLayout];
+        return;
+    }
     double remaining = [self remaining];
     double time = now();
     if (remaining == 0) { [self hold:@"Clock expired"]; return; }
     if (_clock.sample < 0 && !_once && _options.requireClock && _options.clockSide != ClockSide::Off) {
+        _waitForStableBoard = 0;
         [self tickAfter:time - _countdownStart < 3 ? 0.4 : 1.0];
         return;
     }
@@ -714,6 +745,7 @@ NSString *durationText(double seconds) {
         return;
     }
     if (wait <= 0.005) { [self beginInput]; return; }
+    _waitForStableBoard = 0; // the planned delay is not a layout failure
     if (_countdown && _options.showCountdown && _deadline.due - _countdownStart >= 0.5)
         _countdown(wait / (_deadline.due - _countdownStart), NSInteger(ceil(wait)));
     [self tickAfter:std::min(wait, wait > 20 ? 0.5 : wait > 5 ? 0.25 : 0.1)];
@@ -723,15 +755,21 @@ NSString *durationText(double seconds) {
     NSUInteger generation = _generation;
     BOOL stable = !_refreshPosition || _refreshPosition();
     if (!_waiting || generation != _generation) return;
-    if (_menu || ![self eligible]) { [self stopInput]; return; }
+    if (_menu || _turnWindow != _board.window) { [self stopInput]; return; }
     double remaining = [self remaining];
     if (remaining == 0) { [self hold:@"Clock expired"]; return; }
-    if (!stable) {
-        // Never start a gesture on a moving board. A brief animation should
-        // not lose the move, but a prolonged mismatch belongs to the player.
-        if (!_waitForStableBoard) _waitForStableBoard = now() + 1.0;
-        if (now() >= _waitForStableBoard) { [self hold:@"Board unsettled · your turn"]; return; }
-        [self tickAfter:0.08];
+    if (!stable || ![self eligible] || !CHBoardWindowReady(_turnWindow) ||
+        (_retryLayout && _readings == _retryAtReading)) {
+        _frameCheck = {};
+        [self waitForLayout];
+        return;
+    }
+    // At startup wait for the player rows and squares to stop moving. After
+    // a relayout also require an independent reading of this same position.
+    const auto frame = CHBoardFrame(_board);
+    if ((_game.completed < 2 || _retryLayout || !_frameCheck.anchor.aligned(frame)) &&
+        !_frameCheck.observe(frame, now())) {
+        [self waitForLayout];
         return;
     }
     _waiting = NO;
@@ -762,7 +800,25 @@ NSString *durationText(double seconds) {
         if (!owner || generation != owner->_generation) return;
         NSString *reason;
         switch (result) {
-            case CHGestureStopped: reason = @"Board changed · move stopped"; break;
+            case CHGestureLayout:
+                // Nothing reached the destination. Only Automatic may try a
+                // single drag on the same board after a fresh position check.
+                if (!owner->_retryLayout && !owner->_input.deliveredAt && !owner->_once &&
+                    !owner->_premove && owner.options.enabled && owner.options.input == Input::Automatic &&
+                    owner->_turnWindow && owner->_board.window == owner->_turnWindow && [owner eligible]) {
+                    owner->_input = nil;
+                    owner->_retryLayout = YES;
+                    owner->_retryAtReading = owner->_readings;
+                    owner->_frameCheck = {};
+                    owner->_waitForStableBoard = 0;
+                    owner->_waiting = owner->_resumeDrag = YES;
+                    if (owner.trace) owner.trace(@"Layout shifted · verifying the same position before retry");
+                    [owner tickAfter:.06];
+                    return;
+                }
+                reason = @"Board moved · your turn";
+                break;
+            case CHGestureStopped: reason = @"Board unavailable · your turn"; break;
             case CHGestureCovered: reason = @"Board covered"; break;
             case CHGestureFailed: reason = @"Touch interrupted"; break;
             case CHGestureUnconfirmed:

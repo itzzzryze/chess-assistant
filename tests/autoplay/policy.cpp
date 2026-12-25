@@ -1,4 +1,5 @@
 #include "../../AutoPlay/Clock.h"
+#include "../../AutoPlay/BoardGeometry.h"
 #include "../../Menu/OverlayOpacity.h"
 #include "../../AutoPlay/Position.h"
 #include "../../StockfishBridge.h"
@@ -436,11 +437,47 @@ static void testClockReplays() {
     }
 }
 
+static void testBoardStability() {
+    const BoardFrame original{12, 110, 320, 320};
+    StableFrame frames;
+    assert(!frames.observe({}, 0));
+    assert(!frames.observe(original, 1));
+    assert(!frames.observe(original, 1.01));
+    assert(frames.observe({12, 111, 320, 320}, 1.06));
+    assert(!frames.observe({12, 125, 320, 320}, 1.2));
+    assert(!frames.observe({12, 125, 329, 329}, 1.3));
+    assert(frames.observe({12, 125, 329, 329}, 1.36));
+    assert(!frames.observe({12, 125, 329, 22}, 1.46));
+    assert(!frames.observe({12, 125, 329, 22}, 1.76));
+    assert(!frames.observe({12, NAN, 320, 320}, 1.84));
+    assert(!frames.observe(original, 2));
+    assert(frames.observe(original, 2.06));
+    assert(!frames.observe({13.5, 110, 321, 320}, 2.12));
+
+    MoveRecordGuard timeline;
+    assert(timeline.accept(true, true, 0));
+    assert(timeline.accept(true, false, 1));
+    assert(!timeline.accept(false, true, 2));
+    assert(!timeline.accept(true, true, 2.5));
+    assert(timeline.accept(true, false, 2.6));
+    assert(!timeline.accept(true, true, 2.7));
+    assert(!timeline.accept(true, true, 2.8));
+    assert(timeline.accept(true, true, 2.95));
+}
+
 static void testOpening() {
     Board start = board(Initial);
     assert(start.initial());
     Board e4 = board("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1");
     assert(!e4.initial());
+    const auto compact = board("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b qKkQ -");
+    assert(e4.covers(compact) && !compact.covers(e4));
+    assert(e4.covers(board("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1")));
+    assert(!e4.covers(board("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b Qkq - 0 1")));
+    assert(!e4.covers(board("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 4 3")));
+    assert(!coversRecord("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 30", "4k3/8/8/3pP3/8/8/8/4K3 w - - 0 30"));
+    assert(!coversRecord("4k3/8/8/8/pP6/8/8/4K3 b - b3", "4k3/8/8/8/pP6/8/8/4K3 b - -"));
+    assert(!coversRecord(Initial, "not a board"));
     Board e5 = board("rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq e6 0 2");
     Board test{};
     for (auto s : {"", "8/8/8/8/8/8/8/8 w - -", "9/8/8/8/8/8/8/k6K w - -",
@@ -530,6 +567,7 @@ int main() {
     testLongThinks();
     testPracticeDecisions();
     testClockReplays();
+    testBoardStability();
     testOpening();
     std::puts("Auto Play clock, pacing, delay, validation and opening tests passed");
 }
