@@ -66,7 +66,8 @@ static void enqueue(chess::Ticket ticket, const char *fen, int depth, int elo, i
     dispatch_group_async(work, engineQueue(), ^{
         @autoreleasepool {
             if (ticket != chess::currentTicket()) return;
-            auto result = chess::search(ticket, position, depth, elo, multipv, millis, limit != nil);
+            int budget = autoplay::queuedSearchMs(millis, NSProcessInfo.processInfo.systemUptime - started);
+            auto result = chess::search(ticket, position, depth, elo, multipv, budget, limit != nil);
             if (done && ticket == chess::currentTicket()) done(result.lines.data(), result.count);
         }
     });

@@ -167,10 +167,28 @@ inline double clockBudget(double remaining, const Decision& d, Difficulty level,
     double available = std::max(0.0, remaining - reserve) * weight / moves;
     // Spend only part of a recurring gain. Leave the low-clock reserve,
     // hurry threshold, desired delay and 10% ceiling in force.
-    if (level != Difficulty::Forced && remaining > reserve)
-        available += 0.70 * std::clamp(d.observedGain, 0.0, 10.0) * std::min(1.0, weight);
+    if (level != Difficulty::Forced && remaining > reserve) {
+        // Avoid a cliff when the clock crosses the gesture reserve. An
+        // increment is not credited until the position actually advances.
+        const double credit = std::clamp((remaining - reserve) / 5., 0., 1.);
+        available += .70 * credit * std::clamp(d.observedGain, 0., 10.) * std::min(1., weight);
+    }
     if (remaining < hurry + 25) available *= (remaining - hurry) / 25;
     return std::min({MaxThink, available, remaining * 0.10});
+}
+
+// Shorten even a custom pace that already fits the safety budget. In the
+// study the bend is earlier in a five-minute game than in bullet. At 18s
+// in 3+0 the target is about half its full-clock value. The separate hard
+// budget below can be tighter, especially without a verified increment.
+inline double pressureScale(double remaining, const Decision& d, int hurry) {
+    if (remaining < 0 || !std::isfinite(remaining)) return 1;
+    if (remaining <= hurry) return 0;
+    const double base = d.startingClock > 0 ? d.startingClock : 180.;
+    const double horizon = std::clamp(.25 * base, 15., 90.);
+    const double usable = remaining - hurry;
+    const double credit = std::clamp(d.observedGain, 0., 3.) * std::min(1., usable / 5.);
+    return std::sqrt(std::min(1., (usable + credit) / horizon));
 }
 
 // Compare the spendable clock to the first reading in this game. The same
@@ -186,7 +204,8 @@ inline double headroom(double remaining, const Decision& d, int hurry) {
 }
 
 inline double longChance(double remaining, const Decision& d, Difficulty level, int hurry) {
-    if (level <= Difficulty::Routine || remaining <= hurry || d.mateInOne) return 0;
+    if (level <= Difficulty::Routine || remaining <= hurry || d.mateInOne ||
+        pressureScale(remaining, d, hurry) < .85) return 0;
     const double room = headroom(remaining, d, hurry);
     if (room < .25 || (d.moveNumber <= 6 && level == Difficulty::Normal)) return 0;
     const double difficultyWeight = level == Difficulty::Critical ? .10 : level == Difficulty::Complex ? .055 : 0;
@@ -224,12 +243,14 @@ struct Deadline {
     double due = 0;
     double share = 1;
     double extraFraction = 0;
+    double ordinaryTarget = 0;
     bool limited = false;
 
     void start(double turn, double ready, Pace pace, double desired) {
         due = (pace == Pace::Natural ? turn : ready) + std::clamp(desired, 0.0, MaxThink);
         share = 1;
         extraFraction = 0;
+        ordinaryTarget = 0;
         limited = false;
     }
     void plan(double turn, double ready, const Timing& t, Difficulty level, double u, double v,
@@ -246,6 +267,7 @@ struct Deadline {
             desired = typical * std::exp(.62 * (u + v - 1.));
             if (d.familiar) desired *= 1.12 - .34 * experience(d);
         }
+        const double ordinary = desired;
         const bool extended = natural && roll < longChance(remaining, d, level, hurry);
         if (extended) {
             double scale = extendedScale(remaining, hurry, d, level, u);
@@ -257,6 +279,7 @@ struct Deadline {
         // Keep variation even when the chosen typical time dwarfs the budget.
         // Use the same draw throughout this turn, including clock corrections.
         if (natural) {
+            ordinaryTarget = ordinary;
             share = 0.5 + 0.25 * std::clamp(u + v, 0.0, 2.0);
             if (extended) {
                 extraFraction = .085 + .07 * u;
@@ -271,10 +294,13 @@ struct Deadline {
         if (remaining < 0 || !std::isfinite(remaining)) return;
         const double accounted = remaining + std::max(0.0, now - turn);
         double allowance = std::min(.10 * accounted, share * clockBudget(accounted, d, level, hurry));
-        if (extraFraction > 0) {
+        // Apply to the original target once, including a late first reading.
+        // Polls never multiply an already shortened delay or add time back.
+        const double scale = pressureScale(accounted, d, hurry);
+        if (extraFraction > 0 && scale >= .85) {
             const double room = headroom(accounted, d, hurry);
             allowance = std::max(allowance, extraFraction * room * (accounted - hurry));
-        }
+        } else if (ordinaryTarget > 0) allowance = std::min(allowance, ordinaryTarget * scale);
         const double cap = remaining <= hurry ? now :
             std::min(turn + allowance, now + remaining - hurry);
         if (cap < due) { due = cap; limited = true; }
@@ -288,7 +314,9 @@ inline int searchLimitMs(double remaining, const Decision& d, int hurry = 5) {
     if (remaining <= 5) return 55;
     if (remaining <= 10) return 80;
     const double budget = clockBudget(remaining, d, Difficulty::Normal, hurry);
-    return int(std::clamp(650.0 * budget, 100.0, 8000.0));
+    // Keep an increment or an endgame weight from buying a multi-second
+    // search under pressure. Leave time to re-read the board and deliver.
+    return int(std::clamp(650.0 * budget, 100.0, std::min(8000., 16. * remaining)));
 }
 
 // Natural time includes the search itself. A fast pace should not wait for
@@ -299,6 +327,13 @@ inline int playerSearchMs(double remaining, const Decision& d, int hurry, Pace p
     if (pace != Pace::Natural || !std::isfinite(typical) || typical <= 0) return fromClock;
     int fromPace = int(std::clamp(typical * 1000, 250.0, MaxThink * 1000));
     return fromClock ? std::min(fromPace, fromClock) : fromPace;
+}
+
+// The score, grade and player share a serial Stockfish worker. Zero means
+// unrestricted in UCI, so an exhausted *timed* request must stay positive.
+inline int queuedSearchMs(int limit, double queuedSeconds) {
+    if (limit <= 0) return 0;
+    return std::max(1, limit - int(std::clamp(queuedSeconds * 1000., 0., double(limit))));
 }
 
 // Give short delays fine control while still allowing full two-minute thinks.

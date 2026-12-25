@@ -74,11 +74,13 @@ inline double spokenClock(std::string_view text) {
         text.remove_prefix(end);
         spaces();
         int scale;
-        if (eat("hour") || eat("hr")) scale = 3600;
-        else if (eat("minute") || eat("min")) scale = 60;
-        else if (eat("second") || eat("sec")) scale = 1;
+        if (eat("hours") || eat("hour") || eat("hrs") || eat("hr") ||
+            eat("stunden") || eat("stunde") || eat("std.")) scale = 3600;
+        else if (eat("minutes") || eat("minuten") || eat("minute") ||
+                 eat("mins") || eat("min.") || eat("min")) scale = 60;
+        else if (eat("seconds") || eat("second") || eat("secs") || eat("sec") ||
+                 eat("sekunden") || eat("sekunde") || eat("sek.") || eat("sek")) scale = 1;
         else return NoClock;
-        eat("s");
         if (scale >= previous || (scale > 1 && number.find_first_of(".,") != number.npos)
             || number.find_first_not_of("0123456789.,") != number.npos) return NoClock;
         double value = parseClock(number, true);
@@ -87,9 +89,10 @@ inline double spokenClock(std::string_view text) {
         previous = scale;
         if (text.empty()) break;
         if (text.front() != ',' && text.front() != ' ') return NoClock;
-        if (eat(",") && text.empty()) return NoClock;
+        bool comma = eat(",");
         spaces();
-        if (eat("and ")) { spaces(); if (text.empty()) return NoClock; }
+        if (comma && text.empty()) return NoClock;
+        if (eat("and ") || eat("und ")) { spaces(); if (text.empty()) return NoClock; }
     }
     return previous < 3601 ? total : NoClock;
 }
@@ -150,6 +153,7 @@ struct TurnClock {
     double sample = NoClock;
     double sampledAt = 0;
     bool visible = false;
+    double previousLimit = NoClock;
 
     double estimate(double now) const {
         return sample < 0 ? NoClock : std::max(0.0, sample - std::max(0.0, now - sampledAt));
@@ -157,11 +161,20 @@ struct TurnClock {
 
     double update(double now, double value) {
         visible = value >= 0 && std::isfinite(value);
+        if (visible) previousLimit = NoClock;
         if (visible && value != sample) {
             sample = value;
             sampledAt = now;
         }
         return estimate(now);
+    }
+
+    // At a turn boundary UIKit can replace the timer. A recent short clock
+    // can cap this turn's budget, but cannot prove expiry, earn increment,
+    // or satisfy Require a clock. Never charge the opponent's thinking time.
+    double budget(double now, double turnStart) const {
+        if (sample >= 0 || previousLimit < 0) return estimate(now);
+        return std::max(.01, previousLimit - std::max(0., now - turnStart));
     }
 };
 
@@ -182,6 +195,10 @@ public:
         }
         before = readingBeforeGesture;
         completed = moves;
+    }
+
+    double shortLimit(int moves) const {
+        return moves == completed && before > 0 && before <= 60 ? before : NoClock;
     }
 
     void nextTurn(int moves, double observed) {

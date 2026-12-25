@@ -10,7 +10,9 @@ int main() {
     std::mt19937 rng(4812);
     auto draw = [&]() { return rng() / double(rng.max()); };
     struct Clock { double start, increment, left; };
-    constexpr Clock clocks[] = {{60,0,45}, {180,2,120}, {180,2,12}, {600,0,120}, {600,0,500}, {900,10,700}};
+    constexpr Clock clocks[] = {{60,0,45}, {180,2,120}, {180,2,12}, {600,0,120}, {600,0,500}, {900,10,700},
+                                {60,0,18}, {120,1,18}, {180,0,180}, {180,0,18}, {180,2,180}, {180,2,60},
+                                {180,2,18}, {180,2,5}, {300,0,18}, {300,3,18}};
     const char* names[] = {"opening", "recapture", "normal", "complex", "offer"};
     std::puts("control remaining example median p95 p99 percent_at_least_60s");
     for (auto clock : clocks) {

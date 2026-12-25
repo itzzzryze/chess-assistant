@@ -27,6 +27,13 @@ static void testClocks() {
     assert(spokenClock("1 hour, 2 minutes and 3.5 seconds") == 3723.5);
     assert(spokenClock("4 min 11 sec") == 251);
     assert(spokenClock(" 0 seconds ") == 0);
+    assert(spokenClock("1 stunde, 2 minuten und 3,5 sekunden") == 3723.5);
+    assert(spokenClock("0 min. 18 sek.") == 18);
+    assert(spokenClock("1 minute und 1 sekunde") == 61);
+    assert(spokenClock("18 sekunden") == 18);
+    for (auto s : {"abbruch in 3 sekunden", "5 sekunden pro zug", "5 minuten + 2 sekunden",
+                   "3 minuten und ", "2 sekunden, ", "11 min. 4 min."})
+        assert(spokenClock(s) == NoClock);
     for (auto s : {"", " ", "10 minutes game", "5 seconds ago", "1:04 seconds", "1 hour 1 hour",
                    "2 seconds 4 minutes", "60 seconds", "5.5 minutes", "4 minutes and ", "50 moves",
                    "3 minutes 60 seconds", "1 minute, 2 sec blitz"})
@@ -104,6 +111,64 @@ static void testIncrements() {
     credit.confirmed(6, NoClock);
     credit.nextTurn(6, 8);
     assert(credit.amount() == 0);
+}
+
+static void testPressure() {
+    assert(queuedSearchMs(0, 4) == 0);
+    assert(queuedSearchMs(200, 0) == 200);
+    assert(queuedSearchMs(200, .125) == 75);
+    assert(queuedSearchMs(200, .4) == 1);
+    ClockGains credit;
+    credit.confirmed(12, 18);
+    assert(credit.shortLimit(13) == NoClock);
+    TurnClock c;
+    c.previousLimit = credit.shortLimit(12);
+    credit.nextTurn(12, NoClock);
+    assert(credit.shortLimit(12) == NoClock);
+    assert(c.update(130, NoClock) == NoClock && !c.visible);
+    assert(c.budget(130, 130) == 18 && c.budget(132, 130) == 16);
+    assert(c.budget(155, 130) > 0 && c.budget(155, 130) < 1);
+    assert(c.update(156, 0) == 0 && c.budget(156, 130) == 0);
+    credit.confirmed(13, 61);
+    assert(credit.shortLimit(13) == NoClock);
+
+    Decision d;
+    d.moveNumber = 24;
+    d.startingClock = 180;
+    auto pause = [&](double seconds, double left) {
+        Deadline timer;
+        timer.plan(0, 0, {Pace::Natural, seconds, 0}, Difficulty::Normal, .5, .5, d, left, 5, 1);
+        timer.constrain(0, 0, left, d, Difficulty::Normal, 5);
+        return timer.due;
+    };
+    for (double inc : {0., 1., 2., 3., 10.}) {
+        d.observedGain = inc;
+        for (double pace : {.1, .5, 1., 5., 30., 120.}) {
+            double previous = 0;
+            for (double left = 0; left <= 180; left += .125) {
+                double due = pause(pace, left);
+                assert(due >= previous && due <= .10 * left);
+                if (left <= 45) assert(due <= pace);
+                previous = due;
+            }
+            assert(pause(pace, 18) < .65 * pause(pace, 180));
+        }
+        assert(searchLimitMs(18, d) < 300);
+        assert(longChance(18, d, Difficulty::Critical, 5) == 0);
+    }
+    d.observedGain = 0;
+    const double blitz = pressureScale(18, d, 5);
+    d.startingClock = 60;
+    assert(pressureScale(18, d, 5) > blitz);
+    d.startingClock = 300;
+    assert(pressureScale(18, d, 5) < blitz);
+    Deadline late;
+    late.plan(0, 0, {}, Difficulty::Critical, .5, .5, d, 180, 5, 0);
+    assert(late.wait(0) > 5);
+    late.constrain(0, .6, 18, d, Difficulty::Critical);
+    assert(late.wait(.6) == 0);
+    late.constrain(0, .8, 180, d, Difficulty::Critical);
+    assert(late.wait(.8) == 0);
 }
 
 static void testPacing() {
@@ -460,6 +525,7 @@ int main() {
     testOpacity();
     testClocks();
     testIncrements();
+    testPressure();
     testPacing();
     testLongThinks();
     testPracticeDecisions();

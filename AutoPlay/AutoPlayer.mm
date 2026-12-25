@@ -97,6 +97,8 @@ NSString *durationText(double seconds) {
     double value = [self clockValue];
     if (value < 0) {
         if (_lastSource == _options.clockSide && _clock.sample >= 0) return @"Clock hidden · using the last reading";
+        if (!_options.requireClock && _lastSource == _options.clockSide && _clock.previousLimit > 0)
+            return @"Clock hidden · short time limit";
         return _options.requireClock ? @"No reading · check the clock location" : @"Clock unavailable · using your pace";
     }
     NSString *limit = value == 0 ? @"  ·  Expired" : value <= _options.hurrySeconds ? @"  ·  No delay" :
@@ -113,9 +115,10 @@ NSString *durationText(double seconds) {
         _startingClock = NoClock;
     }
     if (_options.clockSide == ClockSide::Off) return NoClock;
-    double remaining = _clock.update(now(), [self clockValue]);
+    const double time = now();
+    double remaining = _clock.update(time, [self clockValue]);
     if (_startingClock <= 0 && _clock.visible && remaining > 0) _startingClock = remaining;
-    return remaining;
+    return _clock.budget(time, _turnStart);
 }
 
 - (Timing)timing {
@@ -140,7 +143,7 @@ NSString *durationText(double seconds) {
     Timing t = [self timing];
     double remaining = [self clockValue];
     if (remaining < 0 && _options.clockSide != ClockSide::Off && _lastSource == _options.clockSide)
-        remaining = _clock.estimate(now());
+        remaining = _clock.budget(now(), _turnStart);
     if (remaining == 0) return @"Auto Play stops when your clock reaches zero.";
     if (t.seconds == 0 || (remaining > 0 && remaining <= _options.hurrySeconds))
         return @"No extra wait. The engine still needs time to choose a move.";
@@ -204,7 +207,7 @@ NSString *durationText(double seconds) {
         }
         if (_decision.legal > 1) return @"Several legal moves · your choice";
     }
-    if (_options.requireClock && _options.clockSide != ClockSide::Off && [self remaining] < 0)
+    if (_options.requireClock && _options.clockSide != ClockSide::Off && ([self remaining] < 0 || _clock.sample < 0))
         return @"Waiting for your clock";
     if (_bookStatus) return _bookStatus;
     return _menu ? @"Ready when you close settings" : @"Your turn";
@@ -292,6 +295,8 @@ NSString *durationText(double seconds) {
     if (held) { [self hold:@"You took over this turn"]; return; }
     // Sample before either engine starts. Maia can be loading just
     // as a timer disappears or switches to a new view.
+    if (_lastSource == _options.clockSide && _options.clockSide != ClockSide::Off)
+        _clock.previousLimit = _gains.shortLimit(_game.completed);
     [self remaining];
     _gains.nextTurn(_game.completed, _clock.visible ? _clock.sample : NoClock);
 }
@@ -696,7 +701,7 @@ NSString *durationText(double seconds) {
     double remaining = [self remaining];
     double time = now();
     if (remaining == 0) { [self hold:@"Clock expired"]; return; }
-    if (remaining < 0 && !_once && _options.requireClock && _options.clockSide != ClockSide::Off) {
+    if (_clock.sample < 0 && !_once && _options.requireClock && _options.clockSide != ClockSide::Off) {
         [self tickAfter:time - _countdownStart < 3 ? 0.4 : 1.0];
         return;
     }

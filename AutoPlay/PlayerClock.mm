@@ -13,7 +13,8 @@ bool visible(UIView *view) {
 bool clockHint(NSString *name) {
     if (![name isKindOfClass:NSString.class] || !name.length || name.length > 100) return false;
     for (NSString *key in @[@"clock", @"timer", @"timeleft", @"time_left", @"remainingtime",
-                           @"timelabel", @"time left", @"time remaining", @"remaining time"])
+                           @"timelabel", @"time left", @"time remaining", @"remaining time",
+                           @"schachuhr", @"restzeit", @"verbleibende zeit"])
         if ([name localizedCaseInsensitiveContainsString:key]) return true;
     return false;
 }
@@ -64,7 +65,9 @@ double accessibleTime(NSString *text, bool allowBare) {
     if (![text isKindOfClass:NSString.class] || !text.length || text.length > 96) return NoClock;
     double seconds = timeValue(text, allowBare);
     if (seconds >= 0) return seconds;
-    const char *spoken = text.lowercaseString.UTF8String;
+    NSString *units = [[text.lowercaseString stringByReplacingOccurrencesOfString:@"\u00a0" withString:@" "]
+                       stringByReplacingOccurrencesOfString:@"\u202f" withString:@" "];
+    const char *spoken = units.UTF8String;
     return spoken ? spokenClock(spoken) : NoClock;
 }
 
