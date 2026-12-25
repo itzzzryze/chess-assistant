@@ -1,0 +1,1 @@
+39f22aefcd11311161606b0849c1a7de9fae1c2274ad9465b2d366da0ab15bb8  ChessAssistant_v2.17.0_Chess4.10.22_arm64.ipa
